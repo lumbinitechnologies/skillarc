@@ -16,6 +16,12 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - For server/mobile work, link both issues and use the [canonical OpenAPI](contracts/mobile-v1.openapi.yaml) and [synthetic examples](docs/react-native-port/contracts/student-academic-examples.json) to agree on behavior. Surface disagreements about user behavior, ownership or scope to the humans.
 - Record confirmed decisions and rationale in the issue and verification in the PR. Link the exact revision and leave the next owner and action.
 
+## Programme checkpoints
+
+For programme work, recover the assigned package, current dependencies and latest handoff through the delivery issue or its owner. Use the programme’s delegation rules when available through your authorized access. Use public website issues for public-safe contract references and evidence. Keep private programme links and artifacts in private records.
+
+At a meaningful checkpoint, record the package, tested revision, evidence links, verification surface, remaining gates, and named next action on the issue or PR. Bring the Project item up to date and record the checkpoint on the programme when applicable. Treat dated environment notes as historical evidence. Confirm the current target against the delivery configuration and linked deployment evidence before testing.
+
 ## Development
 
 - For web UI work, read the [design guidance](.agents/AGENTS.md).
