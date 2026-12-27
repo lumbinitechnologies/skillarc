@@ -178,6 +178,50 @@
     },
     "request_id": "90000000-0000-4000-8000-000000000003"
   },
+  "course_content": {
+    "success": {
+      "data": {
+        "course_id": "40000000-0000-4000-8000-000000000001",
+        "resources": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000001",
+            "title": "Binary trees",
+            "description": "Practice tracing tree traversals."
+          }
+        ],
+        "announcements": [
+          {
+            "id": "a0000000-0000-4000-8000-000000000002",
+            "title": "Lab reminder",
+            "description": "Bring your traversal notes."
+          }
+        ]
+      },
+      "request_id": "90000000-0000-4000-8000-000000000005"
+    },
+    "empty": {
+      "data": {
+        "course_id": "40000000-0000-4000-8000-000000000001",
+        "resources": [],
+        "announcements": []
+      },
+      "request_id": "90000000-0000-4000-8000-000000000006"
+    },
+    "denied": {
+      "error": {
+        "code": "COURSE_CONTENT_DENIED",
+        "message": "Course content is not available for this account"
+      },
+      "request_id": "90000000-0000-4000-8000-000000000007"
+    },
+    "service_failure": {
+      "error": {
+        "code": "SERVICE_UNAVAILABLE",
+        "message": "Academic information is temporarily unavailable"
+      },
+      "request_id": "90000000-0000-4000-8000-000000000008"
+    }
+  },
   "states": {
     "no_enrollment": {
       "context": {

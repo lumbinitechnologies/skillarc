@@ -54,7 +54,12 @@ export function batches<T>(items: readonly T[], size = 50): T[][] {
     items.slice(index * size, (index + 1) * size))
 }
 
-export async function readAcademicScope(db: SupabaseClient, principal: StudentPrincipal, now: Date) {
+export async function readAcademicScope(
+  db: SupabaseClient,
+  principal: StudentPrincipal,
+  now: Date,
+  { allowSectionFallback = true } = {},
+) {
   const { id, organization_id: organization, institution_id: institution } = principal
   const [institutionResult, studentResult] = await Promise.all([
     db.from("institutions").select("academic_time_zone").eq("id", institution)
@@ -135,7 +140,7 @@ export async function readAcademicScope(db: SupabaseClient, principal: StudentPr
         }
       }
       if (relationships.length) status = sections.size ? "ready" : "no_section"
-    } else if (student.section_id) {
+    } else if (allowSectionFallback && student.section_id) {
       await loadProgram(student.program_id)
       await loadSection(student.section_id, student.program_id)
       const section = sections.get(student.section_id)!
@@ -170,7 +175,7 @@ export async function readAcademicScope(db: SupabaseClient, principal: StudentPr
         })
       }
       status = "ready"
-    } else {
+    } else if (allowSectionFallback) {
       await loadProgram(student.program_id)
       status = student.program_id ? "no_section" : "no_enrollment"
     }
