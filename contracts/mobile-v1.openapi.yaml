@@ -256,6 +256,45 @@ paths:
           $ref: '#/components/responses/Forbidden'
         '503':
           $ref: '#/components/responses/Unavailable'
+  /api/mobile/v1/courses/{courseId}/content:
+    parameters:
+      - name: courseId
+        in: path
+        required: true
+        description: Course ID to read
+        schema:
+          type: string
+          format: uuid
+    get:
+      operationId: getCourseContent
+      summary: Read posted course resources and announcements
+      description: |
+        Requires an active student with a current formal enrolment in the course
+        and a verified section, or active faculty with an explicit course-section
+        assignment. Each post must target at least one of those sections in the
+        verified institution. Empty or missing audiences confer no access.
+        Resources are existing Material and Syllabus posts. The response exposes
+        only post text and IDs. Attachment access is outside this operation.
+      security:
+        - SupabaseAccessToken: []
+      responses:
+        '200':
+          description: Authorized course content, with empty arrays when there are no visible posts
+          headers:
+            X-Request-Id:
+              $ref: '#/components/headers/RequestId'
+            Cache-Control:
+              $ref: '#/components/headers/PrivateCache'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CourseContentResponse'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '503':
+          $ref: '#/components/responses/Unavailable'
 components:
   securitySchemes:
     SupabaseAccessToken:
@@ -309,6 +348,44 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorResponse'
   schemas:
+    CourseContentResponse:
+      type: object
+      additionalProperties: false
+      required: [data, request_id]
+      properties:
+        data:
+          type: object
+          additionalProperties: false
+          required: [course_id, resources, announcements]
+          properties:
+            course_id:
+              type: string
+              format: uuid
+            resources:
+              type: array
+              items:
+                $ref: '#/components/schemas/CourseContentPost'
+            announcements:
+              type: array
+              items:
+                $ref: '#/components/schemas/CourseContentPost'
+        request_id:
+          type: string
+          format: uuid
+    CourseContentPost:
+      type: object
+      additionalProperties: false
+      required: [id, title, description]
+      properties:
+        id:
+          type: string
+          format: uuid
+        title:
+          type: string
+          nullable: true
+        description:
+          type: string
+          nullable: true
     ProfileResponse:
       type: object
       additionalProperties: false

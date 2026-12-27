@@ -1,3 +1,5 @@
+import { once } from "node:events"
+import { createServer } from "node:http"
 import assert from "node:assert/strict"
 import { test } from "node:test"
 import { createClient } from "@supabase/supabase-js"
@@ -6,6 +8,7 @@ import { GET as getMe } from "@/app/api/mobile/v1/me/route"
 import { GET as getCourses } from "@/app/api/mobile/v1/student/courses/route"
 import { GET as getTasks } from "@/app/api/mobile/v1/student/tasks/route"
 import { GET as getTimetable } from "@/app/api/mobile/v1/student/timetable/route"
+import { GET as getCourseContent } from "@/app/api/mobile/v1/courses/[courseId]/content/route"
 import { academicHandler } from "./academic-handler"
 
 const id = (n: number) => `11111111-1111-4111-8111-${String(n).padStart(12, "0")}`
@@ -76,45 +79,48 @@ function syntheticDatabase() {
   }
   const calls: URL[] = []
   let broken: string | null = null
-  const db = createClient("https://database.example.invalid", "dummy", {
-    global: { fetch: async (input, init) => {
-      const url = new URL(String(input))
-      calls.push(url)
-      const table = url.pathname.split("/").at(-1)!
-      if (table === broken) return Response.json({ message: "private SQL diagnostic" }, { status: 500 })
-      assert.ok(table in tables, table)
-      let rows = tables[table]
-      for (const [key, predicate] of url.searchParams) {
-        const [operation, ...rest] = predicate.split(".")
-        const literal = rest.join(".")
-        if (key === "or") {
-          if (predicate.startsWith("(ended_at.")) {
-            const date = predicate.match(/ended_at\.gte\.([\d-]+)/)?.[1] ?? ""
-            rows = rows.filter(row => row.ended_at === null || String(row.ended_at) >= date)
-          } else {
-            const overlap = predicate.match(/section_ids\.ov\.\{([^}]*)\}/)?.[1]?.split(",") ?? []
-            rows = rows.filter(row => !Array.isArray(row.section_ids) || !row.section_ids.length ||
-              row.section_ids.some(sectionId => overlap.includes(sectionId)))
-          }
-        } else if (operation === "eq") rows = rows.filter(row => String(row[key]) === literal)
-        else if (operation === "gt") rows = rows.filter(row => String(row[key]) > literal)
-        else if (operation === "gte") rows = rows.filter(row => String(row[key]) >= literal)
-        else if (operation === "lte") rows = rows.filter(row => String(row[key]) <= literal)
-        else if (operation === "is") rows = rows.filter(row => row[key] === null)
-        else if (operation === "not") rows = rows.filter(row => row[key] !== null)
-        else if (operation === "in") rows = rows.filter(row => literal.slice(1, -1).split(",")
-          .map(value => value.replaceAll('"', "")).includes(String(row[key])))
-        else assert.ok(["select", "order", "limit"].includes(key), key)
-      }
-      if (url.searchParams.get("order") === "id.asc") rows = rows.toSorted((a, b) => String(a.id).localeCompare(String(b.id)))
-      const fields = url.searchParams.get("select")!.split(",")
-      const selected = rows.slice(0, Math.min(2, Number(url.searchParams.get("limit") ?? 2)))
-        .map(row => Object.fromEntries(fields.map(field => [field, row[field]])))
-      const single = new Headers(init?.headers).get("accept") === "application/vnd.pgrst.object+json"
-      return Response.json(single ? selected[0] ?? null : selected)
-    } },
-  })
-  return { db, tables, calls, fail(table: string) { broken = table } }
+  const fetchDatabase: typeof fetch = async (input, init) => {
+    const url = new URL(String(input))
+    calls.push(url)
+    const table = url.pathname.split("/").at(-1)!
+    if (table === broken) return Response.json({ message: "private SQL diagnostic" }, { status: 500 })
+    assert.ok(table in tables, table)
+    assert.equal(init?.method ?? "GET", "GET")
+    let rows = tables[table]
+    for (const [key, predicate] of url.searchParams) {
+      const [operation, ...rest] = predicate.split(".")
+      const literal = rest.join(".")
+      if (key === "or") {
+        if (predicate.startsWith("(ended_at.")) {
+          const date = predicate.match(/ended_at\.gte\.([\d-]+)/)?.[1] ?? ""
+          rows = rows.filter(row => row.ended_at === null || String(row.ended_at) >= date)
+        } else {
+          const overlap = predicate.match(/section_ids\.ov\.\{([^}]*)\}/)?.[1]?.split(",") ?? []
+          rows = rows.filter(row => !Array.isArray(row.section_ids) || !row.section_ids.length ||
+            row.section_ids.some(sectionId => overlap.includes(sectionId)))
+        }
+      } else if (operation === "eq") rows = rows.filter(row => String(row[key]) === literal)
+      else if (operation === "gt") rows = rows.filter(row => String(row[key]) > literal)
+      else if (operation === "gte") rows = rows.filter(row => String(row[key]) >= literal)
+      else if (operation === "lte") rows = rows.filter(row => String(row[key]) <= literal)
+      else if (operation === "is") rows = rows.filter(row => row[key] === null)
+      else if (operation === "not") rows = rows.filter(row => row[key] !== null)
+      else if (operation === "ov") {
+        const ids = literal.slice(1, -1).split(",")
+        rows = rows.filter(row => Array.isArray(row[key]) && row[key].some(id => ids.includes(id)))
+      } else if (operation === "in") rows = rows.filter(row => literal.slice(1, -1).split(",")
+        .map(value => value.replaceAll('"', "")).includes(String(row[key])))
+      else assert.ok(["select", "order", "limit"].includes(key), key)
+    }
+    if (url.searchParams.get("order") === "id.asc") rows = rows.toSorted((a, b) => String(a.id).localeCompare(String(b.id)))
+    const fields = url.searchParams.get("select")!.split(",")
+    const selected = rows.slice(0, Math.min(2, Number(url.searchParams.get("limit") ?? 2)))
+      .map(row => Object.fromEntries(fields.map(field => [field, row[field]])))
+    const single = new Headers(init?.headers).get("accept") === "application/vnd.pgrst.object+json"
+    return Response.json(single ? selected[0] ?? null : selected)
+  }
+  const db = createClient("https://database.example.invalid", "dummy", { global: { fetch: fetchDatabase } })
+  return { db, tables, calls, fetchDatabase, fail(table: string) { broken = table } }
 }
 
 function request(operation: string) {
@@ -274,4 +280,140 @@ test("Auth service failure is retryable on academic reads and preserves /me beha
   assert.equal((await body(await getMe(bearer), 401)).error.code, "UNAUTHORIZED")
   authStatus = 401
   assert.equal((await body(await getCourses(bearer), 401)).error.code, "UNAUTHORIZED")
+})
+
+test("course content route uses verified Bearer identity, tenant and explicit audiences", async t => {
+  const { tables, calls, fetchDatabase, fail } = syntheticDatabase()
+  const profiles: Row[] = [
+    { ...principal, is_active: true },
+    { ...principal, id: trainer, role: "FACULTY", is_active: true },
+  ]
+  tables.users = profiles
+  tables.organizations = [{ id: organization, features: [] }]
+  tables.enrolments[0].started_at = "2000-01-01"
+  tables.enrolments[0].ended_at = "2099-12-31"
+  for (const unit of tables.enrolment_units) {
+    unit.planned_start = "2000-01-01"
+    unit.planned_end = "2099-12-31"
+  }
+
+  const post = (n: number, audience: string[] | null, fields: Row = {}) => ({
+    id: id(n), subject_id: course, section_ids: audience, title: `Post ${n}`, description: "Synthetic course text",
+    files: ["https://database.example.invalid/storage/v1/object/public/assignments/private.pdf"],
+    questions: [{ answer: 1 }], ...fields,
+  })
+  tables.assignments = [
+    post(71, [section], { type: "Material" }), post(72, [section, otherSection], { type: "Syllabus" }),
+    post(73, [otherSection], { type: "Material" }), post(74, [], { type: "Material" }),
+    post(75, null, { type: "material" }), post(76, [section], { type: "Quiz" }),
+    post(77, [section], { type: "Material", subject_id: course2 }),
+  ]
+  tables.subject_announcements = [
+    post(81, [section]), post(82, [otherSection]), post(83, []), post(84, null),
+    post(85, [section], { subject_id: course2 }),
+  ]
+
+  for (const [name, value] of Object.entries({
+    NEXT_PUBLIC_SUPABASE_URL: "https://database.example.invalid",
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: "synthetic-publishable",
+    SUPABASE_SERVICE_ROLE_KEY: "synthetic-service",
+  })) {
+    const previous = process.env[name]
+    process.env[name] = value
+    t.after(() => {
+      if (previous === undefined) delete process.env[name]
+      else process.env[name] = previous
+    })
+  }
+
+  const httpFetch = globalThis.fetch
+  let authId = student
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input))
+    assert.equal(url.origin, "https://database.example.invalid")
+    if (url.pathname === "/auth/v1/user") {
+      if (new Headers(init?.headers).get("authorization") !== "Bearer verified.synthetic.token") {
+        return Response.json({ message: "invalid token" }, { status: 401 })
+      }
+      return Response.json({ id: authId })
+    }
+    return fetchDatabase(input, init)
+  })
+
+  // Send real HTTP requests to the route adapter, while keeping the identity
+  // provider and database synthetic. Never bind a public interface.
+  const server = createServer(async (incoming, outgoing) => {
+    try {
+      const url = new URL(incoming.url!, "http://127.0.0.1")
+      const courseId = url.pathname.split("/").at(-2)!
+      const headers = new Headers()
+      for (const [name, value] of Object.entries(incoming.headers)) {
+        if (typeof value === "string") headers.set(name, value)
+      }
+      const response = await getCourseContent(new Request(url, { headers }), { params: Promise.resolve({ courseId }) })
+      outgoing.writeHead(response.status, Object.fromEntries(response.headers))
+      outgoing.end(await response.text())
+    } catch {
+      outgoing.writeHead(500).end()
+    }
+  })
+  t.after(() => { server.close() })
+  server.listen(0, "127.0.0.1")
+  await once(server, "listening")
+  const address = server.address()
+  assert.ok(address && typeof address !== "string")
+  const read = (courseId = course, token = "verified.synthetic.token") => httpFetch(
+    `http://127.0.0.1:${address.port}/api/mobile/v1/courses/${courseId}/content?student_id=${trainer}&institution_id=${otherInstitution}`,
+    { headers: { authorization: `Bearer ${token}`, "x-user-id": trainer, "x-user-role": "FACULTY" } },
+  )
+
+  assert.equal((await body(await read(course, "forged.token.value"), 401)).error.code, "UNAUTHORIZED")
+  assert.equal(calls.length, 0)
+  const success = await body(await read(), 200)
+  assert.equal(success.data.course_id, course)
+  assert.deepEqual(success.data.resources.map((row: Row) => row.id), [id(71), id(72)])
+  assert.deepEqual(success.data.announcements.map((row: Row) => row.id), [id(81)])
+  for (const row of [...success.data.resources, ...success.data.announcements]) {
+    assert.deepEqual(Object.keys(row).sort(), ["description", "id", "title"])
+  }
+  assert.ok(calls.some(url => url.pathname.endsWith("/assignments") && url.searchParams.has("id")))
+  assert.ok(calls.filter(url => /\/(assignments|subject_announcements)$/.test(url.pathname)).every(url =>
+    url.searchParams.get("section_ids") === `ov.{${section}}` && url.searchParams.get("select") === "id,title,description"))
+  assert.equal((await body(await read(foreignCourse), 403)).error.code, "COURSE_CONTENT_DENIED")
+  assert.equal((await body(await read("invalid"), 403)).error.code, "COURSE_CONTENT_DENIED")
+  assert.deepEqual((await body(await read(course2), 200)).data.announcements.map((row: Row) => row.id), [id(85)])
+
+  profiles[0].is_active = false
+  assert.equal((await body(await read(), 403)).error.code, "ACCOUNT_INACTIVE")
+  profiles[0].is_active = true
+  profiles[0].role = "PARENT"
+  assert.equal((await body(await read(), 403)).error.code, "ROLE_NOT_SUPPORTED")
+  profiles[0].role = "STUDENT"
+  tables.enrolments[0].status = "WITHDRAWN"
+  const beforeRevocationRead = calls.length
+  assert.equal((await body(await read(), 403)).error.code, "COURSE_CONTENT_DENIED")
+  assert.ok(!calls.slice(beforeRevocationRead).some(url => /\/(assignments|subject_announcements)$/.test(url.pathname)))
+  tables.enrolments[0].status = "ACTIVE"
+  tables.enrolments[0].section_id = null
+  assert.equal((await body(await read(), 403)).error.code, "COURSE_CONTENT_DENIED")
+  tables.enrolments = []
+  assert.equal((await body(await read(), 403)).error.code, "COURSE_CONTENT_DENIED")
+
+  authId = trainer
+  assert.deepEqual((await body(await read(), 200)).data, success.data)
+  profiles[1].organization_id = id(999)
+  tables.organizations.push({ id: id(999), features: [] })
+  assert.equal((await body(await read(), 403)).error.code, "COURSE_CONTENT_DENIED")
+  profiles[1].organization_id = organization
+  tables.faculty_subjects[0].section_id = null
+  assert.equal((await body(await read(), 403)).error.code, "COURSE_CONTENT_DENIED")
+  tables.faculty_subjects[0].section_id = otherSection
+  tables.sections[1].institution_id = otherInstitution
+  assert.equal((await body(await read(), 403)).error.code, "COURSE_CONTENT_DENIED")
+  tables.sections[1].institution_id = institution
+  tables.subject_announcements = []
+  tables.assignments = []
+  assert.deepEqual((await body(await read(), 200)).data, { course_id: course, resources: [], announcements: [] })
+  fail("subject_announcements")
+  assert.equal((await body(await read(), 503)).error.message, "Academic information is temporarily unavailable")
 })
