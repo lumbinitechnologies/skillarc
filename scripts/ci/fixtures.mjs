@@ -1,4 +1,4 @@
-import { accountDefinitions, androidSmokeAccount, fixtureVersion, fixtureSql } from '../fixtures/academic.mjs';
+import { accountDefinitions, androidSmokeAccount, androidSydneyAccount, fixtureVersion, fixtureSql } from '../fixtures/academic.mjs';
 import { readConfig, targetFor, verifyDatabaseBranch, ownedPreview } from './deployment-policy.mjs';
 import { fileURLToPath } from 'node:url';
 
@@ -7,12 +7,19 @@ const ref = process.env.SUPABASE_PROJECT_ID;
 const mode = process.argv[2];
 if (!['staging','preview'].includes(mode) || !ref || config.excludedProjectRefs.includes(ref) || ref === config.activeParentProjectRef) throw new Error('Fixture target denied: production and legacy must never be seeded');
 if (!process.env.FIXTURE_PASSWORD || process.env.FIXTURE_PASSWORD.length < 20) throw new Error('Private fixture credential of at least 20 characters required');
-const androidPassword = mode === 'staging' ? process.env.ANDROID_SMOKE_FIXTURE_PASSWORD : undefined;
-if (androidPassword && (androidPassword.length < 20 || androidPassword === process.env.FIXTURE_PASSWORD)) {
-  throw new Error('Android smoke fixture requires a distinct private credential of at least 20 characters');
-}
 const fixtures = accountDefinitions.map(account => ({ ...account, password: process.env.FIXTURE_PASSWORD }));
-if (androidPassword) fixtures.push({ ...androidSmokeAccount, password: androidPassword });
+if (mode === 'staging') {
+  for (const [account, password] of [
+    [androidSmokeAccount, process.env.ANDROID_SMOKE_FIXTURE_PASSWORD],
+    [androidSydneyAccount, process.env.ANDROID_SYDNEY_FIXTURE_PASSWORD],
+  ]) {
+    if (!password) continue;
+    if (password.length < 20 || fixtures.some(existing => existing.password === password)) {
+      throw new Error('Android staging fixtures require distinct private credentials of at least 20 characters');
+    }
+    fixtures.push({ ...account, password });
+  }
+}
 
 async function request(step, url, token, method = 'GET', body, extra = {}) {
   const response = await fetch(url, { method, redirect:'error', signal:AbortSignal.timeout(60_000), headers:{ Authorization:`Bearer ${token}`, 'Content-Type':'application/json', ...extra }, body:body === undefined ? undefined:JSON.stringify(body) });

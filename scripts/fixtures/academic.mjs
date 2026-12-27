@@ -10,11 +10,14 @@ export const accountDefinitions = [
 export const androidSmokeAccount = {
   name: 'android-smoke', role: 'STUDENT', campus: 0, email: 'android-smoke@skillarc-fixtures.invalid',
 };
+export const androidSydneyAccount = {
+  name: 'android-sydney', role: 'STUDENT', campus: 1, email: 'android-sydney@skillarc-fixtures.invalid',
+};
 const literal = value => value === null ? 'NULL' : typeof value === 'boolean' || typeof value === 'number' ? String(value) : `'${String(value).replaceAll("'", "''")}'`;
 const json = value => `${literal(JSON.stringify(value))}::jsonb`;
 export function fixtureSql(accounts, anchor = new Date()) {
-  const includeAndroidSmoke = Object.hasOwn(accounts, androidSmokeAccount.name);
-  const definitions = includeAndroidSmoke ? [...accountDefinitions, androidSmokeAccount] : accountDefinitions;
+  const androidAccounts = [androidSmokeAccount, androidSydneyAccount].filter(a => Object.hasOwn(accounts, a.name));
+  const definitions = [...accountDefinitions, ...androidAccounts];
   for (const a of definitions) if (!/^[a-f0-9-]{36}$/.test(accounts[a.name] || '')) throw new Error('Missing fixture Auth identity');
   const date = offset => new Date(Date.UTC(anchor.getUTCFullYear(), anchor.getUTCMonth(), anchor.getUTCDate() + offset)).toISOString().slice(0, 10);
   const rows = [];
@@ -64,8 +67,9 @@ export function fixtureSql(accounts, anchor = new Date()) {
     insert('enrolments', { id: id(6), student_id: student, institution_id: id(0), program_id: id(2), section_id: id(3), status: 'ENROLLED', started_at: date(-30), ended_at: date(180) }, 'id', ['started_at','ended_at']);
     insert('enrolment_units', { id: id(7), enrolment_id: id(6), subject_id: id(4), status: 'ACTIVE', trainer_id: faculty, planned_start: date(-30), planned_end: date(180) }, 'id', ['planned_start','planned_end']);
     if (!campus) insert('enrolments', { id: id(8), student_id: accounts.withdrawn, institution_id: id(0), program_id: id(2), section_id: id(3), status:'WITHDRAWN', started_at:date(-90), ended_at:date(-30) }, 'id', ['started_at','ended_at']);
-    if (campus === androidSmokeAccount.campus && includeAndroidSmoke) {
-      insert('enrolments', { id: id(55), student_id: accounts[androidSmokeAccount.name], institution_id: id(0), program_id: id(2), section_id: id(3), status: 'ENROLLED', started_at: date(-30), ended_at: date(180) }, 'id', ['started_at','ended_at']);
+    const androidAccount = androidAccounts.find(a => a.campus === campus);
+    if (androidAccount) {
+      insert('enrolments', { id: id(55), student_id: accounts[androidAccount.name], institution_id: id(0), program_id: id(2), section_id: id(3), status: 'ENROLLED', started_at: date(-30), ended_at: date(180) }, 'id', ['started_at','ended_at']);
       insert('enrolment_units', { id: id(56), enrolment_id: id(55), subject_id: id(4), status: 'ACTIVE', trainer_id: faculty, planned_start: date(-30), planned_end: date(180) }, 'id', ['planned_start','planned_end']);
     }
     const mondayOffset = -((anchor.getUTCDay() + 6) % 7);
