@@ -6,6 +6,8 @@ import { relationOne } from "@/lib/academic-content-types"
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 
 import { revalidatePath } from "next/cache"
+import { academicTimeContext } from "@/lib/academic-time-zone"
+import { isCalendarDate } from "@/modules/mobile/student/academic-time"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
@@ -68,10 +70,10 @@ export async function getExistingAttendanceAction({
     return { success: false, error: "Please sign in again to view attendance." }
   }
 
-  const normalizedPeriod = Number.parseInt(String(period), 10)
-  if (Number.isNaN(normalizedPeriod)) {
-    return { success: false, error: "Please select a valid period before loading attendance.", exists: false }
+  if (!Number.isSafeInteger(period) || period < 1 || typeof attendanceDate !== "string" || !isCalendarDate(attendanceDate)) {
+    return { success: false, error: "Please select a valid date and period before loading attendance.", exists: false }
   }
+  const normalizedPeriod = period
 
   // 1. Look for any existing session for this section, date, and period (cross-faculty check)
   const { data: existingSession, error: sessionLookupError } = await supabase
@@ -198,22 +200,31 @@ export async function saveAttendanceAction({
 
   const { data: profile } = await supabase
     .from("users")
-    .select("id, role")
+    .select("id, role, institution_id, organization_id")
     .eq("id", user.id)
     .single()
-
-  const todayIso = new Date().toISOString().slice(0, 10)
-  if (attendanceDate > todayIso) {
-    return { success: false, error: "Attendance cannot be logged for future dates. Please select today or an earlier date." }
-  }
 
   if (!profile || !["FACULTY", "HOD", "PROGRAM_HEAD", "TEACHER", "SUPER_ADMIN", "INSTITUTION_ADMIN"].includes(profile.role)) {
     return { success: false, error: "Only authorized faculty users can save attendance." }
   }
 
-  const normalizedPeriod = Number.parseInt(String(period), 10)
-  if (Number.isNaN(normalizedPeriod)) {
-    return { success: false, error: "Please select a valid period before saving." }
+  if (!Number.isSafeInteger(period) || period < 1 || typeof attendanceDate !== "string" || !isCalendarDate(attendanceDate)) {
+    return { success: false, error: "Please select a valid date and period before saving." }
+  }
+  const normalizedPeriod = period
+
+  const institution = profile.institution_id && profile.organization_id
+    ? await supabase.from("institutions").select("academic_time_zone")
+      .eq("id", profile.institution_id).eq("organization_id", profile.organization_id).maybeSingle()
+    : null
+  if (institution?.error) {
+    return { success: false, error: "The institution date could not be verified. Try again." }
+  }
+  const now = new Date()
+  const todayIso = academicTimeContext(institution?.data?.academic_time_zone, now).today
+    ?? now.toISOString().slice(0, 10)
+  if (attendanceDate > todayIso) {
+    return { success: false, error: "Attendance cannot be logged for future dates. Please select today or an earlier date." }
   }
 
   // Look for any existing session for this (section_id, attendance_date, period)
