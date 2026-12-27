@@ -191,18 +191,20 @@ export function SubjectsClientPage({
     }
   }
 
+  const filteredPrograms = programs.filter((program) => !deptFilter || program.department_id === deptFilter)
+  const programIdsInDept = new Set(filteredPrograms.map((program) => program.id))
+
   const filteredSubjects = subjects.filter((s) => {
     const nameMatch = s.name?.toLowerCase().includes(searchQuery.toLowerCase())
     const codeMatch = s.code?.toLowerCase().includes(searchQuery.toLowerCase())
     const deptMatch = s.program?.department?.name?.toLowerCase().includes(searchQuery.toLowerCase())
     const progMatch = s.program?.name?.toLowerCase().includes(searchQuery.toLowerCase())
     const searchOk = nameMatch || codeMatch || deptMatch || progMatch
-    const deptOk = !deptFilter || s.program?.department?.id === deptFilter
+    const deptOk = !deptFilter || (s.program_id !== null && programIdsInDept.has(s.program_id))
     const progOk = !progFilter || s.program_id === progFilter
     return searchOk && deptOk && progOk
   })
 
-  const filteredPrograms = programs.filter((p) => !deptFilter || p.department_id === deptFilter)
 
   return (
     <motion.div
@@ -252,7 +254,7 @@ export function SubjectsClientPage({
       <SearchBar
         value={searchQuery}
         onChange={setSearchQuery}
-        placeholder="Search subjects, codes, or programs…"
+        placeholder={`Search subjects, codes, or ${t.program_plural.toLowerCase()}…`}
         filters={
           <>
             <FilterSelect
@@ -262,7 +264,7 @@ export function SubjectsClientPage({
               options={departments.map((d) => ({ value: d.id, label: d.name }))}
             />
             <FilterSelect
-              label="All Programs"
+              label={`All ${t.program_plural}`}
               value={progFilter}
               onChange={setProgFilter}
               options={filteredPrograms.map((p) => ({ value: p.id, label: p.name }))}
