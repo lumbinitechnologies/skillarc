@@ -32,22 +32,25 @@ export async function getAttendancePeriods(
 
   const db = await createSupabaseServerClient()
   const institution = actor.institution_id
-  const [section, assignment, settings, closure] = await Promise.all([
+  const [section, assignment, settings, closure, savedSessions] = await Promise.all([
     db.from("sections").select("semester").eq("id", sectionId).eq("institution_id", institution).maybeSingle(),
     db.rpc("current_user_can_manage_subject", { p_subject_id: subjectId, p_section_id: sectionId }),
     db.from("institution_timetable_settings").select("period_timings")
       .eq("institution_id", institution).maybeSingle(),
     db.from("academic_calendar_events").select("id").eq("institution_id", institution)
       .eq("affects_classes", true).lte("start_date", date).gte("end_date", date).limit(1).maybeSingle(),
+    db.from("attendance_sessions").select("period")
+      .eq("section_id", sectionId).eq("subject_id", subjectId).eq("attendance_date", date),
   ])
-  if (section.error || assignment.error || settings.error || closure.error) return unavailable
+  if (section.error || assignment.error || settings.error || closure.error || savedSessions.error) return unavailable
   const semester = section.data?.semester
   if (typeof semester !== "number" || assignment.data !== true) {
     return { error: "You do not have attendance access for this subject and section." }
   }
 
+  const savedPeriods = savedSessions.data.map(session => session.period)
   const manual = (notice: string): AttendancePeriodRead => ({
-    options: attendancePeriodOptions(settings.data?.period_timings, []),
+    options: attendancePeriodOptions(settings.data?.period_timings, [], savedPeriods),
     notice,
   })
   if (closure.data) return manual("Campus closed on this date. Extra periods are available.")
@@ -74,7 +77,7 @@ export async function getAttendancePeriods(
   if (result.error) return unavailable
 
   return {
-    options: attendancePeriodOptions(settings.data?.period_timings, result.data.map(slot => slot.period)),
+    options: attendancePeriodOptions(settings.data?.period_timings, result.data.map(slot => slot.period), savedPeriods),
     notice: result.data.length ? null : "No scheduled periods for this selection.",
   }
 }

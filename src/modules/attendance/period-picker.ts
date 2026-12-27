@@ -23,12 +23,13 @@ export function attendancePeriodNumber(value: string) {
   return Number.isSafeInteger(period) ? period : null
 }
 
-export function attendancePeriodOptions(settings: unknown, scheduledPeriods: number[]) {
+export function attendancePeriodOptions(settings: unknown, scheduledPeriods: number[], savedPeriods: number[] = []) {
   const timings = periodTimings(settings)
   const scheduled = new Set(scheduledPeriods.filter(period => Number.isSafeInteger(period) && period > 0))
   const configured = [...timings.keys()].filter(Number.isSafeInteger)
   const manual = configured.length ? configured : [1, 2, 3, 4, 5, 6, 7, 8]
-  return [...new Set([...manual, ...scheduled])]
+  const historical = savedPeriods.filter(period => Number.isSafeInteger(period) && period > 0)
+  return [...new Set([...manual, ...scheduled, ...historical])]
     .sort((a, b) => a - b)
     .map(period => ({
       period,

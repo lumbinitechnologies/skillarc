@@ -7,10 +7,11 @@ test("uses institution timings with scheduled and extra periods", () => {
     { id: "P2", time: "10:15 - 11:15" },
     { id: "P1", time: "09:00 – 10:00" },
   ]
-  assert.deepEqual(attendancePeriodOptions(configured, [3, 2, 2, 0]), [
+  assert.deepEqual(attendancePeriodOptions(configured, [3, 2, 2, 0], [2, 8, -1]), [
     { period: 1, time: "09:00–10:00", scheduled: false },
     { period: 2, time: "10:15–11:15", scheduled: true },
     { period: 3, time: null, scheduled: true },
+    { period: 8, time: null, scheduled: false },
   ])
   assert.equal(attendancePeriodOptions([{ id: "P1", time: "invalid" }], [1])[0].time, null)
 })
