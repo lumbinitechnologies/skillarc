@@ -18,7 +18,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ## Programme checkpoints
 
-For programme work, recover the assigned package, current dependencies and latest handoff through the delivery issue or its owner. Use the programme’s delegation rules when available through your authorized access. Use public website issues for public-safe contract references and evidence. Keep private programme links and artifacts in private records.
+For programme work, recover the assigned package, current dependencies and latest handoff through the delivery issue or its owner. Follow current operating rules available through your authorized access. Use public website issues for public-safe contract references and evidence. Keep private programme links and artifacts in private records.
 
 At a meaningful checkpoint, record the package, tested revision, evidence links, verification surface, remaining gates, and named next action on the issue or PR. Bring the Project item up to date and record the checkpoint on the programme when applicable. Treat dated environment notes as historical evidence. Confirm the current target against the delivery configuration and linked deployment evidence before testing.
 
@@ -30,9 +30,15 @@ At a meaningful checkpoint, record the package, tested revision, evidence links,
 
 ## Communication and completion
 
-### Keep the user informed in the active chat
+### Delivery ownership and reporting
 
-Use the active chat for progress, decisions, and requests for action. Maintain GitHub Projects, issues, and PRs as the detailed delivery record; the user should not need to read all of them to understand progress.
+Keane (`@keanesc`) owns implementation, testing and verification. Preserve original authorship and branches. Codex handles routine work within approved acceptance criteria. Escalate decisions affecting scope, cost, access, live data, publication or irreversible operations. Any reduction in scope or verification requires explicit approval.
+
+Use one worker by default. A second may handle independent work in a separate worktree only when the allowance permits. The lead coordinates shared files, generated contracts, migrations, physical devices, tracking and staging merges. Stop an unchanged failure after one targeted repair and record the blocker. Continue other eligible work.
+
+Use the private desktop overview for daily updates. GitHub issues, Projects and PRs remain authoritative. Record the evidence cutoff, next action, verification gaps and decisions. Preserve owner notes. When a scheduled update is missed, reconcile once on return. Mark unavailable evidence unknown. Keep private records out of public issues and PRs.
+
+Independent approval remains required under current policy. Never bypass review, CI or release gates. Automation cannot grant human approval.
 
 Every progress update should concisely cover these four points (combine them into natural sentences when helpful):
 
