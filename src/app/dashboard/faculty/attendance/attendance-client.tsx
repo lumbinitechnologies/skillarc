@@ -27,6 +27,9 @@ import {
   Filter,
 } from "lucide-react"
 import AttendanceFilters from "@/modules/attendance/components/AttendanceFilters"
+import { academicTimeContext } from "@/lib/academic-time-zone"
+import { attendancePeriodNumber, type AttendancePeriodRead } from "@/modules/attendance/period-picker"
+import { getAttendancePeriods } from "./period-picker-action"
 import AttendanceTable from "@/modules/attendance/components/AttendanceTable"
 import AttendancePrintModal from "@/modules/attendance/components/AttendancePrintModal"
 import AttendanceWarningModal from "@/modules/attendance/components/AttendanceWarningModal"
@@ -44,6 +47,8 @@ const EMPTY_DEFAULT_OPTIONS: [] = []
 interface Props {
   facultyId: string
   institutionId: string
+  academicTimeZone: string | null
+  initialDate: string
   programs: AcademicOption[]
   sections: AcademicOption[]
   subjects: AcademicOption[]
@@ -54,6 +59,8 @@ interface Props {
 export default function AttendanceClient({
   facultyId,
   institutionId,
+  academicTimeZone,
+  initialDate,
   programs,
   sections,
   subjects,
@@ -70,9 +77,40 @@ export default function AttendanceClient({
   const [selectedSection, setSelectedSection] = useState("")
   const [selectedSubject, setSelectedSubject] = useState("")
   const [selectedPeriod, setSelectedPeriod] = useState("")
-  const [selectedDate, setSelectedDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
-  )
+  const [selectedDate, setSelectedDate] = useState(initialDate)
+  const [periodAttempt, setPeriodAttempt] = useState(0)
+  const [periodRead, setPeriodRead] = useState<{ key: string; result: AttendancePeriodRead } | null>(null)
+  const validSection = sections.some(section =>
+    section.id === selectedSection && String(section.semester) === selectedSemester &&
+    (!selectedProgram || section.program_id === selectedProgram))
+  const validSubject = subjects.some(subject =>
+    subject.id === selectedSubject && String(subject.semester) === selectedSemester)
+  const periodKey = validSection && validSubject && selectedDate
+    ? JSON.stringify([selectedSection, selectedSubject, selectedDate, periodAttempt])
+    : null
+  const periodResult = periodKey && periodRead?.key === periodKey ? periodRead.result : null
+  const period = attendancePeriodNumber(selectedPeriod)
+  const validPeriod = periodResult && "options" in periodResult &&
+    periodResult.options.some(option => option.period === period) ? period : null
+
+  function resetPeriod() {
+    setSelectedPeriod("")
+    setPeriodAttempt(attempt => attempt + 1)
+  }
+
+  useEffect(() => {
+    if (!periodKey) return
+
+    let active = true
+    getAttendancePeriods(selectedSection, selectedSubject, selectedDate)
+      .then(result => {
+        if (active) setPeriodRead({ key: periodKey, result })
+      })
+      .catch(() => {
+        if (active) setPeriodRead({ key: periodKey, result: { error: "Period options could not be loaded. Try again." } })
+      })
+    return () => { active = false }
+  }, [periodKey, selectedSection, selectedSubject, selectedDate])
   const [attendance, setAttendance] = useState<Record<string, string>>({})
   const [notes, setNotes] = useState<Record<string, string>>({})
   const [sessionNotes, setSessionNotes] = useState("")
@@ -164,19 +202,7 @@ export default function AttendanceClient({
     let isActive = true
 
     async function loadExistingSession() {
-      if (!selectedSection || !selectedSubject || !selectedDate || !selectedPeriod) {
-        if (isActive) {
-          setAttendance({})
-          setNotes({})
-          setSessionNotes("")
-          setSessionNotice(null)
-          setConflictInfo(null)
-        }
-        return
-      }
-
-      const periodValue = Number.parseInt(selectedPeriod, 10)
-      if (Number.isNaN(periodValue)) {
+      if (validPeriod === null) {
         if (isActive) {
           setAttendance({})
           setNotes({})
@@ -191,7 +217,7 @@ export default function AttendanceClient({
         subjectId: selectedSubject,
         sectionId: selectedSection,
         attendanceDate: selectedDate,
-        period: periodValue,
+        period: validPeriod,
       })
 
       if (!isActive) return
@@ -231,7 +257,7 @@ export default function AttendanceClient({
     return () => {
       isActive = false
     }
-  }, [selectedDate, selectedPeriod, selectedSection, selectedSubject])
+  }, [selectedDate, selectedSection, selectedSubject, validPeriod])
 
   // Load cumulative student rates for section
   useEffect(() => {
@@ -300,20 +326,22 @@ export default function AttendanceClient({
   }
 
   const attendanceNow = useCurrentTime()
-  const todayIso = attendanceNow ? new Date(attendanceNow).toISOString().slice(0, 10) : ""
+  const currentDate = attendanceNow ? new Date(attendanceNow) : null
+  const todayIso = currentDate
+    ? academicTimeContext(academicTimeZone, currentDate).today ?? currentDate.toISOString().slice(0, 10)
+    : initialDate
   const isFutureDate = selectedDate > todayIso
 
   async function performSave() {
+    if (validPeriod === null || isFutureDate) return
     setIsSaving(true)
     setFeedback(null)
-
-    const periodValue = Number.parseInt(selectedPeriod, 10)
 
     const result = await saveAttendanceAction({
       subjectId: selectedSubject,
       sectionId: selectedSection,
       attendanceDate: selectedDate,
-      period: Number.isNaN(periodValue) ? 0 : periodValue,
+      period: validPeriod,
       records: attendance,
       notes,
       sessionNotes,
@@ -332,7 +360,7 @@ export default function AttendanceClient({
   }
 
   async function handleSave() {
-    if (!selectedSection || !selectedSubject || !selectedDate || !selectedPeriod) {
+    if (validPeriod === null) {
       setFeedback("Please select a valid class, subject, period, and date before saving.")
       return
     }
@@ -653,14 +681,38 @@ export default function AttendanceClient({
                 selectedSemester={selectedSemester}
                 selectedSection={selectedSection}
                 selectedSubject={selectedSubject}
-                selectedPeriod={selectedPeriod}
+                selectedPeriod={validPeriod === null ? "" : String(validPeriod)}
                 selectedDate={selectedDate}
-                setSelectedProgram={setSelectedProgram}
-                setSelectedSemester={setSelectedSemester}
-                setSelectedSection={setSelectedSection}
-                setSelectedSubject={setSelectedSubject}
+                setSelectedProgram={value => {
+                  setSelectedProgram(value)
+                  setSelectedSection("")
+                  resetPeriod()
+                }}
+                setSelectedSemester={value => {
+                  setSelectedSemester(value)
+                  setSelectedSection("")
+                  setSelectedSubject("")
+                  resetPeriod()
+                }}
+                setSelectedSection={value => {
+                  setSelectedSection(value)
+                  resetPeriod()
+                }}
+                setSelectedSubject={value => {
+                  setSelectedSubject(value)
+                  resetPeriod()
+                }}
                 setSelectedPeriod={setSelectedPeriod}
-                setSelectedDate={setSelectedDate}
+                setSelectedDate={value => {
+                  setSelectedDate(value)
+                  resetPeriod()
+                }}
+                periodPicker={{
+                  result: periodResult,
+                  loading: Boolean(periodKey && !periodResult),
+                  retry: () => setPeriodAttempt(attempt => attempt + 1),
+                }}
+                maxDate={todayIso}
               />
             )}
           </div>
@@ -791,7 +843,7 @@ export default function AttendanceClient({
             {/* Primary Action Button */}
             <button
               onClick={handleSave}
-              disabled={isSaving || isFutureDate}
+              disabled={isSaving || isFutureDate || validPeriod === null}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#6C63FF] to-[#8B5CF6] px-5 py-3.5 text-xs font-extrabold text-white shadow-lg shadow-indigo-200 transition-all hover:opacity-95 hover:scale-[1.01] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Save size={15} />

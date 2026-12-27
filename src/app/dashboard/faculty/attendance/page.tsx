@@ -4,6 +4,8 @@ import { ROLES } from "@/constants/roles"
 import AttendanceClient from "./attendance-client"
 import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 import { measureServer } from "@/lib/perf"
+import { academicTimeContext } from "@/lib/academic-time-zone"
+import { getServerTime } from "@/lib/server-time"
 
 export default async function AttendancePage() {
 
@@ -32,6 +34,7 @@ export default async function AttendancePage() {
     subjectsRes,
     studentsRes,
     leavesRes,
+    institutionRes,
   ] = await measureServer("dashboard.faculty.attendance.data", () =>
     Promise.all([
       supabase
@@ -75,6 +78,10 @@ export default async function AttendancePage() {
         .select("id, student_id, section_id, advisor_id, from_date, to_date, reason, notes, status, created_at, approved_at, approved_by")
         .eq("institution_id", institutionId)
         .order("created_at", { ascending: false }),
+      profile.organization_id
+        ? supabase.from("institutions").select("academic_time_zone")
+          .eq("id", institutionId).eq("organization_id", profile.organization_id).maybeSingle()
+        : Promise.resolve({ data: null }),
     ])
   )
 
@@ -127,10 +134,15 @@ export default async function AttendancePage() {
 
 
 
+  const now = await getServerTime()
+  const clock = academicTimeContext(institutionRes.data?.academic_time_zone, now)
+
   return (
     <AttendanceClient
       facultyId={profile.id}
       institutionId={institutionId}
+      academicTimeZone={clock.time_zone}
+      initialDate={clock.today ?? now.toISOString().slice(0, 10)}
       programs={programs ?? []}
       sections={sections ?? []}
       subjects={subjects ?? []}

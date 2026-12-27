@@ -10,7 +10,7 @@ const branch = {
   is_default: false, parent_project_ref: config.activeParentProjectRef,
 };
 
-function runFixture(serviceKey, initialBucket) {
+function runFixture(serviceKey, initialBucket, credentials = {}) {
   // Exercise the real entry point without allowing external requests or writes.
   const transport = `
     import assert from 'node:assert/strict';
@@ -51,6 +51,9 @@ function runFixture(serviceKey, initialBucket) {
       SUPABASE_SERVICE_ROLE_KEY: serviceKey,
       SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable-key',
       FIXTURE_PASSWORD: 'synthetic-test-password',
+      ANDROID_SMOKE_FIXTURE_PASSWORD: '',
+      ANDROID_SYDNEY_FIXTURE_PASSWORD: '',
+      ...credentials,
     },
   });
 }
@@ -79,19 +82,38 @@ test('staging with a missing Auth key stops without using another credential', (
   assert.match(result.stderr, /Branch-scoped Auth administration\/public keys unavailable/);
 });
 
-test('an optional staging Android credential creates and verifies only its dedicated fixture', () => {
+test('staging rejects shared, short and duplicate Android credentials before provisioning', () => {
+  for (const password of ['short', 'synthetic-test-password', 'private-android-test-password']) {
+    const result = runFixture('synthetic-service-key', undefined, {
+      ANDROID_SMOKE_FIXTURE_PASSWORD: 'private-android-test-password',
+      ANDROID_SYDNEY_FIXTURE_PASSWORD: password,
+    });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /distinct private credentials of at least 20 characters/);
+    assert.equal(result.stdout, '');
+    assert.ok(!result.stderr.includes(`'${password}'`));
+  }
+});
+
+test('optional staging Android credentials create and verify only their dedicated fixtures', () => {
   const transport = `
     import assert from 'node:assert/strict';
-    import { accountDefinitions, androidSmokeAccount, fixtureVersion } from ${JSON.stringify(new URL('../fixtures/academic.mjs', import.meta.url).href)};
+    import { accountDefinitions, androidSmokeAccount, androidSydneyAccount, fixtureVersion } from ${JSON.stringify(new URL('../fixtures/academic.mjs', import.meta.url).href)};
     const branch = ${JSON.stringify(branch)};
     const accountId = i => '92000000-0000-4000-8000-' + String(i + 1).padStart(12, '0');
     const existing = accountDefinitions.map((account, index) => ({
       email: account.email, id: accountId(index), app_metadata: { fixture_version: fixtureVersion },
     }));
-    const androidId = accountId(existing.length);
-    const android = { id: androidId, email: androidSmokeAccount.email, app_metadata: { fixture_version: fixtureVersion } };
-    if (process.env.REPLAY_FIXTURE === 'true') existing.push(android);
-    const accounts = [...accountDefinitions, androidSmokeAccount];
+    const passwordByEmail = {
+      [androidSmokeAccount.email]: process.env.ANDROID_SMOKE_FIXTURE_PASSWORD,
+      [androidSydneyAccount.email]: process.env.ANDROID_SYDNEY_FIXTURE_PASSWORD,
+    };
+    const optionalAccounts = [androidSmokeAccount, androidSydneyAccount].filter(a => passwordByEmail[a.email]);
+    const optionalUsers = optionalAccounts.map((a, index) => ({
+      id: accountId(accountDefinitions.length + index), email: a.email, app_metadata: { fixture_version: fixtureVersion },
+    }));
+    if (process.env.REPLAY_FIXTURE === 'true') existing.push(...optionalUsers);
+    const accounts = [...accountDefinitions, ...optionalAccounts];
     const verified = new Set();
     globalThis.fetch = async (target, options) => {
       const url = new URL(target);
@@ -99,8 +121,13 @@ test('an optional staging Android credential creates and verifies only its dedic
       if (url.pathname === '/storage/v1/bucket') return Response.json([{id: 'student-documents', public: false}]);
       if (url.pathname.endsWith('/database/query')) {
         const {query} = JSON.parse(options.body);
-        assert.ok(query.includes(androidId));
-        assert.ok(query.includes(androidSmokeAccount.email));
+        for (const user of optionalUsers) {
+          assert.ok(query.includes(user.id));
+          assert.ok(query.includes(user.email));
+        }
+        for (const a of [androidSmokeAccount, androidSydneyAccount]) {
+          assert.equal(query.includes(a.email), Boolean(passwordByEmail[a.email]));
+        }
         return Response.json([]);
       }
       if (url.pathname === '/auth/v1/admin/users' && options.method === 'GET') {
@@ -109,17 +136,19 @@ test('an optional staging Android credential creates and verifies only its dedic
       if (url.pathname === '/auth/v1/admin/users' && options.method === 'POST') {
         assert.notEqual(process.env.REPLAY_FIXTURE, 'true');
         const body = JSON.parse(options.body);
-        assert.equal(body.email, androidSmokeAccount.email);
-        assert.equal(body.password, 'private-android-test-password');
+        const user = optionalUsers.find(candidate => candidate.email === body.email);
+        assert.ok(user);
+        assert.equal(body.password, passwordByEmail[user.email]);
         assert.equal(body.email_confirm, true);
-        return Response.json(android);
+        assert.deepEqual(body.app_metadata, user.app_metadata);
+        return Response.json(user);
       }
       if (url.pathname === '/auth/v1/token') {
         const { email, password } = JSON.parse(options.body);
         const index = accounts.findIndex(account => account.email === email);
         assert.notEqual(index, -1);
         const id = accountId(index);
-        assert.equal(password, email === androidSmokeAccount.email ? 'private-android-test-password' : 'synthetic-test-password');
+        assert.equal(password, passwordByEmail[email] || 'synthetic-test-password');
         verified.add(email);
         return Response.json({user: {id}, access_token: 'session-' + index});
       }
@@ -136,7 +165,12 @@ test('an optional staging Android credential creates and verifies only its dedic
     });
   `;
 
-  for (const replay of ['false', 'true']) {
+  for (const [smokePassword, sydneyPassword, replay] of [
+    ['private-android-test-password', '', 'false'],
+    ['', 'private-sydney-test-password', 'false'],
+    ['private-android-test-password', 'private-sydney-test-password', 'false'],
+    ['private-android-test-password', 'private-sydney-test-password', 'true'],
+  ]) {
     const result = spawnSync(process.execPath, [
       '--import', 'data:text/javascript,' + encodeURIComponent(transport), 'scripts/ci/fixtures.mjs', 'staging',
     ], {
@@ -148,12 +182,13 @@ test('an optional staging Android credential creates and verifies only its dedic
         SUPABASE_SERVICE_ROLE_KEY: 'synthetic-service-key',
         SUPABASE_PUBLISHABLE_KEY: 'synthetic-publishable-key',
         FIXTURE_PASSWORD: 'synthetic-test-password',
-        ANDROID_SMOKE_FIXTURE_PASSWORD: 'private-android-test-password',
+        ANDROID_SMOKE_FIXTURE_PASSWORD: smokePassword,
+        ANDROID_SYDNEY_FIXTURE_PASSWORD: sydneyPassword,
         REPLAY_FIXTURE: replay,
       },
     });
     assert.equal(result.status, 0, result.stderr);
     assert.match(result.stdout, /linked accounts and password login verified/);
-    assert.doesNotMatch(result.stdout + result.stderr, /private-android-test-password/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private-(?:android|sydney)-test-password/);
   }
 });
