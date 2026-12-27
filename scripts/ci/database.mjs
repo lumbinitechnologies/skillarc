@@ -3,7 +3,7 @@ import { mkdtempSync, mkdirSync, cpSync, writeFileSync, readdirSync, rmSync } fr
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { fixtureSql, accountDefinitions, androidSmokeAccount } from '../fixtures/academic.mjs';
+import { fixtureSql, accountDefinitions, androidSmokeAccount, androidSydneyAccount } from '../fixtures/academic.mjs';
 import { migrationVersions } from './deployment-policy.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
@@ -64,14 +64,25 @@ try {
     END $$;`,
   ];
   const androidId = '92000000-0000-4000-8000-000000000099';
-  const androidFixture = fixtureSql({ ...identities, [androidSmokeAccount.name]: androidId });
+  const sydneyId = '92000000-0000-4000-8000-000000000098';
+  const androidFixture = fixtureSql({ ...identities, [androidSmokeAccount.name]: androidId, [androidSydneyAccount.name]: sydneyId });
   fixtureQueries.push(
-    `INSERT INTO auth.users (id,email) VALUES ('${androidId}','${androidSmokeAccount.email}');`,
+    `INSERT INTO auth.users (id,email) VALUES ('${androidId}','${androidSmokeAccount.email}'), ('${sydneyId}','${androidSydneyAccount.email}');`,
     androidFixture, androidFixture,
     `DO $$ BEGIN
       IF (SELECT count(*) FROM public.enrolments e JOIN public.enrolment_units u ON u.enrolment_id = e.id
           WHERE e.student_id = '${androidId}' AND e.status = 'ENROLLED' AND u.status = 'ACTIVE') <> 1 THEN
         RAISE EXCEPTION 'Android fixture must have exactly one active enrolled unit after replay';
+      END IF;
+      IF (SELECT count(*) FROM public.enrolments e
+          JOIN public.enrolment_units u ON u.enrolment_id = e.id
+          JOIN public.institutions i ON i.id = e.institution_id
+          JOIN public.organizations o ON o.id = i.organization_id
+          WHERE e.student_id = '${sydneyId}' AND e.status = 'ENROLLED' AND u.status = 'ACTIVE'
+            AND i.academic_time_zone = 'Australia/Sydney' AND 'multi_week_timetable' = ANY(o.features)
+            AND (SELECT count(*) FROM public.timetable_weeks w WHERE w.section_id = e.section_id AND w.institution_id = i.id) = 2)
+          <> 1 THEN
+        RAISE EXCEPTION 'Sydney Android fixture must have one active enrolled unit and two weeks after replay';
       END IF;
     END $$;`,
   );
