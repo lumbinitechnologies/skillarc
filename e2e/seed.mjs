@@ -49,6 +49,83 @@ export async function seed(directory, env, password) {
     assert.equal(periods.error, null);
     const marks = await admin.from('attendance_records').upsert(records);
     assert.equal(marks.error, null);
+    const flags = await admin
+      .from('organizations')
+      .update({ features: ['billing', 'placements', 'report_cards', 'admissions_workflow'] })
+      .eq('id', fixtureId(1))
+      .select('id')
+      .single();
+    assert.equal(flags.error, null);
+    const companies = await admin.from('companies').upsert(
+      ['India', 'Sydney'].map((name, index) => ({
+        id: fixtureId(830 + index),
+        institution_id: fixtureId(index === 0 ? 100 : 200),
+        name: name + ' training partner',
+      })),
+    );
+    assert.equal(companies.error, null);
+    const drives = await admin.from('job_posts').upsert(
+      ['India', 'Sydney'].map((name, index) => ({
+        id: fixtureId(840 + index),
+        company_id: fixtureId(830 + index),
+        institution_id: fixtureId(index === 0 ? 100 : 200),
+        title: name + ' synthetic internship',
+        deadline: '2099-05-01',
+      })),
+    );
+    assert.equal(drives.error, null);
+    const events = await admin.from('events').upsert(
+      ['India', 'Sydney'].map((name, index) => ({
+        id: fixtureId(820 + index),
+        institution_id: fixtureId(index === 0 ? 100 : 200),
+        title: name + ' synthetic open day',
+        description: 'Workshop details for ' + name,
+        venue: name + ' workshop hall',
+        event_date: new Date(anchor.getTime() + 3 * 86400000).toISOString().slice(0, 19),
+        created_by: index === 0 ? ids.admin : ids['admin-au'],
+      })),
+    );
+    assert.equal(events.error, null);
+    // Read-only statements. No checkout, provider or outbound payment calls.
+    const plans = await admin.from('payment_plans').upsert([
+      {
+        id: fixtureId(810),
+        institution_id: fixtureId(100),
+        student_id: ids.student,
+        total_amount: 975,
+      },
+      {
+        id: fixtureId(811),
+        institution_id: fixtureId(200),
+        student_id: ids['student-au'],
+        total_amount: 888,
+      },
+    ]);
+    assert.equal(plans.error, null);
+    const invoices = await admin.from('invoices').upsert([
+      {
+        id: fixtureId(812),
+        payment_plan_id: fixtureId(810),
+        amount_due: 325,
+        due_date: '2025-02-01',
+        status: 'PAID',
+      },
+      {
+        id: fixtureId(813),
+        payment_plan_id: fixtureId(810),
+        amount_due: 650,
+        due_date: '2099-03-01',
+        status: 'UNPAID',
+      },
+      {
+        id: fixtureId(814),
+        payment_plan_id: fixtureId(811),
+        amount_due: 888,
+        due_date: '2099-03-01',
+        status: 'UNPAID',
+      },
+    ]);
+    assert.equal(invoices.error, null);
     const quiz = await admin
       .from('assignments')
       .update({

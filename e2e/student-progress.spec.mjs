@@ -30,3 +30,12 @@ test('student-task-list each pending assignment has a working route', async ({ p
   await expect(page).toHaveURL(subject + fixtureId(142));
   await expect(page.getByText(/Coding summary/).first()).toBeVisible();
 });
+
+test('student-dashboard-totals do not round up to eligibility', async ({ page, login }) => {
+  await login('student-unconfigured');
+  await expect(page.getByText('38/51 sessions', { exact: true })).toBeVisible();
+  await expect(page.getByText('Shortage Risk', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('Safe ≥75%', { exact: true })).toHaveCount(0);
+  await expect(page.getByRole('link', { name: /Attendance Rate.*38\/51/ })).toContainText('74.5%');
+  await expect(page.getByRole('link', { name: /SYN101.*38\/51/ })).toContainText('74.5%');
+});

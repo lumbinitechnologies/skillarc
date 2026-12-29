@@ -1,3 +1,4 @@
+import { studentAttendanceRate } from "@/modules/attendance/student-rate"
 import { relationOne } from "@/lib/academic-content-types"
 import { getServerTime } from "@/lib/server-time"
 import { redirect } from "next/navigation"
@@ -125,7 +126,7 @@ export default async function DashboardPage() {
   const formattedSubjects = Array.from(subjectMap.values()).map((subject) => {
     const subAtt = subjectAttendanceMap.get(subject.id) || { present: 0, absent: 0, late: 0, total: 0 }
     const effectivePresent = subAtt.present + subAtt.late
-    const rate = subAtt.total > 0 ? Math.round((effectivePresent / subAtt.total) * 100) : 0
+    const rate = studentAttendanceRate(effectivePresent, subAtt.total)
     const facultySlot = timetableRows.find((slot) => slot.subject_id === subject.id)
     return {
       id: subject.id,
@@ -160,7 +161,7 @@ export default async function DashboardPage() {
   const absentCount = attendanceRecords?.filter((record) => record.status === "ABSENT").length ?? 0
   const lateCount = attendanceRecords?.filter((record) => record.status === "LATE").length ?? 0
   const effectivePresent = presentCount + lateCount
-  const attendanceRate = totalAttendance > 0 ? Math.round((effectivePresent / totalAttendance) * 100) : 0
+  const attendanceRate = studentAttendanceRate(effectivePresent, totalAttendance)
 
   // 75% Criteria calculations
   const safeBuffer = attendanceRate >= 75 && totalAttendance > 0
