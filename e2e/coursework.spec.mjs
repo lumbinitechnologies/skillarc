@@ -13,12 +13,16 @@ test('faculty-create-assignment validate and publish to one section', async ({
   await page.getByRole('button', { name: 'Assignments', exact: true }).click();
   await page.getByRole('button', { name: 'Create Assignment', exact: true }).hover();
   await page.getByRole('button', { name: 'Assignment', exact: true }).click();
-  await page.getByPlaceholder(/Worksheet 1/).fill(name);
+  const title = page.getByPlaceholder(/Worksheet 1/);
+  await title.fill(name);
   const create = page.getByRole('button', { name: 'Create coursework', exact: true });
   await create.click();
   await expect(page.getByText(/Please provide instructions or attach/)).toBeVisible();
   await page.getByPlaceholder(/Paste homework guidelines/).fill(brief);
   await create.click();
+  // The button switches to Saving while the action is still pending. Only
+  // the successful close removes the form, so wait for that before reloading.
+  await expect(title).toHaveCount(0);
   await expect(create).toHaveCount(0);
   await page.reload();
   await page.getByRole('button', { name: 'Assignments', exact: true }).click();
