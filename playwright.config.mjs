@@ -1,13 +1,22 @@
 import { defineConfig } from '@playwright/test';
+const server = {
+  command: 'next start -H 127.0.0.1 -p 38521',
+  url: 'http://127.0.0.1:38521/auth/login',
+  reuseExistingServer: false,
+  stderr: 'ignore',
+  stdout: 'ignore',
+  timeout: 120000,
+};
 export default defineConfig({
-  webServer: {
-    command: 'next dev --webpack -H 127.0.0.1 -p 38521',
-    url: 'http://127.0.0.1:38521/auth/login',
-    reuseExistingServer: false,
-    stderr: 'ignore',
-    stdout: 'ignore',
-    timeout: 120000,
-  },
+  webServer: [
+    server,
+    {
+      ...server,
+      command: 'next start -H 127.0.0.1 -p 38523',
+      url: 'http://127.0.0.1:38523/',
+      env: { SKILLARC_PRELAUNCH: 'true' },
+    },
+  ],
   testDir: './e2e',
   timeout: 120000,
   expect: { timeout: 15000 },

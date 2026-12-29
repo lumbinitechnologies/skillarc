@@ -21,13 +21,34 @@ export async function seed(directory, env, password) {
     if (error) throw error;
     ids[name] = data.user.id;
   }
-  const sql = fixtureSql(ids, new Date());
+  const anchor = new Date();
+  const sql = fixtureSql(ids, anchor);
+  // The standard fixture already provides one present mark. Add 37 present
+  // and 13 absent marks on a separate campus to expose 74.51% rounding.
+  const sessions = Array.from({ length: 50 }, (_, i) => ({
+    id: fixtureId(500 + i),
+    subject_id: fixtureId(304),
+    section_id: fixtureId(303),
+    faculty_id: ids['faculty-unconfigured'],
+    attendance_date: new Date(anchor.getTime() - (i + 3) * 86400000).toISOString().slice(0, 10),
+    period: 1,
+  }));
+  const records = sessions.map((session, i) => ({
+    id: fixtureId(600 + i),
+    session_id: session.id,
+    student_id: ids['student-unconfigured'],
+    status: i < 37 ? 'PRESENT' : 'ABSENT',
+  }));
   for (let i = 0; i < 2; i++) {
     execFileSync(
       'docker',
       ['exec', '-i', 'supabase_db_' + directory, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'],
       { input: sql },
     );
+    const periods = await admin.from('attendance_sessions').upsert(sessions);
+    assert.equal(periods.error, null);
+    const marks = await admin.from('attendance_records').upsert(records);
+    assert.equal(marks.error, null);
     const quiz = await admin
       .from('assignments')
       .update({
@@ -40,6 +61,28 @@ export async function seed(directory, env, password) {
       .select('id')
       .single();
     if (quiz.error) throw new Error('Local quiz fixture unavailable');
+    const department = await admin.from('departments').upsert({
+      id: fixtureId(701),
+      institution_id: fixtureId(100),
+      name: '[Synthetic] Languages',
+    });
+    assert.equal(department.error, null);
+    const program = await admin.from('programs').upsert({
+      id: fixtureId(702),
+      institution_id: fixtureId(100),
+      department_id: fixtureId(701),
+      organization_id: fixtureId(1),
+      name: '[Synthetic] English',
+    });
+    assert.equal(program.error, null);
+    const section = await admin.from('sections').upsert({
+      id: fixtureId(703),
+      institution_id: fixtureId(100),
+      program_id: fixtureId(702),
+      semester: 1,
+      name: '[Synthetic] Section B',
+    });
+    assert.equal(section.error, null);
     const profiles = extra.map(({ name, email, role }) => ({
       id: ids[name],
       name: '[Synthetic] ' + name,
@@ -47,17 +90,35 @@ export async function seed(directory, env, password) {
       role,
       is_active: true,
       institution_id: role.endsWith('_ADMIN') ? null : fixtureId(100),
-      department_id: role.endsWith('_ADMIN') ? null : fixtureId(101),
+      department_id: role.endsWith('_ADMIN') ? null : fixtureId(name === 'neighbor' ? 701 : 101),
       organization_id: role === 'SUPER_ADMIN' ? null : fixtureId(1),
     }));
     const users = await admin.from('users').upsert(profiles);
     if (users.error) throw new Error('Profile seed: ' + users.error.message);
+    const neighbor = await admin.from('students').upsert({
+      id: ids.neighbor,
+      institution_id: fixtureId(100),
+      program_id: fixtureId(702),
+      section_id: fixtureId(703),
+      semester: 1,
+      registration_number: 'SYN-neighbor',
+    });
+    assert.equal(neighbor.error, null);
     const staff = await admin.from('staff').upsert({
       id: ids.unassigned,
       institution_id: fixtureId(100),
       employee_id: 'SYN-unassigned',
     });
     if (staff.error) throw new Error('Staff fixture unavailable');
+    const family = await admin.from('parent_student_relations').upsert(
+      [ids.student, ids.empty].map((student, index) => ({
+        id: fixtureId(401 + index),
+        parent_id: ids.family,
+        student_id: student,
+        relationship: 'guardian',
+      })),
+    );
+    assert.equal(family.error, null);
     const link = await admin.from('parent_student_relations').upsert({
       id: fixtureId(400),
       parent_id: ids.guardian,
@@ -67,6 +128,7 @@ export async function seed(directory, env, password) {
     if (link.error) throw new Error('Guardian link: ' + link.error.message);
     for (const [table, column, key, count] of [
       ['users', 'id', ids.student, 1],
+      ['parent_student_relations', 'parent_id', ids.family, 2],
       ['parent_student_relations', 'parent_id', ids.guardian, 1],
       ['parent_student_relations', 'parent_id', ids.unlinked, 0],
       ['faculty_subjects', 'faculty_id', ids.unassigned, 0],

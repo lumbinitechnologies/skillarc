@@ -91,6 +91,7 @@ export default function InstitutionApplyPage({
 
   function handleFileSelected(docId: string, file: File) {
     if (!file) return
+    setErrorMsg("")
     const sizeStr = file.size > 1024 * 1024
       ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
       : `${Math.round(file.size / 1024)} KB`
@@ -176,8 +177,25 @@ export default function InstitutionApplyPage({
     loadMeta()
   }, [instSlugOrId])
 
-  async function handleSubmit(e: React.FormEvent) {
+  function nextStep(form: HTMLFormElement) {
+    if (!form.reportValidity()) return
+    if (step === 1 && !selectedProgramId) {
+      setErrorMsg("Choose an available program to continue.")
+      return
+    }
+    const missing = documents.find((doc) => doc.required && !doc.fileData)
+    if (step === 4 && missing) {
+      setErrorMsg(`Attach ${missing.name} to continue.`)
+      return
+    }
+    setErrorMsg("")
+    setStep(step + 1)
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (step < 5) return nextStep(e.currentTarget)
+    if (submitting) return
     setSubmitting(true)
     setErrorMsg("")
 
@@ -412,7 +430,7 @@ export default function InstitutionApplyPage({
               {/* Application Form Wizard */}
               <form onSubmit={handleSubmit} className="rounded-3xl border border-[#3A6DAF]/30 bg-[#14234B]/70 p-6 sm:p-10 backdrop-blur-xl shadow-2xl space-y-8">
                 {errorMsg && (
-                  <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs font-semibold text-rose-300 flex items-center gap-2">
+                  <div role="alert" className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs font-semibold text-rose-300 flex items-center gap-2">
                     <Shield className="h-4 w-4 shrink-0 text-rose-400" />
                     <span>{errorMsg}</span>
                   </div>
@@ -928,8 +946,11 @@ export default function InstitutionApplyPage({
 
                   {step < 5 ? (
                     <button
+                      key="advance"
                       type="button"
-                      onClick={() => setStep(step + 1)}
+                      onClick={(event) => {
+                        if (event.currentTarget.form) nextStep(event.currentTarget.form)
+                      }}
                       className="flex items-center gap-1.5 px-6 py-3 rounded-2xl bg-gradient-to-r from-[#E57D37] to-[#FF5500] text-[#EFEAD8] text-xs font-bold font-['Space_Grotesk',sans-serif] uppercase tracking-wider shadow-lg shadow-[#FF5500]/25 hover:opacity-95 transition-all"
                     >
                       <span>Continue</span>
@@ -937,6 +958,7 @@ export default function InstitutionApplyPage({
                     </button>
                   ) : (
                     <button
+                      key="submit"
                       type="submit"
                       disabled={submitting}
                       className="flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-gradient-to-r from-[#00C2A8] to-[#059669] text-[#0B132B] text-xs font-black font-['Space_Grotesk',sans-serif] uppercase tracking-widest shadow-lg shadow-[#00C2A8]/25 hover:opacity-95 disabled:opacity-50 transition-all"

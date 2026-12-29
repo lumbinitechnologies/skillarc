@@ -1,7 +1,15 @@
 "use client"
 
-function isCategory(value: unknown): value is Category {
-  return Boolean(value && typeof value === "object" && "key" in value && typeof value.key === "string" && "label" in value && typeof value.label === "string" && "description" in value && typeof value.description === "string" && "group" in value && (value.group === "academic" || value.group === "course" || value.group === "admin") && "email_enabled" in value && typeof value.email_enabled === "boolean" && "push_enabled" in value && typeof value.push_enabled === "boolean")
+// The API supplies preferences. The UI assigns the display group after parsing.
+function isCategory(value: unknown): value is Omit<Category, "group"> {
+  return Boolean(
+    value && typeof value === "object" &&
+    "key" in value && typeof value.key === "string" &&
+    "label" in value && typeof value.label === "string" &&
+    "description" in value && typeof value.description === "string" &&
+    "email_enabled" in value && typeof value.email_enabled === "boolean" &&
+    "push_enabled" in value && typeof value.push_enabled === "boolean"
+  )
 }
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"

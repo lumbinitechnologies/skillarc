@@ -1,3 +1,4 @@
+import { studentAttendanceRate } from "@/modules/attendance/student-rate"
 import { redirect } from "next/navigation"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { ROLES } from "@/constants/roles"
@@ -149,7 +150,7 @@ export default async function StudentAttendancePage() {
     }
 
     const effectivePresent = existing.present + existing.late
-    existing.rate = existing.total > 0 ? Math.round((effectivePresent / existing.total) * 100) : 0
+    existing.rate = studentAttendanceRate(effectivePresent, existing.total)
     summaryBySubject.set(entry.subjectName, existing)
   })
 
@@ -167,7 +168,7 @@ export default async function StudentAttendancePage() {
     present: presentCount + approvedCount,
     absent: absentCount,
     late: lateCount,
-    rate: totalRecords > 0 ? Math.round((effectivePresent / totalRecords) * 100) : 0,
+    rate: studentAttendanceRate(effectivePresent, totalRecords),
   }
 
 

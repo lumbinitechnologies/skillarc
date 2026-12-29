@@ -14,11 +14,12 @@ export default async function ParentGradesPage() {
         .select(`
           student_id, grade, status, feedback, submitted_at,
           assignments:assignment_id(
-            id, title, max_marks, due_date, subject_id,
+            id, title, max_score, due_date, subject_id,
             subjects:subject_id(id, name, code)
           )
         `)
         .in("student_id", studentIds)
+        .eq("status", "graded")
         .not("grade", "is", null)
     : { data: [] }
 
@@ -34,12 +35,12 @@ export default async function ParentGradesPage() {
           assignmentTitle: assignment?.title ?? "—",
           subjectName: subject?.name ?? "—",
           subjectCode: subject?.code ?? "—",
-          maxMarks: assignment?.max_marks ?? null,
+          maxMarks: assignment?.max_score ?? null,
           grade: s.grade,
           feedback: s.feedback ?? null,
           submittedAt: s.submitted_at,
-          percentage: assignment?.max_marks && s.grade !== null
-            ? Math.round((Number(s.grade) / Number(assignment.max_marks)) * 100)
+          percentage: assignment?.max_score && s.grade !== null
+            ? Math.round((Number(s.grade) / Number(assignment.max_score)) * 100)
             : null,
         }
       })

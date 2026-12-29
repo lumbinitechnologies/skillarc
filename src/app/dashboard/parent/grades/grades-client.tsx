@@ -88,6 +88,7 @@ export default function ParentGradesClient({
         actions={
           students.length > 1 ? (
             <select
+              aria-label="Child"
               value={selectedIdx}
               onChange={(e) => setSelectedIdx(Number(e.target.value))}
               className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm outline-none focus:border-[var(--primary)] transition"

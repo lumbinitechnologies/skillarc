@@ -3,17 +3,17 @@ import { accounts } from './accounts.mjs';
 
 export const test = base.extend({
   login: async ({ page }, provide) => {
-    await provide((name) => signIn(page, name));
+    await provide((name, destination) => signIn(page, name, destination));
   },
 });
-export async function signIn(page, name) {
+export async function signIn(page, name, destination) {
   // Firefox can cancel the next document navigation during a Next client
   // transition. Authenticate in a sibling tab with the same isolated cookies.
-  if (page.context().browser()?.browserType().name() === 'firefox') {
+  if (destination && page.context().browser()?.browserType().name() === 'firefox') {
     const tab = await page.context().newPage();
     try {
       await authenticate(tab, name);
-      await page.goto(new URL(tab.url()).pathname);
+      await page.goto(destination);
       await expect(page.getByRole('button', { name: /Log out/ }).first()).toBeVisible();
     } finally {
       await tab.close();
@@ -21,6 +21,7 @@ export async function signIn(page, name) {
     return;
   }
   await authenticate(page, name);
+  if (destination) await page.goto(destination);
 }
 async function authenticate(page, name) {
   const account = accounts.find((a) => a.name === name);

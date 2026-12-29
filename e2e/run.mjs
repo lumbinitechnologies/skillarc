@@ -1,16 +1,31 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import {
+  cpSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+  existsSync,
+  statSync,
+} from 'node:fs';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { seed } from './seed.mjs';
 
 process.umask(0o077);
-for (const name of ['.env', '.env.local', '.env.development', '.env.development.local']) {
+for (const name of [
+  '.env',
+  '.env.local',
+  '.env.development',
+  '.env.development.local',
+  '.env.production',
+  '.env.production.local',
+]) {
   if (existsSync(name)) throw new Error('Use a clean checkout without environment files');
 }
-for (const port of [58520, 58521, 58522, 38521]) {
+for (const port of [58520, 58521, 58522, 38521, 38523]) {
   await new Promise((resolve, reject) => {
     const server = createServer().once('error', reject);
     server.listen(port, '127.0.0.1', () => server.close(resolve));
@@ -64,20 +79,33 @@ try {
   const password = randomUUID();
   const ids = await seed(project, env, password);
   console.log('Fixture replay complete');
+  const runtime = {
+    ...clean,
+    NEXT_PUBLIC_SUPABASE_URL: env.API_URL,
+    NEXT_PUBLIC_SUPABASE_ANON_KEY: env.ANON_KEY,
+    SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY,
+    RAYON_NUM_THREADS: '3',
+  };
+  // Compile with the local public configuration, without the sign-in password.
+  execFileSync(process.execPath, ['node_modules/next/dist/bin/next', 'build'], {
+    env: runtime,
+    stdio: 'inherit',
+    timeout: 600000,
+  });
   const started = Date.now();
   const result = spawnSync('playwright', ['test', ...process.argv.slice(2)], {
     stdio: 'inherit',
     env: {
-      ...clean,
-      NEXT_PUBLIC_SUPABASE_URL: env.API_URL,
-      NEXT_PUBLIC_SUPABASE_ANON_KEY: env.ANON_KEY,
-      SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY,
+      ...runtime,
       WEB_TEST_PASSWORD: password,
       WEB_STUDENT: ids.student,
     },
   });
   process.exitCode = result.status ?? 1;
-  if (existsSync('test-results/results.json') && statSync('test-results/results.json').mtimeMs >= started) {
+  if (
+    existsSync('test-results/results.json') &&
+    statSync('test-results/results.json').mtimeMs >= started
+  ) {
     execFileSync(process.execPath, ['e2e/report.mjs', '--results'], { stdio: 'inherit' });
   }
 } finally {

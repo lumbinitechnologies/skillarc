@@ -22,8 +22,9 @@ function collect(suites) {
       assert(!results.has(id), 'Duplicate ' + id);
       const attempts = spec.tests.flatMap((t) => t.results);
       const states = attempts.map((a) => a.status);
-      const status =
-        !states.length || states.every((s) => s === 'skipped')
+      const status = states.includes('interrupted')
+        ? 'interrupted'
+        : !states.length || states.every((s) => s === 'skipped')
           ? 'skipped'
           : states.every((s) => s === 'passed')
             ? 'passed'
@@ -40,10 +41,14 @@ function collect(suites) {
 }
 if (process.argv.includes('--discover')) {
   const listing = JSON.parse(
-    execFileSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json'], {
-      encoding: 'utf8',
-      maxBuffer: 8 * 1024 * 1024,
-    }),
+    execFileSync(
+      process.execPath,
+      ['node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json'],
+      {
+        encoding: 'utf8',
+        maxBuffer: 8 * 1024 * 1024,
+      },
+    ),
   );
   collect(listing.suites);
   assert.deepEqual(new Set(results.keys()), new Set(rows.filter((r) => r.file).map((r) => r.id)));
@@ -56,9 +61,17 @@ for (const r of rows) {
 }
 const counts = (group) =>
   Object.fromEntries(
-    ['passed', 'failed', 'flaky', 'skipped', 'unexecuted', 'blocked', 'untested', 'manual'].map(
-      (k) => [k, group.filter((r) => r.status === k).length],
-    ),
+    [
+      'passed',
+      'failed',
+      'flaky',
+      'interrupted',
+      'skipped',
+      'unexecuted',
+      'blocked',
+      'untested',
+      'manual',
+    ].map((k) => [k, group.filter((r) => r.status === k).length]),
   );
 const summary = (group) => ({
   total: group.length,
@@ -68,7 +81,12 @@ const summary = (group) => ({
 });
 const roles = [...new Set(rows.map((r) => r.role))];
 const output = {
-  environment: 'disposable local Supabase + Next.js',
+  environment: 'disposable local Supabase + local Next.js production build',
+  browser:
+    report?.config?.projects
+      ?.map((project) => project.use?.browserName ?? project.name)
+      .filter(Boolean)
+      .join(', ') || 'chromium',
   started: report?.stats.startTime,
   duration: report?.stats.duration,
   all: summary(rows),
@@ -80,21 +98,23 @@ const output = {
 };
 console.log(output.all);
 for (const row of rows) {
-  if (['failed', 'flaky', 'skipped'].includes(row.status)) console.log(row.status, row.id);
+  if (['failed', 'flaky', 'interrupted', 'skipped'].includes(row.status))
+    console.log(row.status, row.id);
 }
 const table = [
-  '| ID | Primary role | Expected outcome or open workflow | Fixture | Layer | Local evidence | Status |',
-  '|---|---|---|---|---|---|---|',
+  '| ID | Primary role and scope | Expected outcome or open workflow | Fixture | Layer | Test | Status | Next verification |',
+  '|---|---|---|---|---|---|---|---|',
   ...rows.map((r) =>
     [
       '',
       r.id,
-      r.role,
-      r.outcome,
+      r.role + ' (' + r.scope + ')',
+      '[' + r.outcome + '](../' + r.source + ')',
       r.fixture,
       r.layer,
       r.file ? '[' + r.file + '](../' + r.file + ')' : '—',
       r.status,
+      r.next,
       '',
     ]
       .join(' | ')

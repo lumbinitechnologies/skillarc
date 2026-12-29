@@ -51,116 +51,120 @@ For the remaining checks, record fixture relationships, flag states and sample f
 
 Generated from [scenarios](../e2e/scenarios.json). Unexecuted means this source inventory carries no run result. See the [runner](../e2e/README.md) for local evidence.
 
-| ID | Primary role | Expected outcome or open workflow | Fixture | Layer | Local evidence | Status |
-|---|---|---|---|---|---|---|
-| STU-01 | Student | Open enrolled subject and reject foreign subject | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| STU-02 | Student | Five static weekday rooms without second-week entries | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| STU-03 | Student | One attended session and pending leave | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| STU-04 | Student | Graded practice, quiz listing and course announcement | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| STU-05 | Student | No section shows empty syllabus | empty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| FAC-01 | Faculty | Assigned section and foreign subject refusal | faculty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| FAC-02 | Faculty | Five static weekday classes and rooms | faculty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| FAC-03 | Faculty | Scheduled Monday and keyboard selection of extra period | faculty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| ATT-01 | Faculty | Save extra period, reload notes and confirm student totals | faculty-au + student-au | browser | [e2e/attendance.spec.mjs](../e2e/attendance.spec.mjs) | unexecuted |
-| LEV-01 | Student | Reject reversed dates then persist submission and advisor approval | student-au + faculty-au | browser | [e2e/leave.spec.mjs](../e2e/leave.spec.mjs) | unexecuted |
-| DOC-01 | Institution Admin | Reject bad type, upload and deny foreign read and write, verify owner bytes | admin + student + admin-au + generated PNG | browser + HTTP | [e2e/document.spec.mjs](../e2e/document.spec.mjs) | unexecuted |
-| PUB-01 | Visitor | Mobile keyboard navigation and empty tracker validation | public | browser | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
-| PUB-02 | Visitor | Reject invalid applications, verify tracking, isolate the campus review queue | fictional applicant, student and both admins | browser + HTTP | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
-| API-01 | Student | Academic HTTP contracts across India, Sydney and unconfigured campus including faculty and withdrawal denials | three campuses + withdrawn + faculty | HTTP | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| PAR-01 | Parent | Linked assignment and feedback | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| PAR-02 | Parent | No assignments without guardian link | unlinked | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| HOD-01 | HOD | Home campus students without Sydney student | hod | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| PH-01 | Program Head | Home campus students without Sydney student | program-head | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| ORG-01 | Organization Admin | Home campus without other organization | org-admin | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| SUP-01 | Super Admin | India and Australia organization list | super-admin | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| SES-01 | Student | Sign out and refuse protected revisit | student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| visitor-public-site-navigation | Visitor | Public site navigation | needs workflow setup | unmapped | — | untested |
-| visitor-application-form-and-file-validation | Visitor | Application form and file validation | needs workflow setup | unmapped | — | untested |
-| visitor-track-submitted-reference | Visitor | Recover from an unknown reference | unknown reference | browser | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
-| visitor-offer-acceptance | Visitor | Offer acceptance | needs workflow setup | unmapped | — | untested |
-| visitor-closed-prelaunch-onboarding-and-write-refusal | Visitor | Closed prelaunch onboarding and write refusal | needs workflow setup | unmapped | — | untested |
-| student-dashboard-totals | Student | Dashboard totals | needs workflow setup | unmapped | — | untested |
-| student-multiweek-timetable-and-closures-in-browser | Student | Calendar closure messaging in browser | needs workflow setup | unmapped | — | untested |
-| student-download-resources | Student | Download resources | needs workflow setup | unmapped | — | untested |
-| ASG-01 | Student | Submit file, verify bytes and foreign denial, grade and read feedback | student-au + faculty-au + student + text | browser + HTTP | [e2e/submission.spec.mjs](../e2e/submission.spec.mjs) | unexecuted |
-| QZ-01 | Student | Submit one correct and one incorrect answer and verify persisted score | student-au + two synthetic questions | browser | [e2e/quiz.spec.mjs](../e2e/quiz.spec.mjs) | unexecuted |
-| student-attendance-calculator | Student | Attendance calculator | needs workflow setup | unmapped | — | untested |
-| student-published-results | Student | Published results | needs workflow setup | unmapped | — | untested |
-| student-report-card | Student | Report card | needs workflow setup | unmapped | — | untested |
-| student-admissions | Student | Admissions | needs workflow setup | unmapped | — | untested |
-| student-billing | Student | Billing | needs workflow setup | unmapped | — | blocked |
-| student-placements-and-r-sum- | Student | Placements and résumé | needs workflow setup | unmapped | — | untested |
-| student-events | Student | Events | needs workflow setup | unmapped | — | untested |
-| student-project-groups | Student | Project groups | needs workflow setup | unmapped | — | untested |
-| student-task-list | Student | Task list | needs workflow setup | unmapped | — | untested |
-| student-withdrawn-browser-access | Student | Withdrawal overrides the old section on the subject list and detail | withdrawn | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| student-coding-submission | Student | Coding submission | needs workflow setup | unmapped | — | untested |
-| faculty-roster-withdrawal-semantics | Faculty | Roster withdrawal semantics | needs workflow setup | unmapped | — | untested |
-| faculty-publish-material | Faculty | Publish material | needs workflow setup | unmapped | — | untested |
-| faculty-create-assignment | Faculty | Create assignment | needs workflow setup | unmapped | — | untested |
-| faculty-review-submissions | Faculty | Review a second submission and resubmission | needs workflow setup | unmapped | — | untested |
-| faculty-grade-and-release | Faculty | Release policy and gradebook publication | needs workflow setup | unmapped | — | untested |
-| faculty-reject-leave | Faculty | Reject leave | needs workflow setup | unmapped | — | untested |
-| faculty-attendance-overwrite-conflicts | Faculty | Attendance overwrite conflicts | needs workflow setup | unmapped | — | untested |
-| faculty-unassigned-same-campus-denial | Faculty | Same-campus staff without a teaching assignment cannot open the subject | unassigned | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| faculty-events | Faculty | Events | needs workflow setup | unmapped | — | untested |
-| faculty-placements | Faculty | Placements | needs workflow setup | unmapped | — | untested |
-| faculty-video-classroom | Faculty | Video classroom | needs workflow setup | unmapped | — | blocked |
-| parent-switch-linked-children | Parent | Switch linked children | needs workflow setup | unmapped | — | untested |
-| PAR-03 | Parent | Linked child has one present session | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| PAR-04 | Parent | Linked child weekly course grid | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
-| parent-results | Parent | Results | needs workflow setup | unmapped | — | untested |
-| parent-billing | Parent | Billing | needs workflow setup | unmapped | — | blocked |
-| parent-events | Parent | Events | needs workflow setup | unmapped | — | untested |
-| parent-unrelated-sibling-denial | Parent | Unrelated sibling denial | needs workflow setup | unmapped | — | untested |
-| hod-department-only-isolation | HOD | Department-only isolation | needs workflow setup | unmapped | — | untested |
-| hod-faculty | HOD | Faculty | needs workflow setup | unmapped | — | untested |
-| hod-sections | HOD | Sections | needs workflow setup | unmapped | — | untested |
-| HOD-02 | HOD | Select scheduled and extra attendance periods on shared staff screen | hod | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| hod-placements | HOD | Placements | needs workflow setup | unmapped | — | untested |
-| hod-events | HOD | Events | needs workflow setup | unmapped | — | untested |
-| program-head-program-only-isolation | Program Head | Program-only isolation | needs workflow setup | unmapped | — | untested |
-| program-head-courses | Program Head | Courses | needs workflow setup | unmapped | — | untested |
-| program-head-sections | Program Head | Sections | needs workflow setup | unmapped | — | untested |
-| PH-02 | Program Head | Select scheduled and extra attendance periods on shared staff screen | program-head | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
-| program-head-placements | Program Head | Placements | needs workflow setup | unmapped | — | untested |
-| program-head-events | Program Head | Events | needs workflow setup | unmapped | — | untested |
-| institution-admin-campus-setup | Institution Admin | Campus setup | needs workflow setup | unmapped | — | untested |
-| institution-admin-departments-and-programs | Institution Admin | Program setup and department edits | needs workflow setup | unmapped | — | untested |
-| institution-admin-faculty-assignments | Institution Admin | Faculty assignments | needs workflow setup | unmapped | — | untested |
-| institution-admin-students-and-sections | Institution Admin | Students and sections | needs workflow setup | unmapped | — | untested |
-| institution-admin-imports-and-partial-errors | Institution Admin | Imports and partial errors | needs workflow setup | unmapped | — | untested |
-| institution-admin-scheduling | Institution Admin | Scheduling | needs workflow setup | unmapped | — | untested |
-| institution-admin-parent-links | Institution Admin | Parent links | needs workflow setup | unmapped | — | untested |
-| institution-admin-attendance | Institution Admin | Attendance | needs workflow setup | unmapped | — | untested |
-| institution-admin-warnings | Institution Admin | Warnings | needs workflow setup | unmapped | — | untested |
-| institution-admin-admissions-decision | Institution Admin | Admissions decision | needs workflow setup | unmapped | — | untested |
-| institution-admin-intakes | Institution Admin | Intakes | needs workflow setup | unmapped | — | untested |
-| institution-admin-billing | Institution Admin | Billing | needs workflow setup | unmapped | — | blocked |
-| institution-admin-placement-companies-and-drives | Institution Admin | Placement companies and drives | needs workflow setup | unmapped | — | untested |
-| institution-admin-events | Institution Admin | Events | needs workflow setup | unmapped | — | untested |
-| organization-admin-cross-institution-management | Organization Admin | Cross-institution management | needs workflow setup | unmapped | — | untested |
-| organization-admin-placements | Organization Admin | Placements | needs workflow setup | unmapped | — | untested |
-| organization-admin-events | Organization Admin | Events | needs workflow setup | unmapped | — | untested |
-| organization-admin-administrator-changes | Organization Admin | Administrator changes | needs workflow setup | unmapped | — | untested |
-| super-admin-organization-edits | Super Admin | Organization edits | needs workflow setup | unmapped | — | untested |
-| super-admin-institutions | Super Admin | Institutions | needs workflow setup | unmapped | — | untested |
-| super-admin-organization-admins | Super Admin | Organization admins | needs workflow setup | unmapped | — | untested |
-| super-admin-analytics | Super Admin | Analytics | needs workflow setup | unmapped | — | untested |
-| super-admin-audit | Super Admin | Audit | needs workflow setup | unmapped | — | untested |
-| super-admin-settings | Super Admin | Settings | needs workflow setup | unmapped | — | untested |
-| super-admin-lower-role-denial | Super Admin | Lower-role denial | needs workflow setup | unmapped | — | untested |
-| super-admin-events-and-placements | Super Admin | Events and placements | needs workflow setup | unmapped | — | untested |
-| shared-profile-changes | Shared | Profile changes | needs workflow setup | unmapped | — | untested |
-| shared-settings-persistence | Shared | Settings persistence | needs workflow setup | unmapped | — | untested |
-| shared-notifications | Shared | Notifications | needs workflow setup | unmapped | — | untested |
-| shared-approved-recovery-boundaries | Shared | Approved recovery boundaries | needs workflow setup | unmapped | — | untested |
-| shared-meeting-access | Shared | Meeting access | needs workflow setup | unmapped | — | blocked |
-| shared-assistant | Shared | Assistant | needs workflow setup | unmapped | — | blocked |
-| shared-knowledge-documents | Shared | Knowledge documents | needs workflow setup | unmapped | — | blocked |
-| shared-private-file-expiry | Shared | Private file expiry | needs workflow setup | unmapped | — | untested |
-| shared-keyboard-and-screen-reader-review | Shared | Keyboard and screen reader review | needs workflow setup | unmapped | — | manual |
-| shared-cross-browser-review | Shared | Cross-browser review | needs workflow setup | unmapped | — | manual |
-| SES-02 | Shared | Login unavailable before hydration, recovery link accessible | scripts disabled | browser | [e2e/readiness.spec.mjs](../e2e/readiness.spec.mjs) | unexecuted |
-| ADM-01 | Institution Admin | Create a department, reload, deny visibility in other campus | admin and admin-au | browser | [e2e/admin.spec.mjs](../e2e/admin.spec.mjs) | unexecuted |
-| STU-06 | Student | Switch Sydney weeks without leaking static slots | student-au + multi_week_timetable | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
+| ID | Primary role and scope | Expected outcome or open workflow | Fixture | Layer | Test | Status | Next verification |
+|---|---|---|---|---|---|---|---|
+| STU-01 | Student (own enrollment) | [Open enrolled subject and reject foreign subject](../src/app/dashboard/student/subjects) | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| STU-02 | Student (own enrollment) | [Five static weekday rooms without second-week entries](../src/app/dashboard/student/timetable) | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| STU-03 | Student (own enrollment) | [One attended session and pending leave](../src/app/dashboard/student/attendance) | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| STU-04 | Student (own enrollment) | [Graded practice, quiz listing and course announcement](../src/app/dashboard/student/subjects) | student | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| STU-05 | Student (own enrollment) | [No section shows empty syllabus](../src/app/dashboard/student/subjects) | empty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| FAC-01 | Faculty (assigned section) | [Assigned section and foreign subject refusal](../src/app/dashboard/faculty/subjects) | faculty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| FAC-02 | Faculty (assigned section) | [Five static weekday classes and rooms](../src/app/dashboard/faculty/timetable) | faculty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| FAC-03 | Faculty (assigned section) | [Scheduled Monday and keyboard selection of extra period](../src/app/dashboard/faculty/attendance) | faculty | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| ATT-01 | Faculty (assigned section) | [Save extra period, reload notes and confirm student totals](../src/app/dashboard/faculty/attendance/attendance-client.tsx) | faculty-au + student-au | browser | [e2e/attendance.spec.mjs](../e2e/attendance.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| LEV-01 | Student (own enrollment) | [Reject reversed dates then persist submission and advisor approval](../src/app/dashboard/faculty/attendance/actions.ts) | student-au + faculty-au | browser | [e2e/leave.spec.mjs](../e2e/leave.spec.mjs) | unexecuted | Require approved advisor write and independent student readback |
+| DOC-01 | Institution Admin (institution) | [Reject bad type, upload and deny foreign read and write, verify owner bytes](../src/app/api/students/[id]/documents) | admin + student + admin-au + generated PNG | browser + HTTP | [e2e/document.spec.mjs](../e2e/document.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| PUB-01 | Visitor (public) | [Mobile keyboard navigation and empty tracker validation](../src/app/apply) | public | browser | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| PUB-02 | Visitor (public) | [Reject invalid applications, verify tracking, isolate the campus review queue](../src/app/apply) | fictional applicant, student and both admins | browser + HTTP | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| API-01 | Student (own enrollment) | [Academic HTTP contracts across India, Sydney and unconfigured campus including faculty and withdrawal denials](../scripts/ci/academic-smoke.mjs) | three campuses + withdrawn + faculty | HTTP | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| PAR-01 | Parent (linked child) | [Linked assignment and feedback](../src/app/dashboard/parent/assignments) | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| PAR-02 | Parent (linked child) | [No assignments without guardian link](../src/app/dashboard/parent/assignments) | unlinked | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| HOD-01 | HOD (cross-campus only) | [Home campus students without Sydney student](../src/app/dashboard/hod/students) | hod | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Add a second program and department on the same campus |
+| PH-01 | Program Head (cross-campus only) | [Home campus students without Sydney student](../src/app/dashboard/program-head/students) | program-head | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Add a second program and department on the same campus |
+| ORG-01 | Organization Admin (organization) | [Home campus without other organization](../src/app/dashboard/org-admin) | org-admin | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| SUP-01 | Super Admin (synthetic platform) | [India and Australia organization list](../src/app/dashboard/super-admin/organizations) | super-admin | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| SES-01 | Student (own enrollment) | [Sign out and refuse protected revisit](../src/components/sidebar.tsx) | student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| visitor-public-site-navigation | Visitor (public) | [Keyboard opens five mobile menu destinations and login](../src/components/landing/navbar.tsx) | anonymous, external assets blocked | browser | [e2e/navigation.spec.mjs](../e2e/navigation.spec.mjs) | unexecuted | Review focus return and screen reader announcements |
+| visitor-application-form-and-file-validation | Visitor (public) | [Required contact fields and malformed email stop the wizard and focus the invalid input](../src/app/apply/[institutionId]/page.tsx) | anonymous applicant | browser | [e2e/applicant.spec.mjs](../e2e/applicant.spec.mjs) | unexecuted | Verify unsupported file type and size refusal before review |
+| visitor-track-submitted-reference | Visitor (public) | [Recover from an unknown reference](../src/app/apply) | unknown reference | browser | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted | Check recovery with reviewed staging build |
+| visitor-offer-acceptance | Visitor (public) | [Offer acceptance](../src/app/apply) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| visitor-closed-prelaunch-onboarding-and-write-refusal | Visitor (public) | [Public content is available while onboarding, recovery and writes return the closed response](../scripts/ci/prelaunch-smoke.mjs) | second local server with SKILLARC_PRELAUNCH=true | HTTP | [e2e/prelaunch.spec.mjs](../e2e/prelaunch.spec.mjs) | unexecuted | Confirm the deployed prelaunch target under separate approval |
+| student-dashboard-totals | Student (own enrollment) | [Dashboard totals](../src/app/dashboard/student) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| student-multiweek-timetable-and-closures-in-browser | Student (own enrollment) | [Calendar closure messaging in browser](../src/app/dashboard/student/timetable) | needs workflow setup | unmapped | — | untested | Verify closure day and adjacent teaching day, including local timezone |
+| student-download-resources | Student (own enrollment) | [Download resources](../src/app/dashboard/student/subjects) | needs workflow setup | unmapped | — | untested | Replace placeholder resource locally with a private object and compare authorized bytes |
+| ASG-01 | Student (own enrollment) | [Submit file, verify bytes and foreign denial, grade and read feedback](../src/app/dashboard/student/subjects/[subjectId]/assignments/[assignmentId]) | student-au + faculty-au + student + text | browser + HTTP | [e2e/submission.spec.mjs](../e2e/submission.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| QZ-01 | Student (own enrollment) | [Submit one correct and one incorrect answer and verify persisted score](../src/app/dashboard/student/subjects/[subjectId]/assignments/[assignmentId]) | student-au + two synthetic questions | browser | [e2e/quiz.spec.mjs](../e2e/quiz.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| student-attendance-calculator | Student (own enrollment) | [38 of 51 is below 75% and one more attendance is required](../src/app/dashboard/student/attendance) | student-unconfigured with 38 of 51 attended | browser | [e2e/student-progress.spec.mjs](../e2e/student-progress.spec.mjs) | unexecuted | Verify at exact threshold and after new submissions |
+| student-published-results | Student (own enrollment) | [Published results](../src/app/dashboard/student/report-card) | needs workflow setup | unmapped | — | untested | Confirm publication semantics before asserting visibility and retraction |
+| student-report-card | Student (own enrollment) | [Grades route opens report card with matching assignment and grade-column scores](../src/app/dashboard/student/report-card) | student | browser | [e2e/results.spec.mjs](../e2e/results.spec.mjs) | unexecuted | Confirm grade publication rules and reviewed staging behavior |
+| student-admissions | Student (own enrollment) | [Admissions](../src/app/dashboard/student) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| student-billing | Student (own enrollment) | [Billing](../src/app/dashboard/student) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| student-placements-and-r-sum- | Student (own enrollment) | [Placements and résumé](../src/app/dashboard/student) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| student-events | Student (own enrollment) | [Events](../src/app/dashboard/student) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| student-project-groups | Student (own enrollment) | [Project groups](../src/app/dashboard/student) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| student-task-list | Student (own enrollment) | [Five pending links across coding, quizzes and assignments exclude submitted work](../src/app/dashboard/student/todo) | student with graded and unsubmitted work | browser | [e2e/student-progress.spec.mjs](../e2e/student-progress.spec.mjs) | unexecuted | Verify at exact threshold and after new submissions |
+| student-withdrawn-browser-access | Student (own enrollment) | [Withdrawal overrides the old section on the subject list and detail](../src/app/dashboard/student/subjects) | withdrawn | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Recheck with reviewed staging identities |
+| student-coding-submission | Student (own enrollment) | [Coding submission](../src/app/dashboard/student/subjects/[subjectId]/assignments/[assignmentId]) | needs workflow setup | unmapped | — | untested | Verify coding editor and submission without executing external code |
+| faculty-roster-withdrawal-semantics | Faculty (assigned section) | [Roster withdrawal semantics](../src/app/dashboard/faculty) | needs workflow setup | unmapped | — | untested | Compare dated roster to enrollment windows before and after withdrawal |
+| faculty-publish-material | Faculty (assigned section) | [Publish material](../src/app/dashboard/faculty/subjects) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-create-assignment | Faculty (assigned section) | [Create assignment](../src/app/dashboard/faculty/subjects) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-review-submissions | Faculty (assigned section) | [Review a second submission and resubmission](../src/app/dashboard/faculty/subjects) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-grade-and-release | Faculty (assigned section) | [Release policy and gradebook publication](../src/app/dashboard/faculty) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-reject-leave | Faculty (assigned section) | [Reject leave](../src/app/dashboard/faculty/attendance) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-attendance-overwrite-conflicts | Faculty (assigned section) | [Attendance overwrite conflicts](../src/app/dashboard/faculty/attendance) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-unassigned-same-campus-denial | Faculty (assigned section) | [Same-campus staff without a teaching assignment cannot open the subject](../src/app/dashboard/faculty/subjects) | unassigned | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Recheck with reviewed staging identities |
+| faculty-events | Faculty (assigned section) | [Events](../src/app/dashboard/faculty) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-placements | Faculty (assigned section) | [Placements](../src/app/dashboard/faculty) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| faculty-video-classroom | Faculty (assigned section) | [Video classroom](../src/app/dashboard/faculty) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| parent-switch-linked-children | Parent (linked child) | [Switch between a graded child and a child with no grades, then back](../src/app/dashboard/parent) | family, student and empty | browser | [e2e/results.spec.mjs](../e2e/results.spec.mjs) | unexecuted | Repeat with two distinct graded records |
+| PAR-03 | Parent (linked child) | [Linked child has one present session](../src/app/dashboard/parent/attendance) | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| PAR-04 | Parent (linked child) | [Linked child weekly course grid](../src/app/dashboard/parent/timetable) | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| parent-results | Parent (linked child) | [Linked parent sees graded assignment marks and feedback](../src/app/dashboard/parent/grades) | guardian | browser | [e2e/results.spec.mjs](../e2e/results.spec.mjs) | unexecuted | Confirm grade publication rules and reviewed staging behavior |
+| parent-billing | Parent (linked child) | [Billing](../src/app/dashboard/parent) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| parent-events | Parent (linked child) | [Events](../src/app/dashboard/parent) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| parent-unrelated-sibling-denial | Parent (linked child) | [Unrelated sibling denial](../src/app/dashboard/parent) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| hod-department-only-isolation | HOD (department) | [Department roster only shows assigned department students on a shared campus](../src/app/dashboard/hod) | hod + second department and program on same campus | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted | Independent authorization review of department assignment and scope |
+| hod-faculty | HOD (department) | [Faculty](../src/app/dashboard/hod) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| hod-sections | HOD (department) | [Sections](../src/app/dashboard/hod) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| HOD-02 | HOD (shared staff attendance screen only) | [Select scheduled and extra attendance periods on shared staff screen](../src/app/dashboard/faculty/attendance) | hod | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| hod-placements | HOD (department) | [Placements](../src/app/dashboard/hod) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| hod-events | HOD (department) | [Events](../src/app/dashboard/hod) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| program-head-program-only-isolation | Program Head (program) | [Program-only isolation](../src/app/dashboard/program-head) | needs workflow setup | unmapped | — | blocked | Confirm authoritative program head mapping before asserting within-campus visibility |
+| program-head-courses | Program Head (program) | [Courses](../src/app/dashboard/program-head) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| program-head-sections | Program Head (program) | [Sections](../src/app/dashboard/program-head) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| PH-02 | Program Head (shared staff attendance screen only) | [Select scheduled and extra attendance periods on shared staff screen](../src/app/dashboard/faculty/attendance) | program-head | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| program-head-placements | Program Head (program) | [Placements](../src/app/dashboard/program-head) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| program-head-events | Program Head (program) | [Events](../src/app/dashboard/program-head) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-campus-setup | Institution Admin (institution) | [Campus setup](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-departments-and-programs | Institution Admin (institution) | [Program setup and department edits](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-faculty-assignments | Institution Admin (institution) | [Faculty assignments](../src/app/dashboard/institution-admin/faculty-subjects) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-students-and-sections | Institution Admin (institution) | [Students and sections](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-imports-and-partial-errors | Institution Admin (institution) | [Imports and partial errors](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-scheduling | Institution Admin (institution) | [Scheduling](../src/app/dashboard/institution-admin/timetable) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-parent-links | Institution Admin (institution) | [Parent links](../src/app/dashboard/institution-admin/parents) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-attendance | Institution Admin (institution) | [Attendance](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-warnings | Institution Admin (institution) | [Warnings](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-admissions-decision | Institution Admin (institution) | [Admissions decision](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-intakes | Institution Admin (institution) | [Intakes](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-billing | Institution Admin (institution) | [Billing](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| institution-admin-placement-companies-and-drives | Institution Admin (institution) | [Placement companies and drives](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| institution-admin-events | Institution Admin (institution) | [Events](../src/app/dashboard/institution-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| organization-admin-cross-institution-management | Organization Admin (organization) | [Cross-institution management](../src/app/dashboard/org-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| organization-admin-placements | Organization Admin (organization) | [Placements](../src/app/dashboard/org-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| organization-admin-events | Organization Admin (organization) | [Events](../src/app/dashboard/org-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| organization-admin-administrator-changes | Organization Admin (organization) | [Administrator changes](../src/app/dashboard/org-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-organization-edits | Super Admin (synthetic platform) | [Organization edits](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-institutions | Super Admin (synthetic platform) | [Institutions](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-organization-admins | Super Admin (synthetic platform) | [Organization admins](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-analytics | Super Admin (synthetic platform) | [Analytics](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-audit | Super Admin (synthetic platform) | [Audit](../src/app/dashboard/super-admin/audit-logs) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-settings | Super Admin (synthetic platform) | [Settings](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-lower-role-denial | Super Admin (synthetic platform) | [Lower-role denial](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| super-admin-events-and-placements | Super Admin (synthetic platform) | [Events and placements](../src/app/dashboard/super-admin) | needs workflow setup | unmapped | — | untested | Add scoped synthetic success and denial checks |
+| shared-profile-changes | Shared (own account) | [Save and reload a synthetic staff introduction](../src/app/dashboard/account/profile) | unassigned | browser + HTTP | [e2e/account.spec.mjs](../e2e/account.spec.mjs) | unexecuted | Check additional roles and recovery from rejected updates |
+| shared-settings-persistence | Shared (own account) | [Persist a display name without changing the disabled full name](../src/app/dashboard/account/settings) | empty | browser + HTTP | [e2e/account.spec.mjs](../e2e/account.spec.mjs) | unexecuted | Check additional roles and recovery from rejected updates |
+| shared-notifications | Shared (own account) | [Toggle a due date push preference, reload and restore without sending](../src/app/dashboard/account/notifications) | student-unconfigured | browser + HTTP | [e2e/account.spec.mjs](../e2e/account.spec.mjs) | unexecuted | Check additional roles and recovery from rejected updates |
+| shared-approved-recovery-boundaries | Shared (each enabled role) | [Approved recovery boundaries](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | untested | Keep waived auth regression out of scope and verify changed recovery links only |
+| shared-meeting-access | Shared (each enabled role) | [Meeting access](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| shared-assistant | Shared (each enabled role) | [Assistant](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| shared-knowledge-documents | Shared (each enabled role) | [Knowledge documents](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | blocked | Confirm local feature flag and isolated provider substitute |
+| shared-private-file-expiry | Shared (each enabled role) | [Private file expiry](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | untested | Check expired link refusal, reauthorization and replacement download |
+| shared-keyboard-and-screen-reader-review | Shared (each enabled role) | [Keyboard and screen reader review](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | manual | Record observed behavior and environment |
+| shared-cross-browser-review | Shared (each enabled role) | [Cross-browser review](../src/components/sidebar.tsx) | needs workflow setup | unmapped | — | manual | Record observed behavior and environment |
+| SES-02 | Shared (anonymous) | [Login unavailable before hydration, recovery link accessible](../src/app/auth/login/page.tsx) | scripts disabled | browser | [e2e/readiness.spec.mjs](../e2e/readiness.spec.mjs) | unexecuted | Check slow device and screen reader behavior |
+| ADM-01 | Institution Admin (institution) | [Create a department, reload, deny visibility in other campus](../src/app/dashboard/institution-admin/departments) | admin and admin-au | browser | [e2e/admin.spec.mjs](../e2e/admin.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| STU-06 | Student (own enrollment) | [Switch Sydney weeks without leaking static slots](../src/app/dashboard/student/timetable) | student-au + multi_week_timetable | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted | Check closure messaging on staging |
+| PAR-05 | Parent (unlinked) | [No grades or feedback without a linked child](../src/app/dashboard/parent/grades) | unlinked | browser | [e2e/results.spec.mjs](../e2e/results.spec.mjs) | unexecuted | Verify against reviewed staging revision |
+| RLS-01 | Student (own and foreign campus) | [Own grade is readable, cannot be edited by the student and stays hidden from another campus](../supabase/tests/authorization_readiness.sql) | student + student-au | Auth + PostgREST | [e2e/records.spec.mjs](../e2e/records.spec.mjs) | unexecuted | Recheck on approved staging identities after authorization review |
+| RLS-02 | Student (own and foreign campus) | [Own attendance mark is readable, cannot be edited by the student and stays hidden from another campus](../supabase/tests/authorization_readiness.sql) | student + student-au | Auth + PostgREST | [e2e/records.spec.mjs](../e2e/records.spec.mjs) | unexecuted | Recheck on approved staging identities after authorization review |
+| PUB-03 | Visitor (Sydney admission) | [Replace attachments, submit in the wizard and verify a matching review record](../src/app/apply/[institutionId]/page.tsx) | two fictional one-pixel images and admin-au | browser + HTTP | [e2e/applicant.spec.mjs](../e2e/applicant.spec.mjs) | unexecuted | Confirm attachment retrieval after review |

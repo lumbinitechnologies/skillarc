@@ -65,7 +65,16 @@ test('PUB-02 application validation and authorized review queue', async ({
       expect(response.status()).toBe(account === 'student' ? 403 : 200);
       const body = await response.json();
       if (account === 'student') expect(body.applications).toBeUndefined();
-      else expect(body.applications).toEqual([]);
+      else {
+        expect(Array.isArray(body.applications)).toBe(true);
+        // The separate wizard journey may already have submitted its Sydney fixture.
+        expect(
+          body.applications.filter((app) => app.email !== 'wizard@skillarc-fixtures.invalid'),
+        ).toEqual([]);
+        expect(body.applications.length).toBeLessThanOrEqual(1);
+        expect(body.applications.some((app) => app.id === applicationId)).toBe(false);
+        expect(body.applications.every((app) => app.institution_id === fixtureId(200))).toBe(true);
+      }
     } finally {
       await other.close();
     }

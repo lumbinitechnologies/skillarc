@@ -123,13 +123,13 @@ export function SettingsFormClient() {
       <div className="glass-panel flex flex-col gap-5 p-6">
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Full name</label>
-            <Input value={data.full_name} disabled className="opacity-60" />
+            <label htmlFor="account-full-name" className="mb-1.5 block text-xs font-medium text-muted-foreground">Full name</label>
+            <Input id="account-full-name" value={data.full_name} disabled className="opacity-60" />
             <p className="mt-1 text-[11px] text-muted-foreground">Used for grading. Edit this from the Profile tab.</p>
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Display name</label>
-            <Input
+            <label htmlFor="account-display-name" className="mb-1.5 block text-xs font-medium text-muted-foreground">Display name</label>
+            <Input id="account-display-name"
               value={data.display_name}
               onChange={(e) => setData({ ...data, display_name: e.target.value })}
               placeholder="Name shown in discussions and chat"
@@ -139,8 +139,8 @@ export function SettingsFormClient() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Sortable name</label>
-            <Input
+            <label htmlFor="account-sortable-name" className="mb-1.5 block text-xs font-medium text-muted-foreground">Sortable name</label>
+            <Input id="account-sortable-name"
               value={data.sortable_name}
               onChange={(e) => setData({ ...data, sortable_name: e.target.value })}
               placeholder="e.g. Lastname, Firstname"
@@ -148,8 +148,8 @@ export function SettingsFormClient() {
             <p className="mt-1 text-[11px] text-muted-foreground">Used when your name appears in sorted lists.</p>
           </div>
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Language</label>
-            <select
+            <label htmlFor="account-language" className="mb-1.5 block text-xs font-medium text-muted-foreground">Language</label>
+            <select id="account-language"
               className={selectClasses}
               value={data.language}
               onChange={(e) => setData({ ...data, language: e.target.value })}
@@ -165,8 +165,8 @@ export function SettingsFormClient() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-muted-foreground">Time zone</label>
-            <select
+            <label htmlFor="account-time-zone" className="mb-1.5 block text-xs font-medium text-muted-foreground">Time zone</label>
+            <select id="account-time-zone"
               className={selectClasses}
               value={data.timezone}
               onChange={(e) => setData({ ...data, timezone: e.target.value })}
