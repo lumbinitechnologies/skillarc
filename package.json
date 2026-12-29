@@ -20,7 +20,8 @@
     "seed:client-meeting": "node --env-file=.env --import tsx scripts/seed-client-meeting-data.ts",
     "knowledge:backfill": "node --env-file=.env.local --import tsx scripts/backfill-knowledge.ts",
     "db:check-migrations": "node scripts/local/check-migrations.mjs",
-    "db:test-migrations": "node --test scripts/local/check-migrations.test.mjs"
+    "db:test-migrations": "node --test scripts/local/check-migrations.test.mjs",
+    "test:website": "node e2e/run.mjs"
   },
   "dependencies": {
     "@ai-sdk/groq": "^4.0.37",
@@ -57,18 +58,19 @@
     "zod": "^4.5.4"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "^4",
     "@types/node": "20.19.43",
     "@types/react": "19.3.0",
     "@types/react-dom": "^19",
     "eslint": "^9",
     "eslint-config-next": "16.3.0",
+    "eslint-plugin-react-hooks": "7.1.1-canary-e84e1492-20261031",
     "supabase": "^2.117.0",
     "tailwindcss": "^4",
     "ts-node": "^10.9.2",
     "tsx": "^4.23.0",
-    "typescript": "6.0.3",
-    "eslint-plugin-react-hooks": "7.1.1-canary-e84e1492-20261031"
+    "typescript": "6.0.3"
   },
   "overrides": {
     "eslint-plugin-react-hooks": "7.1.1-canary-e84e1492-20261031"

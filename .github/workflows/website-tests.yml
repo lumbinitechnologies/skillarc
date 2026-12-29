@@ -1,0 +1,44 @@
+name: Synthetic website journeys
+on:
+  pull_request:
+    branches: [staging]
+    paths:
+      - "e2e/**"
+      - "playwright.config.mjs"
+      - "scripts/fixtures/**"
+      - "scripts/ci/academic-smoke.mjs"
+      - "src/**"
+      - "supabase/migrations/**"
+      - "package*.json"
+      - ".github/workflows/website-tests.yml"
+permissions:
+  contents: read
+jobs:
+  chromium:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+        env:
+          ONNXRUNTIME_NODE_INSTALL_CUDA: skip
+      - run: node e2e/report.mjs
+        env:
+          WEB_DIFF_BASE: ${{ github.event.pull_request.base.sha }}
+      - run: node e2e/control.mjs
+      - run: npx playwright install --with-deps chromium --only-shell
+      # Failure details may include private session data. Never upload raw reports.
+      - name: Run isolated Chromium and API tests
+        run: |
+          npm run test:website > "$RUNNER_TEMP/website.log" 2>&1 || {
+            if test -f test-results/results.json; then node e2e/report.mjs --results; fi
+            exit 1
+          }
+          node e2e/report.mjs --results

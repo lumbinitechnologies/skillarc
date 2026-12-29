@@ -854,7 +854,7 @@ export async function reviewLeaveApplicationAction({
     return { success: false, error: "Leave application not found." }
   }
 
-  const { error: updateErr } = await supabase
+  const { data: saved, error: updateErr } = await supabase
     .from("leave_applications")
     .update({
       status,
@@ -863,9 +863,11 @@ export async function reviewLeaveApplicationAction({
       updated_at: new Date().toISOString(),
     })
     .eq("id", leaveId)
+    .select("id, status")
+    .maybeSingle()
 
-  if (updateErr) {
-    return { success: false, error: updateErr.message }
+  if (updateErr || saved?.id !== leaveId || saved.status !== status) {
+    return { success: false, error: "The decision was not saved. Refresh and try again." }
   }
 
   revalidatePath("/dashboard/faculty/attendance")

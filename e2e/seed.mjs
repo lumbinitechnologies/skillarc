@@ -1,0 +1,54 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createClient } from '@supabase/supabase-js';
+import { fixtureId, fixtureSql, fixtureVersion } from '../scripts/fixtures/academic.mjs';
+
+import { accounts, extra } from './accounts.mjs';
+export async function seed(directory, env, password) {
+  const { API_URL, SERVICE_ROLE_KEY } = env;
+  assert.equal(API_URL, 'http://127.0.0.1:58521');
+  const admin = createClient(API_URL, SERVICE_ROLE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const ids = {};
+  for (const { name, email } of accounts) {
+    const { data, error } = await admin.auth.admin.createUser({
+      email,
+      password,
+      email_confirm: true,
+      app_metadata: { fixture_version: fixtureVersion },
+    });
+    if (error) throw error;
+    ids[name] = data.user.id;
+  }
+  const sql = fixtureSql(ids, new Date());
+  for (let i = 0; i < 2; i++) {
+    execFileSync(
+      'docker',
+      ['exec', '-i', 'supabase_db_' + directory, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'],
+      { input: sql },
+    );
+    const profiles = extra.map(({ name, email, role }) => ({
+      id: ids[name],
+      name: '[Synthetic] ' + name,
+      email,
+      role,
+      is_active: true,
+      institution_id: role.endsWith('_ADMIN') ? null : fixtureId(100),
+      department_id: role.endsWith('_ADMIN') ? null : fixtureId(101),
+      organization_id: role === 'SUPER_ADMIN' ? null : fixtureId(1),
+    }));
+    const users = await admin.from('users').upsert(profiles);
+    if (users.error) throw new Error('Profile seed: ' + users.error.message);
+    const link = await admin.from('parent_student_relations').upsert({
+      id: fixtureId(400),
+      parent_id: ids.guardian,
+      student_id: ids.student,
+      relationship: 'guardian',
+    });
+    if (link.error) throw new Error('Guardian link: ' + link.error.message);
+  }
+  const { error } = await admin.storage.createBucket('student-documents', { public: false });
+  if (error && !/already exists/i.test(error.message)) throw error;
+  return ids;
+}

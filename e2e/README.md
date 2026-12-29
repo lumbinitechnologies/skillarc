@@ -1,0 +1,30 @@
+# Local website verification
+
+Use Node 24, npm, Docker and a clean checkout without environment files. Run on an isolated machine with free ports 38521 and 58520–58522. Docker can publish the Supabase ports on all interfaces. Keep them inaccessible from untrusted networks.
+
+```sh
+npm ci
+npx playwright install --with-deps chromium --only-shell
+node e2e/control.mjs
+node e2e/report.mjs
+npm run test:website
+```
+
+For a smaller fresh run use `npm run test:website -- -g 'STU-01|FAC-03|ATT-01'`. Each invocation uses a random local Supabase project, a temporary copy of the tracked migrations, local Auth admin provisioning and a private storage bucket. The CLI is pinned by the lockfile. No hosted credentials are required. Never run the seed against another database. The runner attempts to stop only its own project and removes its temporary directory after a successful stop. If interrupted, verify the printed temporary directory and project ID before using `npx supabase stop --no-backup --workdir <that-directory>`. Never reset the shared stack.
+
+Next runs in development mode with Webpack. Playwright uses one worker, no retries, new contexts and real password sign-in. The attendance test delays a real request until controls have been checked. No response is fabricated. The normal production build and the separate closed prelaunch rehearsal are independent checks. The CPU model smoke, SQL tests and other server checks remain in Database CI.
+
+## Evidence
+
+Read `test-results/coverage.md`, `test-results/coverage.json`, the underlying Playwright `test-results/results.json` and `playwright-report/index.html` after a run. Keep reports, Next logs and error contexts private. Run again from a fresh stack for repeatability. Do not run Playwright directly on an existing server. Never post raw diagnostics or session data. The CI workflow publishes no traces or report files.
+
+The [register](../docs/FIXTURE_COVERAGE.md) measures named scenarios. It does not establish completeness, route coverage, line coverage or staging acceptance. Each cross-role journey counts once under its primary role. Registered means a test reference exists. Only execution records count towards executed and passed. A filtered run leaves other tests unexecuted. The boundary subset includes scenarios explicitly tagged in the JSON. The closed prelaunch smoke and existing server and SQL suites are tracked separately and get no credit in these totals.
+
+For new behavior update `e2e/scenarios.json`, start the test title with its unique ID, and regenerate with `node e2e/report.mjs --write`. Review the route diff and match changes to scenarios before committing. `WEB_DIFF_BASE=origin/staging node e2e/report.mjs` lists changed sources for human review. This signal cannot infer business requirements. Custom workflows within a page, feature flags and shared flows still need role-by-role review.
+
+## Scope and limitations
+
+- The local academic generator uses the run date, two anchored weeks, three organizations and active, empty and withdrawn relationships. Sydney enables multiweek scheduling. The India parent is linked to the active student. A second parent has no links. Browser-only roles and links are not installed by the hosted generator.
+- The campus checks do not establish department or program isolation within a campus. The static parent grid does not verify selection on a multiweek campus. The grade check concerns existing feedback, not result publication. No real payment, email, meeting or AI provider is needed.
+- LEV-01 requires an actual saved advisor decision. It must fail if the database leaves the request pending. Do not grant broader permissions or substitute a service-role write to make it pass.
+- Hosted verification requires review and an identified staging deployment, a separately approved synthetic target, repeatable identities, safe cleanup and evidence for each role. This runner is local only.

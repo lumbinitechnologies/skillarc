@@ -1,0 +1,116 @@
+import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import assert from 'node:assert/strict';
+const rows = JSON.parse(readFileSync('e2e/scenarios.json'));
+const ids = new Set(rows.map((r) => r.id));
+assert.equal(ids.size, rows.length);
+const report = process.argv.includes('--results')
+  ? JSON.parse(readFileSync('test-results/results.json'))
+  : null;
+const results = new Map();
+function collect(suites) {
+  for (const suite of suites) {
+    collect(suite.suites ?? []);
+    for (const spec of suite.specs) {
+      const id = spec.title.split(' ')[0];
+      const row = rows.find((r) => r.id === id);
+      assert.equal(row?.file, 'e2e/' + spec.file, 'Unregistered scenario ' + id);
+      assert(!results.has(id), 'Duplicate ' + id);
+      const attempts = spec.tests.flatMap((t) => t.results);
+      const states = attempts.map((a) => a.status);
+      const status =
+        !states.length || states.every((s) => s === 'skipped')
+          ? 'skipped'
+          : states.every((s) => s === 'passed')
+            ? 'passed'
+            : states.at(-1) === 'passed'
+              ? 'flaky'
+              : 'failed';
+      results.set(id, {
+        status,
+        attempts: states,
+        ms: attempts.reduce((sum, a) => sum + a.duration, 0),
+      });
+    }
+  }
+}
+if (report) collect(report.suites);
+for (const r of rows) {
+  if (r.file) assert(readFileSync(r.file, 'utf8').includes(r.id), 'Missing reference ' + r.id);
+  Object.assign(r, results.get(r.id) ?? { status: r.need ?? 'unexecuted' });
+}
+const counts = (group) =>
+  Object.fromEntries(
+    ['passed', 'failed', 'flaky', 'skipped', 'unexecuted', 'blocked', 'untested', 'manual'].map((k) => [
+      k,
+      group.filter((r) => r.status === k).length,
+    ]),
+  );
+const summary = (group) => ({
+  total: group.length,
+  registered: group.filter((r) => r.file).length,
+  executed: group.filter((r) => ['passed', 'failed', 'flaky'].includes(r.status)).length,
+  ...counts(group),
+});
+const roles = [...new Set(rows.map((r) => r.role))];
+const output = {
+  environment: 'disposable local Supabase + Next.js',
+  started: report?.stats.startTime,
+  duration: report?.stats.duration,
+  all: summary(rows),
+  boundaries: summary(rows.filter((r) => r.boundary)),
+  roles: Object.fromEntries(roles.map((role) => [role, summary(rows.filter((r) => r.role === role))])),
+  rows,
+};
+console.log(output.all);
+const table = [
+  '| ID | Primary role | Expected outcome or open workflow | Fixture | Layer | Local evidence | Status |',
+  '|---|---|---|---|---|---|---|',
+  ...rows.map((r) =>
+    [
+      '',
+      r.id,
+      r.role,
+      r.outcome,
+      r.fixture,
+      r.layer,
+      r.file ? '[' + r.file + '](../' + r.file + ')' : '—',
+      r.status,
+      '',
+    ].join(' | ').trim(),
+  ),
+].join('\n');
+if (report) {
+  writeFileSync('test-results/coverage.json', JSON.stringify(output, null, 2));
+  writeFileSync('test-results/coverage.md', '# Local workflow results\n\n' + table + '\n');
+} else {
+  const file = 'docs/FIXTURE_COVERAGE.md';
+  const marker = '\n## Workflow register\n';
+  const expected =
+    readFileSync(file, 'utf8').split(marker)[0] +
+    marker +
+    '\nGenerated from [scenarios](../e2e/scenarios.json). Unexecuted means this source inventory carries no run result. See the [runner](../e2e/README.md) for local evidence.\n\n' +
+    table +
+    '\n';
+  if (process.argv.includes('--write')) writeFileSync(file, expected);
+  else
+    assert(
+      readFileSync(file, 'utf8') === expected,
+      'Regenerate workflow register with node e2e/report.mjs --write',
+    );
+}
+const routes = readdirSync('src/app', { recursive: true })
+  .filter((f) => /(^|\/)(page\.tsx|route\.ts)$/.test(f))
+  .sort();
+if (process.argv.includes('--write')) writeFileSync('e2e/routes.txt', routes.join('\n') + '\n');
+const known = new Set(readFileSync('e2e/routes.txt', 'utf8').trim().split('\n'));
+for (const path of routes) if (!known.has(path)) console.warn('Review new route:', path);
+if (process.env.WEB_DIFF_BASE) {
+  const changed = execFileSync(
+    'git',
+    ['diff', '--name-only', process.env.WEB_DIFF_BASE, 'HEAD', '--', 'src', 'supabase/migrations'],
+    { encoding: 'utf8' },
+  );
+  if (changed)
+    console.warn('Review changed behavior against #100, including existing routes:\n' + changed);
+}

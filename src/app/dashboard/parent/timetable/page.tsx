@@ -13,7 +13,7 @@ export default async function ParentTimetablePage() {
     ? await admin
         .from("timetable_slots")
         .select(`
-          section_id, day, period,
+          section_id, day, period, week_id,
           subjects:subject_id(id, name, code),
           faculty:faculty_id(id, name)
         `)
@@ -21,7 +21,11 @@ export default async function ParentTimetablePage() {
         .in("institution_id", institutionIds)
     : { data: [] }
 
-  const rawSlots = (slotsData.data ?? [])
+  // Match the student timetable on static campuses. Week-specific slots
+  // can remain in storage after multi-week schedules are disabled.
+  const rawSlots = (slotsData.data ?? []).filter(
+    slot => profile.features.includes("multi_week_timetable") || !slot.week_id
+  )
 
   const childTimetables = students.map((child) => {
     const slots = rawSlots

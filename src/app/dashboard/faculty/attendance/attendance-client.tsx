@@ -93,6 +93,12 @@ export default function AttendanceClient({
   const validPeriod = periodResult && "options" in periodResult &&
     periodResult.options.some(option => option.period === period) ? period : null
 
+  const [sessionAttempt, setSessionAttempt] = useState(0)
+  const sessionKey = validPeriod === null ? null : JSON.stringify([periodKey, validPeriod, sessionAttempt])
+  const [sessionRead, setSessionRead] = useState<{ key: string; failed: boolean } | null>(null)
+  const currentRead = sessionKey && sessionRead?.key === sessionKey ? sessionRead : null
+  const sessionReady = Boolean(currentRead && !currentRead.failed)
+
   function resetPeriod() {
     setSelectedPeriod("")
     setPeriodAttempt(attempt => attempt + 1)
@@ -202,7 +208,7 @@ export default function AttendanceClient({
     let isActive = true
 
     async function loadExistingSession() {
-      if (validPeriod === null) {
+      if (validPeriod === null || !sessionKey) {
         if (isActive) {
           setAttendance({})
           setNotes({})
@@ -222,6 +228,7 @@ export default function AttendanceClient({
 
       if (!isActive) return
 
+      setSessionRead({ key: sessionKey, failed: !result.success })
       if (result.success && result.exists) {
         setAttendance(result.records ?? {})
         setNotes(result.notes ?? {})
@@ -252,12 +259,14 @@ export default function AttendanceClient({
       }
     }
 
-    loadExistingSession()
+    loadExistingSession().catch(() => {
+      if (isActive && sessionKey) setSessionRead({ key: sessionKey, failed: true })
+    })
 
     return () => {
       isActive = false
     }
-  }, [selectedDate, selectedSection, selectedSubject, validPeriod])
+  }, [selectedDate, selectedSection, selectedSubject, validPeriod, sessionKey])
 
   // Load cumulative student rates for section
   useEffect(() => {
@@ -333,7 +342,7 @@ export default function AttendanceClient({
   const isFutureDate = selectedDate > todayIso
 
   async function performSave() {
-    if (validPeriod === null || isFutureDate) return
+    if (!sessionReady || validPeriod === null || isFutureDate) return
     setIsSaving(true)
     setFeedback(null)
 
@@ -405,7 +414,9 @@ export default function AttendanceClient({
     })
   }, [leaveApplications, leaveFilter])
 
+  const [reviewFeedback, setReviewFeedback] = useState<string | null>(null)
   const handleReviewLeave = async (leaveId: string, status: "APPROVED" | "REJECTED") => {
+    setReviewFeedback(null)
     setIsReviewingLeaveId(leaveId)
     const res = await reviewLeaveApplicationAction({ leaveId, status })
     setIsReviewingLeaveId(null)
@@ -417,13 +428,13 @@ export default function AttendanceClient({
             : l
         )
       )
-      setFeedback(
+      setReviewFeedback(
         status === "APPROVED"
           ? "🎉 Leave application approved successfully."
           : "Leave application rejected."
       )
     } else {
-      setFeedback("Error reviewing leave application: " + res.error)
+      setReviewFeedback("Error reviewing leave application: " + res.error)
     }
   }
 
@@ -492,6 +503,7 @@ export default function AttendanceClient({
       {/* ── LEAVE APPLICATIONS REVIEW VIEW ── */}
       {activeTab === "leaves" && (
         <div className="space-y-5">
+          {reviewFeedback && <p role="status">{reviewFeedback}</p>}
           <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <div>
@@ -702,7 +714,12 @@ export default function AttendanceClient({
                   setSelectedSubject(value)
                   resetPeriod()
                 }}
-                setSelectedPeriod={setSelectedPeriod}
+                setSelectedPeriod={value => {
+                  if (value !== selectedPeriod) {
+                    setSessionAttempt(attempt => attempt + 1)
+                    setSelectedPeriod(value)
+                  }
+                }}
                 setSelectedDate={value => {
                   setSelectedDate(value)
                   resetPeriod()
@@ -718,7 +735,7 @@ export default function AttendanceClient({
           </div>
 
       {/* ── CONFLICT WARNING BANNER (When marked by another faculty) ── */}
-      {conflictInfo?.isConflict && !isFutureDate && (
+      {sessionReady && conflictInfo?.isConflict && !isFutureDate && (
         <div className="rounded-3xl border border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/60 to-amber-50 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in duration-200">
           <div className="flex items-start gap-3.5">
             <div className="w-11 h-11 rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
@@ -751,7 +768,14 @@ export default function AttendanceClient({
       )}
 
       {/* ── MAIN WORKSPACE: 8-COL ROSTER + 4-COL SUMMARY ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {sessionKey && !currentRead && <p role="status">Loading attendance…</p>}
+      {currentRead?.failed && (
+        <p role="alert">
+          Attendance could not be loaded.{" "}
+          <button type="button" className="underline" onClick={() => setSessionAttempt(value => value + 1)}>Retry</button>
+        </p>
+      )}
+      <fieldset disabled={sessionKey !== null && !sessionReady} aria-label="Attendance records" className="grid min-w-0 grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Students Roster (8 cols) */}
         <div className="lg:col-span-8 space-y-6">
           <AttendanceTable
@@ -873,7 +897,7 @@ export default function AttendanceClient({
             )}
           </div>
         </div>
-      </div>
+      </fieldset>
       </>
       )}
 

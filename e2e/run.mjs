@@ -1,0 +1,87 @@
+import { execFileSync, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync, statSync } from 'node:fs';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { seed } from './seed.mjs';
+
+process.umask(0o077);
+for (const name of ['.env', '.env.local', '.env.development', '.env.development.local']) {
+  if (existsSync(name)) throw new Error('Use a clean checkout without environment files');
+}
+for (const port of [58520, 58521, 58522, 38521]) {
+  await new Promise((resolve, reject) => {
+    const server = createServer().once('error', reject);
+    server.listen(port, '127.0.0.1', () => server.close(resolve));
+  });
+}
+const project = 'skillarc-web-' + randomUUID().slice(0, 12);
+const dir = mkdtempSync(join(tmpdir(), project + '-'));
+const cli = (...args) =>
+  execFileSync('supabase', [...args, '--workdir', dir], {
+    stdio: ['ignore', 'pipe', 'ignore'],
+    encoding: 'utf8',
+    timeout: 600000,
+  });
+const clean = {
+  PATH: process.env.PATH,
+  HOME: process.env.HOME,
+  NEXT_TELEMETRY_DISABLED: '1',
+  PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,
+};
+mkdirSync(join(dir, 'supabase'));
+cpSync('supabase/migrations', join(dir, 'supabase/migrations'), { recursive: true });
+writeFileSync(
+  join(dir, 'supabase/config.toml'),
+  `project_id = "${project}"
+[api]
+port = 58521
+[db]
+port = 58522
+shadow_port = 58520
+major_version = 17
+[db.seed]
+enabled = false
+[studio]
+enabled = false
+[local_smtp]
+enabled = false
+[analytics]
+enabled = false
+[realtime]
+enabled = false
+[auth]
+enable_signup = false
+[auth.rate_limit]
+sign_in_sign_ups = 150
+`,
+);
+console.log('Local synthetic project', project, dir);
+try {
+  cli('start', '-x', 'imgproxy,edge-runtime,postgres-meta,vector,logflare,pooler');
+  const env = JSON.parse(cli('status', '-o', 'json'));
+  const password = randomUUID();
+  const ids = await seed(project, env, password);
+  console.log('Fixture replay complete');
+  const started = Date.now();
+  const result = spawnSync('playwright', ['test', ...process.argv.slice(2)], {
+    stdio: 'inherit',
+    env: {
+      ...clean,
+      NEXT_PUBLIC_SUPABASE_URL: env.API_URL,
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: env.ANON_KEY,
+      SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY,
+      WEB_TEST_PASSWORD: password,
+      WEB_STUDENT: ids.student,
+    },
+  });
+  process.exitCode = result.status ?? 1;
+  if (existsSync('test-results/results.json') && statSync('test-results/results.json').mtimeMs >= started) {
+    execFileSync(process.execPath, ['e2e/report.mjs', '--results'], { stdio: 'inherit' });
+  }
+} finally {
+  cli('stop', '--no-backup');
+  rmSync(dir, { recursive: true, force: true });
+  console.log('Removed disposable project', project);
+}
