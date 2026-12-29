@@ -282,7 +282,7 @@ export default function InstitutionsPage({ institutions: initial = [], onDeleteI
                           {inst.active ? "Active" : "Inactive"}
                         </span>
                       </td>
-                      <td style={{ padding:"12px 20px", color:"#9ca3af", fontSize:13 }}>{fmt(inst.created_at)}</td>
+                      <td style={{ padding:"12px 20px", color:"#9ca3af", fontSize:13 }}>{inst.created_at ? fmt(inst.created_at) : "—"}</td>
                       <td style={{ padding:"12px 20px" }} onClick={e => e.stopPropagation()}>
                         <div style={{ display:"flex", alignItems:"center", gap:8 }}>
                           <button

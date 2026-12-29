@@ -1,9 +1,15 @@
+import { redirect } from "next/navigation"
+import { ROLES } from "@/constants/roles"
+import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 import { relationOne } from "@/lib/academic-content-types"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { deleteInstitution } from "../actions"
 import InstitutionsClient from "./institutions-client"
 
 export default async function InstitutionsPage() {
+  const session = await getCurrentDashboardSession()
+  if (!session) redirect("/auth/login")
+  if (session.role !== ROLES.SUPER_ADMIN) redirect("/dashboard")
   const supabase = await createSupabaseServerClient()
 
   const { data: institutionsRaw, error: instError } = await supabase
@@ -13,7 +19,7 @@ export default async function InstitutionsPage() {
       name,
       domain,
       organization_id,
-      created_at, organizations(name)
+      organizations(name)
     `)
     .order("name")
 
@@ -41,7 +47,7 @@ export default async function InstitutionsPage() {
     code: inst.domain ?? "general",
     type: "college" as const,
     active: true,
-    created_at: inst.created_at ?? "",
+    created_at: "", // The institutions schema has no creation timestamp.
     organization_id: inst.organization_id ?? "",
     organization_name: relationOne(inst.organizations)?.name ?? "—",
     user_count: countMap[inst.id] ?? 0,

@@ -1,3 +1,6 @@
+import { redirect } from "next/navigation"
+import { ROLES } from "@/constants/roles"
+import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 import { relationOne } from "@/lib/academic-content-types"
 // app/dashboard/super-admin/org-admins/page.tsx
 
@@ -6,6 +9,9 @@ import OrgAdminsClient from "./org-admins-client"
 import { createOrgAdmin, deleteOrgAdmin, resetAdminPassword } from "../actions"
 
 export default async function OrgAdminsPage() {
+  const session = await getCurrentDashboardSession()
+  if (!session) redirect("/auth/login")
+  if (session.role !== ROLES.SUPER_ADMIN) redirect("/dashboard")
   const supabase = await createSupabaseServerClient()
 
   const { data: adminsRaw, error: adminsError } = await supabase
@@ -18,7 +24,7 @@ export default async function OrgAdminsPage() {
       organization_id,
       organizations(name)
     `)
-    .eq("role", "org_admin")
+    .eq("role", ROLES.ORG_ADMIN)
     .order("created_at", { ascending: false })
 
   if (adminsError) console.error("Admins fetch error:", adminsError.message, adminsError.details)
