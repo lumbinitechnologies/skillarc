@@ -463,13 +463,24 @@ export async function submitAssignmentAction(data: {
   // through an eligible enrollment or their validated current section.
   const { data: assignment } = await supabase
     .from("assignments")
-    .select("id, title, faculty_id, due_at, due_date, subject_id, type, max_score")
+    .select("id, title, faculty_id, due_date, subject_id, type, max_score")
     .eq("id", data.assignment_id)
     .maybeSingle()
   if (!assignment || assignment.subject_id !== data.subject_id) {
     return { success: false, error: "This assignment is unavailable for your account." }
   }
-  const dueInstant = parseExplicitInstant(assignment.due_at ?? assignment.due_date)
+  // The student projection excludes due_at. Use only the already authorized
+  // assignment for this server-only check. Never infer an open deadline on error.
+  const { data: deadline, error: deadlineError } = await createSupabaseAdminClient()
+    .from("assignments")
+    .select("due_at")
+    .eq("id", assignment.id)
+    .eq("subject_id", assignment.subject_id)
+    .maybeSingle()
+  if (deadlineError || !deadline) {
+    return { success: false, error: "The submission deadline could not be verified." }
+  }
+  const dueInstant = parseExplicitInstant(deadline.due_at ?? assignment.due_date)
   if (dueInstant && Date.now() - dueInstant.getTime() > 60_000) {
     return { success: false, error: "Submissions are closed for this assignment." }
   }

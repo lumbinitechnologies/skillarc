@@ -1,9 +1,13 @@
-import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, readdirSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 const rows = JSON.parse(readFileSync('e2e/scenarios.json'));
 const ids = new Set(rows.map((r) => r.id));
 assert.equal(ids.size, rows.length);
+for (const row of rows) {
+  assert(existsSync(row.source), 'Review removed source for ' + row.id);
+  assert(row.file ? !row.need : ['manual', 'blocked', 'untested'].includes(row.need), row.id);
+}
 const report = process.argv.includes('--results')
   ? JSON.parse(readFileSync('test-results/results.json'))
   : null;
@@ -34,6 +38,17 @@ function collect(suites) {
     }
   }
 }
+if (process.argv.includes('--discover')) {
+  const listing = JSON.parse(
+    execFileSync(process.execPath, ['node_modules/@playwright/test/cli.js', 'test', '--list', '--reporter=json'], {
+      encoding: 'utf8',
+      maxBuffer: 8 * 1024 * 1024,
+    }),
+  );
+  collect(listing.suites);
+  assert.deepEqual(new Set(results.keys()), new Set(rows.filter((r) => r.file).map((r) => r.id)));
+  results.clear();
+}
 if (report) collect(report.suites);
 for (const r of rows) {
   if (r.file) assert(readFileSync(r.file, 'utf8').includes(r.id), 'Missing reference ' + r.id);
@@ -41,10 +56,9 @@ for (const r of rows) {
 }
 const counts = (group) =>
   Object.fromEntries(
-    ['passed', 'failed', 'flaky', 'skipped', 'unexecuted', 'blocked', 'untested', 'manual'].map((k) => [
-      k,
-      group.filter((r) => r.status === k).length,
-    ]),
+    ['passed', 'failed', 'flaky', 'skipped', 'unexecuted', 'blocked', 'untested', 'manual'].map(
+      (k) => [k, group.filter((r) => r.status === k).length],
+    ),
   );
 const summary = (group) => ({
   total: group.length,
@@ -59,10 +73,15 @@ const output = {
   duration: report?.stats.duration,
   all: summary(rows),
   boundaries: summary(rows.filter((r) => r.boundary)),
-  roles: Object.fromEntries(roles.map((role) => [role, summary(rows.filter((r) => r.role === role))])),
+  roles: Object.fromEntries(
+    roles.map((role) => [role, summary(rows.filter((r) => r.role === role))]),
+  ),
   rows,
 };
 console.log(output.all);
+for (const row of rows) {
+  if (['failed', 'flaky', 'skipped'].includes(row.status)) console.log(row.status, row.id);
+}
 const table = [
   '| ID | Primary role | Expected outcome or open workflow | Fixture | Layer | Local evidence | Status |',
   '|---|---|---|---|---|---|---|',
@@ -77,7 +96,9 @@ const table = [
       r.file ? '[' + r.file + '](../' + r.file + ')' : '—',
       r.status,
       '',
-    ].join(' | ').trim(),
+    ]
+      .join(' | ')
+      .trim(),
   ),
 ].join('\n');
 if (report) {

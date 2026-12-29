@@ -28,6 +28,18 @@ export async function seed(directory, env, password) {
       ['exec', '-i', 'supabase_db_' + directory, 'psql', '-U', 'postgres', '-v', 'ON_ERROR_STOP=1'],
       { input: sql },
     );
+    const quiz = await admin
+      .from('assignments')
+      .update({
+        questions: [
+          { q: 'Which structure uses FIFO?', options: ['Queue', 'Stack'], answer: 0 },
+          { q: 'What is two plus three?', options: ['Four', 'Five'], answer: 1 },
+        ],
+      })
+      .eq('id', fixtureId(241))
+      .select('id')
+      .single();
+    if (quiz.error) throw new Error('Local quiz fixture unavailable');
     const profiles = extra.map(({ name, email, role }) => ({
       id: ids[name],
       name: '[Synthetic] ' + name,
@@ -40,6 +52,12 @@ export async function seed(directory, env, password) {
     }));
     const users = await admin.from('users').upsert(profiles);
     if (users.error) throw new Error('Profile seed: ' + users.error.message);
+    const staff = await admin.from('staff').upsert({
+      id: ids.unassigned,
+      institution_id: fixtureId(100),
+      employee_id: 'SYN-unassigned',
+    });
+    if (staff.error) throw new Error('Staff fixture unavailable');
     const link = await admin.from('parent_student_relations').upsert({
       id: fixtureId(400),
       parent_id: ids.guardian,
@@ -47,8 +65,27 @@ export async function seed(directory, env, password) {
       relationship: 'guardian',
     });
     if (link.error) throw new Error('Guardian link: ' + link.error.message);
+    for (const [table, column, key, count] of [
+      ['users', 'id', ids.student, 1],
+      ['parent_student_relations', 'parent_id', ids.guardian, 1],
+      ['parent_student_relations', 'parent_id', ids.unlinked, 0],
+      ['faculty_subjects', 'faculty_id', ids.unassigned, 0],
+      ['faculty_subjects', 'faculty_id', ids.faculty, 1],
+      ['enrolments', 'student_id', ids.withdrawn, 1],
+    ]) {
+      const result = await admin
+        .from(table)
+        .select('*', { count: 'exact', head: true })
+        .eq(column, key);
+      assert.equal(result.error, null);
+      assert.equal(result.count, count, table + ' fixture cardinality');
+    }
   }
-  const { error } = await admin.storage.createBucket('student-documents', { public: false });
-  if (error && !/already exists/i.test(error.message)) throw error;
+  for (const bucket of ['student-documents', 'assignments']) {
+    const { error } = await admin.storage.createBucket(bucket, { public: false });
+    if (error && !/already exists/i.test(error.message)) throw error;
+    const result = await admin.storage.getBucket(bucket);
+    assert.equal(result.data?.public, false);
+  }
   return ids;
 }

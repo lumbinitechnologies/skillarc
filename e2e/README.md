@@ -6,7 +6,7 @@ Use Node 24, npm, Docker and a clean checkout without environment files. Run on 
 npm ci
 npx playwright install --with-deps chromium --only-shell
 node e2e/control.mjs
-node e2e/report.mjs
+node e2e/report.mjs --discover
 npm run test:website
 ```
 
@@ -25,6 +25,7 @@ For new behavior update `e2e/scenarios.json`, start the test title with its uniq
 ## Scope and limitations
 
 - The local academic generator uses the run date, two anchored weeks, three organizations and active, empty and withdrawn relationships. Sydney enables multiweek scheduling. The India parent is linked to the active student. A second parent has no links. Browser-only roles and links are not installed by the hosted generator.
+- For a Firefox smoke run use `npx playwright install firefox` and `npm run test:website -- --browser firefox -g 'STU-01|FAC-03|PAR-04|SES-01|PUB-01'`. Firefox uses a sibling tab for password sign-in and the same isolated browser context for its session. Keep failure screenshots private.
 - The campus checks do not establish department or program isolation within a campus. The static parent grid does not verify selection on a multiweek campus. The grade check concerns existing feedback, not result publication. No real payment, email, meeting or AI provider is needed.
 - LEV-01 requires an actual saved advisor decision. It must fail if the database leaves the request pending. Do not grant broader permissions or substitute a service-role write to make it pass.
 - Hosted verification requires review and an identified staging deployment, a separately approved synthetic target, repeatable identities, safe cleanup and evidence for each role. This runner is local only.

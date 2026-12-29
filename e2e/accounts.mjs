@@ -1,5 +1,6 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['unassigned', 'FACULTY'],
   ['guardian', 'PARENT'],
   ['unlinked', 'PARENT'],
   ['hod', 'HOD'],

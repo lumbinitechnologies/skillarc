@@ -1,4 +1,4 @@
-import { test, expect } from './roles.mjs';
+import { test, expect, signIn } from './roles.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
 test('PUB-01 mobile keyboard tracking validation', async ({ page }) => {
@@ -14,7 +14,25 @@ test('PUB-01 mobile keyboard tracking validation', async ({ page }) => {
   await expect(page.getByText('Enter an application reference or email.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Track Application' })).toBeEnabled();
 });
-test('PUB-02 application validation and authorized review queue', async ({ request, page, login }) => {
+test('visitor-track-submitted-reference unknown reference can be corrected', async ({ page }) => {
+  await page.goto('/apply/status');
+  const input = page.getByPlaceholder(/Enter Reference Code/);
+  await input.fill('APP-1900-0000');
+  await input.press('Enter');
+  await expect(page.getByText(/Application not found. Please check/)).toBeVisible();
+  await expect(input).toBeEditable();
+  await input.fill('');
+  await input.press('Enter');
+  await expect(page.getByText('Enter an application reference or email.')).toBeVisible();
+  await expect(page.getByText(/Application not found/)).toHaveCount(0);
+});
+
+test('PUB-02 application validation and authorized review queue', async ({
+  request,
+  page,
+  login,
+  browser,
+}) => {
   const path = '/api/admissions/public-apply';
   const data = {
     institution_id: fixtureId(100),
@@ -24,13 +42,34 @@ test('PUB-02 application validation and authorized review queue', async ({ reque
     email: 'candidate@skillarc-fixtures.invalid',
   };
   expect((await request.post(path, { data: {} })).status()).toBe(400);
-  expect((await request.post(path, { data: { ...data, program_id: fixtureId(202) } })).status()).toBe(
-    400,
-  );
+  expect(
+    (await request.post(path, { data: { ...data, program_id: fixtureId(202) } })).status(),
+  ).toBe(400);
   const response = await request.post(path, { data });
   expect(response.status()).toBe(201);
   const { applicationId, referenceCode } = await response.json();
   expect(referenceCode).toMatch(/^APP-\d{4}-\d{4}$/);
+  await page.goto('/apply/status');
+  const tracking = page.getByPlaceholder(/Enter Reference Code/);
+  await tracking.fill(referenceCode);
+  await tracking.press('Enter');
+  await expect(page.getByRole('heading', { name: 'Synthetic Applicant' })).toBeVisible();
+  await expect(page.getByText('APPLIED', { exact: true }).first()).toBeVisible();
+  await expect(page.getByText('[Synthetic v1] Applied Computing', { exact: true })).toBeVisible();
+  expect((await request.get('/api/admissions')).status()).toBe(401);
+  for (const account of ['student', 'admin-au']) {
+    const other = await browser.newPage();
+    try {
+      await signIn(other, account);
+      const response = await other.request.get('/api/admissions');
+      expect(response.status()).toBe(account === 'student' ? 403 : 200);
+      const body = await response.json();
+      if (account === 'student') expect(body.applications).toBeUndefined();
+      else expect(body.applications).toEqual([]);
+    } finally {
+      await other.close();
+    }
+  }
   await login('admin');
   const list = await page.request.get('/api/admissions');
   expect(list.status()).toBe(200);

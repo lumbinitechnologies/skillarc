@@ -4,7 +4,7 @@ Owner: Keane; #66. This matrix separates implemented fixture data from verified 
 
 | Workflow | Current fixture data | Remaining readiness evidence |
 | --- | --- | --- |
-| Student/faculty/admin login | supported Auth Admin runner + linked profiles, two tenants | hosted password login, browser roles, Android binding |
+| Student/faculty/admin login | supported Auth Admin runner + linked profiles, three organizations | hosted password login, browser roles, Android binding |
 | Student academics | courses, formal enrollment, withdrawn/empty cases, static/multiweek schedules/closure, quiz/coding summaries | #55 APIs, explicit known-deadline storage contract, India/DST/date boundaries, long lists |
 | Assignment/submission | regular task + graded submission; no-deadline/ambiguous timestamp samples | actual synthetic uploaded file, due-instant/overdue/submitted exclusion, #58 journey |
 | Resources/announcements | announcements and intentionally unavailable resource metadata | owned downloadable file + content permissions + #57 journey |
@@ -65,7 +65,7 @@ Generated from [scenarios](../e2e/scenarios.json). Unexecuted means this source 
 | LEV-01 | Student | Reject reversed dates then persist submission and advisor approval | student-au + faculty-au | browser | [e2e/leave.spec.mjs](../e2e/leave.spec.mjs) | unexecuted |
 | DOC-01 | Institution Admin | Reject bad type, upload and deny foreign read and write, verify owner bytes | admin + student + admin-au + generated PNG | browser + HTTP | [e2e/document.spec.mjs](../e2e/document.spec.mjs) | unexecuted |
 | PUB-01 | Visitor | Mobile keyboard navigation and empty tracker validation | public | browser | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
-| PUB-02 | Visitor | Reject missing fields and mismatched program then verify application in admin queue | fictional applicant + admin | browser + HTTP | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
+| PUB-02 | Visitor | Reject invalid applications, verify tracking, isolate the campus review queue | fictional applicant, student and both admins | browser + HTTP | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
 | API-01 | Student | Academic HTTP contracts across India, Sydney and unconfigured campus including faculty and withdrawal denials | three campuses + withdrawn + faculty | HTTP | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
 | PAR-01 | Parent | Linked assignment and feedback | guardian + student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
 | PAR-02 | Parent | No assignments without guardian link | unlinked | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
@@ -76,14 +76,14 @@ Generated from [scenarios](../e2e/scenarios.json). Unexecuted means this source 
 | SES-01 | Student | Sign out and refuse protected revisit | student | browser | [e2e/scope.spec.mjs](../e2e/scope.spec.mjs) | unexecuted |
 | visitor-public-site-navigation | Visitor | Public site navigation | needs workflow setup | unmapped | — | untested |
 | visitor-application-form-and-file-validation | Visitor | Application form and file validation | needs workflow setup | unmapped | — | untested |
-| visitor-track-submitted-reference | Visitor | Track submitted reference | needs workflow setup | unmapped | — | untested |
+| visitor-track-submitted-reference | Visitor | Recover from an unknown reference | unknown reference | browser | [e2e/public.spec.mjs](../e2e/public.spec.mjs) | unexecuted |
 | visitor-offer-acceptance | Visitor | Offer acceptance | needs workflow setup | unmapped | — | untested |
 | visitor-closed-prelaunch-onboarding-and-write-refusal | Visitor | Closed prelaunch onboarding and write refusal | needs workflow setup | unmapped | — | untested |
 | student-dashboard-totals | Student | Dashboard totals | needs workflow setup | unmapped | — | untested |
-| student-multiweek-timetable-and-closures-in-browser | Student | Multiweek timetable and closures in browser | needs workflow setup | unmapped | — | untested |
+| student-multiweek-timetable-and-closures-in-browser | Student | Calendar closure messaging in browser | needs workflow setup | unmapped | — | untested |
 | student-download-resources | Student | Download resources | needs workflow setup | unmapped | — | untested |
-| student-upload-and-submit-assignment | Student | Upload and submit assignment | needs workflow setup | unmapped | — | untested |
-| student-quiz-attempt-and-results | Student | Quiz attempt and results | needs workflow setup | unmapped | — | untested |
+| ASG-01 | Student | Submit file, verify bytes and foreign denial, grade and read feedback | student-au + faculty-au + student + text | browser + HTTP | [e2e/submission.spec.mjs](../e2e/submission.spec.mjs) | unexecuted |
+| QZ-01 | Student | Submit one correct and one incorrect answer and verify persisted score | student-au + two synthetic questions | browser | [e2e/quiz.spec.mjs](../e2e/quiz.spec.mjs) | unexecuted |
 | student-attendance-calculator | Student | Attendance calculator | needs workflow setup | unmapped | — | untested |
 | student-published-results | Student | Published results | needs workflow setup | unmapped | — | untested |
 | student-report-card | Student | Report card | needs workflow setup | unmapped | — | untested |
@@ -93,16 +93,16 @@ Generated from [scenarios](../e2e/scenarios.json). Unexecuted means this source 
 | student-events | Student | Events | needs workflow setup | unmapped | — | untested |
 | student-project-groups | Student | Project groups | needs workflow setup | unmapped | — | untested |
 | student-task-list | Student | Task list | needs workflow setup | unmapped | — | untested |
-| student-withdrawn-browser-access | Student | Withdrawn browser access | needs workflow setup | unmapped | — | untested |
+| student-withdrawn-browser-access | Student | Withdrawal overrides the old section on the subject list and detail | withdrawn | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
 | student-coding-submission | Student | Coding submission | needs workflow setup | unmapped | — | untested |
 | faculty-roster-withdrawal-semantics | Faculty | Roster withdrawal semantics | needs workflow setup | unmapped | — | untested |
 | faculty-publish-material | Faculty | Publish material | needs workflow setup | unmapped | — | untested |
 | faculty-create-assignment | Faculty | Create assignment | needs workflow setup | unmapped | — | untested |
-| faculty-review-submissions | Faculty | Review submissions | needs workflow setup | unmapped | — | untested |
-| faculty-grade-and-release | Faculty | Grade and release | needs workflow setup | unmapped | — | untested |
+| faculty-review-submissions | Faculty | Review a second submission and resubmission | needs workflow setup | unmapped | — | untested |
+| faculty-grade-and-release | Faculty | Release policy and gradebook publication | needs workflow setup | unmapped | — | untested |
 | faculty-reject-leave | Faculty | Reject leave | needs workflow setup | unmapped | — | untested |
 | faculty-attendance-overwrite-conflicts | Faculty | Attendance overwrite conflicts | needs workflow setup | unmapped | — | untested |
-| faculty-unassigned-same-campus-denial | Faculty | Unassigned same-campus denial | needs workflow setup | unmapped | — | untested |
+| faculty-unassigned-same-campus-denial | Faculty | Same-campus staff without a teaching assignment cannot open the subject | unassigned | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
 | faculty-events | Faculty | Events | needs workflow setup | unmapped | — | untested |
 | faculty-placements | Faculty | Placements | needs workflow setup | unmapped | — | untested |
 | faculty-video-classroom | Faculty | Video classroom | needs workflow setup | unmapped | — | blocked |
@@ -116,17 +116,17 @@ Generated from [scenarios](../e2e/scenarios.json). Unexecuted means this source 
 | hod-department-only-isolation | HOD | Department-only isolation | needs workflow setup | unmapped | — | untested |
 | hod-faculty | HOD | Faculty | needs workflow setup | unmapped | — | untested |
 | hod-sections | HOD | Sections | needs workflow setup | unmapped | — | untested |
-| hod-attendance-periods | HOD | Attendance periods | needs workflow setup | unmapped | — | untested |
+| HOD-02 | HOD | Select scheduled and extra attendance periods on shared staff screen | hod | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
 | hod-placements | HOD | Placements | needs workflow setup | unmapped | — | untested |
 | hod-events | HOD | Events | needs workflow setup | unmapped | — | untested |
 | program-head-program-only-isolation | Program Head | Program-only isolation | needs workflow setup | unmapped | — | untested |
 | program-head-courses | Program Head | Courses | needs workflow setup | unmapped | — | untested |
 | program-head-sections | Program Head | Sections | needs workflow setup | unmapped | — | untested |
-| program-head-attendance-periods | Program Head | Attendance periods | needs workflow setup | unmapped | — | untested |
+| PH-02 | Program Head | Select scheduled and extra attendance periods on shared staff screen | program-head | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |
 | program-head-placements | Program Head | Placements | needs workflow setup | unmapped | — | untested |
 | program-head-events | Program Head | Events | needs workflow setup | unmapped | — | untested |
 | institution-admin-campus-setup | Institution Admin | Campus setup | needs workflow setup | unmapped | — | untested |
-| institution-admin-departments-and-programs | Institution Admin | Departments and programs | needs workflow setup | unmapped | — | untested |
+| institution-admin-departments-and-programs | Institution Admin | Program setup and department edits | needs workflow setup | unmapped | — | untested |
 | institution-admin-faculty-assignments | Institution Admin | Faculty assignments | needs workflow setup | unmapped | — | untested |
 | institution-admin-students-and-sections | Institution Admin | Students and sections | needs workflow setup | unmapped | — | untested |
 | institution-admin-imports-and-partial-errors | Institution Admin | Imports and partial errors | needs workflow setup | unmapped | — | untested |
@@ -161,3 +161,6 @@ Generated from [scenarios](../e2e/scenarios.json). Unexecuted means this source 
 | shared-private-file-expiry | Shared | Private file expiry | needs workflow setup | unmapped | — | untested |
 | shared-keyboard-and-screen-reader-review | Shared | Keyboard and screen reader review | needs workflow setup | unmapped | — | manual |
 | shared-cross-browser-review | Shared | Cross-browser review | needs workflow setup | unmapped | — | manual |
+| SES-02 | Shared | Login unavailable before hydration, recovery link accessible | scripts disabled | browser | [e2e/readiness.spec.mjs](../e2e/readiness.spec.mjs) | unexecuted |
+| ADM-01 | Institution Admin | Create a department, reload, deny visibility in other campus | admin and admin-au | browser | [e2e/admin.spec.mjs](../e2e/admin.spec.mjs) | unexecuted |
+| STU-06 | Student | Switch Sydney weeks without leaking static slots | student-au + multi_week_timetable | browser | [e2e/academic.spec.mjs](../e2e/academic.spec.mjs) | unexecuted |

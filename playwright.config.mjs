@@ -18,6 +18,7 @@ export default defineConfig({
     timezoneId: 'Asia/Kolkata',
     actionTimeout: 30000,
     trace: 'off',
+    screenshot: 'only-on-failure',
     serviceWorkers: 'block',
   },
   reporter: [
