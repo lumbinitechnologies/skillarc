@@ -2,6 +2,7 @@
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 
+import { getCurrentUserContext } from "@/lib/user-context"
 import { revalidatePath } from "next/cache"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 
@@ -9,38 +10,35 @@ interface CreateMeetingInput {
   title: string
   subject_id: string
   section_id: string
-  faculty_id: string
-  institution_id: string
   meeting_type: "instant" | "scheduled"
   scheduled_start?: string | null
   scheduled_end?: string | null
 }
 
-// Helper to generate readable random meeting codes (e.g. cse-sec-a-x7y8z)
-function generateMeetingCode() {
-  const chars = "abcdefghijklmnopqrstuvwxyz0123456789"
-  let segment = ""
-  for (let i = 0; i < 6; i++) {
-    segment += chars.charAt(Math.floor(Math.random() * chars.length))
+async function classroomActor() {
+  const actor = await getCurrentUserContext()
+  if (!actor?.is_active || !actor.institution_id || actor.isImpersonating) {
+    throw new Error("Classroom unavailable")
   }
-  return `meet-${segment}`
+  return actor
 }
 
 export async function createMeetingAction(input: CreateMeetingInput) {
   try {
     const supabase = await createSupabaseServerClient()
-    const meetingCode = generateMeetingCode()
+    const actor = await classroomActor()
+    const meetingCode = `meet-${crypto.randomUUID()}`
 
     const { data, error } = await supabase
       .from("meetings")
       .insert({
-        institution_id: input.institution_id,
+        institution_id: actor.institution_id,
         subject_id: input.subject_id,
         section_id: input.section_id,
-        faculty_id: input.faculty_id,
+        faculty_id: actor.id,
         meeting_code: meetingCode,
         title: input.title,
-        meeting_provider: "daily", // custom room default
+        meeting_provider: "jitsi",
         meeting_type: input.meeting_type,
         is_active: input.meeting_type === "instant", // active immediately if instant
         scheduled_start: input.scheduled_start || null,
@@ -66,12 +64,13 @@ export async function endMeetingAction(meetingId: string, subjectId: string) {
   try {
     const supabase = await createSupabaseServerClient()
 
+    const actor = await classroomActor()
     const { data, error } = await supabase
       .from("meetings")
-      .update({
-        is_active: false,
-        ended_at: new Date().toISOString(),
-      })
+      .update({ is_active: false })
+      .eq("faculty_id", actor.id)
+      .eq("subject_id", subjectId)
+      .eq("is_active", true)
       .eq("id", meetingId)
       .select()
       .single()
@@ -90,6 +89,7 @@ export async function endMeetingAction(meetingId: string, subjectId: string) {
 
 export async function getMeetingByCodeAction(meetingCode: string) {
   try {
+    await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     // Fetch active meeting details along with subject name & section name
@@ -114,6 +114,7 @@ export async function getMeetingByCodeAction(meetingCode: string) {
 
 export async function getActiveMeetingsAction(subjectId: string, sectionId: string) {
   try {
+    await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     const { data: meetings, error } = await supabase
@@ -136,22 +137,17 @@ export async function getActiveMeetingsAction(subjectId: string, sectionId: stri
 
 export async function postMeetingMessageAction(
   meetingId: string,
-  institutionId: string,
-  senderId: string,
-  senderName: string,
   message: string
 ) {
   try {
+    await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     const { data, error } = await supabase
       .from("meeting_messages")
       .insert({
         meeting_id: meetingId,
-        institution_id: institutionId,
-        sender_id: senderId,
-        sender_name: senderName,
-        message: message,
+        message: message.trim(),
       })
       .select()
       .single()
@@ -166,6 +162,7 @@ export async function postMeetingMessageAction(
 
 export async function getMeetingMessagesAction(meetingId: string) {
   try {
+    await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     const { data: messages, error } = await supabase
@@ -182,8 +179,9 @@ export async function getMeetingMessagesAction(meetingId: string) {
   }
 }
 
-export async function recordJoinMeetingAction(meetingId: string, userId: string) {
+export async function recordJoinMeetingAction(meetingId: string) {
   try {
+    const actor = await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     // Upsert participant record to register attendance join timestamps
@@ -191,9 +189,7 @@ export async function recordJoinMeetingAction(meetingId: string, userId: string)
       .from("meeting_participants")
       .upsert({
         meeting_id: meetingId,
-        user_id: userId,
-        joined_at: new Date().toISOString(),
-        left_at: null,
+        user_id: actor.id,
         is_present: true,
       }, {
         onConflict: "meeting_id,user_id"
@@ -209,18 +205,18 @@ export async function recordJoinMeetingAction(meetingId: string, userId: string)
   }
 }
 
-export async function recordLeaveMeetingAction(meetingId: string, userId: string) {
+export async function recordLeaveMeetingAction(meetingId: string) {
   try {
+    const actor = await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     const { data, error } = await supabase
       .from("meeting_participants")
       .update({
-        left_at: new Date().toISOString(),
         is_present: false,
       })
       .eq("meeting_id", meetingId)
-      .eq("user_id", userId)
+      .eq("user_id", actor.id)
       .select()
       .single()
 
@@ -234,6 +230,7 @@ export async function recordLeaveMeetingAction(meetingId: string, userId: string
 
 export async function getMeetingAnalyticsAction(meetingId: string) {
   try {
+    await classroomActor()
     const supabase = await createSupabaseServerClient()
 
     // Fetch participant logs alongside user details

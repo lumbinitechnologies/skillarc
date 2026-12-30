@@ -54,6 +54,7 @@ interface StudentSubjectDetailClientProps {
   assignments: AcademicAssignment[]
   submissions: AcademicSubmission[]
   classmates: AcademicStudent[]
+  videoEnabled: boolean
   meetings: CourseMeeting[]
   attendanceEntries: AttendanceEntry[]
   attendanceSummary: { total: number; present: number; absent: number; rate: number }
@@ -72,6 +73,7 @@ export function StudentSubjectDetailClient({
   assignments,
   submissions,
   classmates,
+  videoEnabled,
   meetings,
   attendanceEntries,
   attendanceSummary,
@@ -121,6 +123,7 @@ export function StudentSubjectDetailClient({
   }
 
   useEffect(() => {
+    if (!videoEnabled) return
     const channel = supabase
       .channel("student_live_meetings")
       .on<CourseMeeting>(
@@ -144,7 +147,7 @@ export function StudentSubjectDetailClient({
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [subject.id])
+  }, [subject.id, videoEnabled])
 
   // Merge announcements (materials with no due date) and other materials into Stream
   const legacyAnnouncements = assignments.filter(a => a.type === "Material" && !a.due_date)
@@ -324,7 +327,7 @@ export function StudentSubjectDetailClient({
           { id: "modules", label: "Modules", icon: BookOpen },
           { id: "syllabus", label: "Syllabus", icon: Book },
           { id: "grades", label: "Grades", icon: ClipboardList },
-          { id: "meetings", label: "Video Classroom", icon: Video },
+          ...(videoEnabled ? [{ id: "meetings", label: "Video Classroom", icon: Video }] : []),
           { id: "stream", label: "Feed", icon: MessageSquare },
           { id: "people", label: "Class Roster", icon: Users },
           { id: "attendance", label: "Attendance", icon: ClipboardList },
@@ -352,7 +355,7 @@ export function StudentSubjectDetailClient({
       <div className="space-y-6">
         
         {/* Real-time Live Lecture Banner Alert (Premium alert gradient) */}
-        {localMeetings.some(m => m.is_active) && (
+        {videoEnabled && localMeetings.some(m => m.is_active) && (
           <div className="bg-gradient-to-r from-[#F04438] to-[#FFB020] rounded-3xl p-6 text-white shadow-lg flex flex-col sm:flex-row items-center justify-between gap-6 animate-pulse">
             <div className="flex items-center gap-4">
               <span className="w-3.5 h-3.5 rounded-full bg-white animate-ping flex-shrink-0" />
@@ -753,7 +756,7 @@ export function StudentSubjectDetailClient({
         )}
 
         {/* Tab 4: Video classroom lectures log */}
-        {activeTab === "meetings" && (
+        {videoEnabled && activeTab === "meetings" && (
           <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden">
             <div className="px-6 py-5 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between gap-4">
               <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">

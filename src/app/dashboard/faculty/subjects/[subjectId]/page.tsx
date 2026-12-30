@@ -125,6 +125,10 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
     }
   }
 
+  const { data: teaching } = await supabase.from("faculty_subjects").select("section_id")
+    .eq("faculty_id", context.id).eq("subject_id", subjectId)
+  const classroomSections = (sections ?? []).filter(section =>
+    teaching?.some(row => !row.section_id || row.section_id === section.id))
   // 6. Fetch Meetings for this subject
   const { data: meetings = [] } = await supabase
     .from("meetings")
@@ -150,6 +154,8 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
       assignments={assignments ?? []}
       submissions={submissions ?? []}
       students={students ?? []}
+      classroomSections={classroomSections}
+      videoEnabled={context.features.includes("video_call") && classroomSections.length > 0 && !context.isImpersonating}
       meetings={meetings ?? []}
       projects={projects ?? []}
       gradeColumns={gradeColumns}

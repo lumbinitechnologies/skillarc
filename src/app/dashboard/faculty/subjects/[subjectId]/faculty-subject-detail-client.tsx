@@ -121,6 +121,8 @@ interface FacultySubjectDetailClientProps {
   announcements: CourseAnnouncement[]
   submissions: AcademicSubmission[]
   students: AcademicStudent[]
+  classroomSections: { id: string; name: string }[]
+  videoEnabled: boolean
   meetings: CourseMeeting[]
   projects: CourseProject[]
   gradeColumns?: GradebookColumn[]
@@ -137,6 +139,8 @@ export function FacultySubjectDetailClient({
   announcements,
   submissions,
   students,
+  classroomSections,
+  videoEnabled,
   meetings,
   projects,
   gradeColumns = EMPTY_DEFAULT_OPTIONS,
@@ -578,6 +582,7 @@ export function FacultySubjectDetailClient({
   }
 
   useEffect(() => {
+    if (!videoEnabled) return
     const channel = supabase
       .channel("live_meetings_channel")
       .on<CourseMeeting>(
@@ -601,7 +606,7 @@ export function FacultySubjectDetailClient({
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [subject.id])
+  }, [subject.id, videoEnabled])
 
   const handleStartInstantMeeting = async (title: string, sectionId: string) => {
     if (!title.trim() || !sectionId) {
@@ -613,12 +618,11 @@ export function FacultySubjectDetailClient({
       title: title.trim(),
       subject_id: subject.id,
       section_id: sectionId,
-      faculty_id: facultyId,
-      institution_id: institutionId,
       meeting_type: "instant"
     })
     setIsStartingMeeting(false)
     if (res.success && res.meeting) {
+      setLocalMeetings(prev => [res.meeting, ...prev.filter(item => item.id !== res.meeting.id)])
       window.open(`/meetings/${res.meeting.meeting_code}`, "_blank")
     } else {
       alert("Error starting meeting: " + res.error)
@@ -635,8 +639,6 @@ export function FacultySubjectDetailClient({
       title: meetTitle.trim(),
       subject_id: subject.id,
       section_id: meetSectionId,
-      faculty_id: facultyId,
-      institution_id: institutionId,
       meeting_type: "scheduled",
       scheduled_start: new Date(meetStart).toISOString(),
       scheduled_end: new Date(meetEnd).toISOString()
@@ -1264,7 +1266,7 @@ export function FacultySubjectDetailClient({
           { id: "modules", label: "Modules", icon: BookOpen },
           { id: "syllabus", label: "Syllabus", icon: Book },
           { id: "evaluation", label: "Evaluation", icon: CheckCircle },
-          { id: "meetings", label: "Video Classroom", icon: Video },
+          ...(videoEnabled ? [{ id: "meetings", label: "Video Classroom", icon: Video }] : []),
           { id: "announcements", label: "Stream", icon: MessageSquare },
           { id: "students", label: "Roster", icon: Users },
           { id: "attendance", label: "Attendance", icon: ClipboardList },
@@ -2890,7 +2892,7 @@ export function FacultySubjectDetailClient({
             </div>
           </div>
         )}
-        {activeTab === "meetings" && (
+        {videoEnabled && activeTab === "meetings" && (
           <div className="space-y-6 text-left">
             {/* Top meeting launch bar */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -2911,14 +2913,16 @@ export function FacultySubjectDetailClient({
                   <input
                     type="text"
                     placeholder="Enter lecture title (e.g. DFS/BFS Algorithms)"
+                    aria-label="Lecture title"
                     id="instant-meet-title"
                     className="flex-grow bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none transition-all"
                   />
                   <select
+                    aria-label="Lecture section"
                     id="instant-meet-section"
                     className="bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-700 outline-none cursor-pointer transition-all"
                   >
-                    {sections.map(s => (
+                    {classroomSections.map(s => (
                       <option key={s.id} value={s.id}>
                         Section {s.name}
                       </option>

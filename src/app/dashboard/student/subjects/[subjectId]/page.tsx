@@ -160,7 +160,7 @@ export default async function StudentSubjectDetailPage({ params }: PageProps) {
   }
 
   // 6. Fetch meetings matching student's section and subject
-  const { data: meetings = [] } = await adminClient
+  const { data: meetings = [] } = await sessionClient
     .from("meetings")
     .select("*")
     .eq("subject_id", subjectId)
@@ -284,6 +284,7 @@ export default async function StudentSubjectDetailPage({ params }: PageProps) {
       assignments={studentAssignments}
       submissions={submissions ?? []}
       classmates={classmates ?? []}
+      videoEnabled={context.features.includes("video_call") && !context.isImpersonating}
       meetings={meetings ?? []}
       attendanceEntries={attendanceEntries}
       attendanceSummary={attendanceSummary}
