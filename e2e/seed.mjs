@@ -186,6 +186,40 @@ export async function seed(directory, env, password) {
       employee_id: 'SYN-unassigned',
     });
     if (staff.error) throw new Error('Staff fixture unavailable');
+    // Same section and assignment as the unrelated student. Only the link
+    // and the student's own grade should distinguish these records.
+    for (const [index, name] of ['junior', 'senior'].entries()) {
+      const student = ids[name];
+      const school = {
+        institution_id: fixtureId(100),
+        program_id: fixtureId(102),
+        section_id: fixtureId(103),
+      };
+      const enrolment = fixtureId(410 + index);
+      const day = (offset) => new Date(anchor.getTime() + offset * 86400000).toISOString().slice(0, 10);
+      const rows = {
+        students: { id: student, ...school, semester: 1, registration_number: 'SYN-' + name },
+        enrolments: {
+          id: enrolment, student_id: student, ...school, status: 'ENROLLED',
+          started_at: day(-30), ended_at: day(180),
+        },
+        enrolment_units: {
+          id: fixtureId(412 + index), enrolment_id: enrolment, subject_id: fixtureId(104),
+          trainer_id: ids.faculty, status: 'ACTIVE', planned_start: day(-30), planned_end: day(180),
+        },
+        submissions: {
+          id: fixtureId(414 + index), assignment_id: fixtureId(140), student_id: student,
+          status: 'graded', grade: index ? 92 : 71, feedback: 'Progress for ' + name,
+        },
+        parent_student_relations: {
+          id: fixtureId(416 + index), parent_id: ids.pair, student_id: student, relationship: 'guardian',
+        },
+      };
+      for (const [table, row] of Object.entries(rows)) {
+        const result = await admin.from(table).upsert(row);
+        assert.equal(result.error, null, table + ': ' + result.error?.message);
+      }
+    }
     const family = await admin.from('parent_student_relations').upsert(
       [ids.student, ids.empty].map((student, index) => ({
         id: fixtureId(401 + index),
@@ -204,6 +238,9 @@ export async function seed(directory, env, password) {
     if (link.error) throw new Error('Guardian link: ' + link.error.message);
     for (const [table, column, key, count] of [
       ['users', 'id', ids.student, 1],
+      ['parent_student_relations', 'parent_id', ids.pair, 2],
+      ['submissions', 'student_id', ids.junior, 1],
+      ['submissions', 'student_id', ids.senior, 1],
       ['parent_student_relations', 'parent_id', ids.family, 2],
       ['parent_student_relations', 'parent_id', ids.guardian, 1],
       ['parent_student_relations', 'parent_id', ids.unlinked, 0],

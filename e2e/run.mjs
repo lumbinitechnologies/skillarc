@@ -98,6 +98,13 @@ try {
     env: {
       ...runtime,
       WEB_TEST_PASSWORD: password,
+      WEB_PAIR: ids.pair,
+      WEB_JUNIOR: ids.junior,
+      WEB_SENIOR: ids.senior,
+      WEB_GUARDIAN: ids.guardian,
+      WEB_UNLINKED: ids.unlinked,
+      WEB_NEIGHBOR: ids.neighbor,
+      WEB_AU: ids["student-au"],
       WEB_STUDENT: ids.student,
     },
   });
