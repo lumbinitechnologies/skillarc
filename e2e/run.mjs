@@ -25,7 +25,7 @@ for (const name of [
 ]) {
   if (existsSync(name)) throw new Error('Use a clean checkout without environment files');
 }
-for (const port of [58520, 58521, 58522, 38521, 38523]) {
+for (const port of [58520, 58521, 58522, 38521, 38523, 38524]) {
   await new Promise((resolve, reject) => {
     const server = createServer().once('error', reject);
     server.listen(port, '127.0.0.1', () => server.close(resolve));
@@ -97,6 +97,10 @@ try {
     stdio: 'inherit',
     env: {
       ...runtime,
+      RESEND_BASE_URL: 'http://127.0.0.1:38524',
+      RESEND_API_KEY: 're_fixture_' + randomUUID(),
+      RESEND_FROM_EMAIL: 'synthetic@skillarc-fixtures.invalid',
+      APPLICATION_VERIFICATION_SECRET: randomUUID() + randomUUID(),
       WEB_TEST_PASSWORD: password,
       WEB_FACULTY: ids.faculty,
       WEB_UNASSIGNED: ids.unassigned,

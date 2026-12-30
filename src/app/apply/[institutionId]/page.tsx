@@ -1,5 +1,6 @@
 "use client"
 
+import { validApplicationFile } from "@/modules/admissions/file-rules"
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 
 import React, { useState, useEffect, use } from "react"
@@ -92,6 +93,10 @@ export default function InstitutionApplyPage({
 
   function handleFileSelected(docId: string, file: File) {
     if (!file) return
+    if (!validApplicationFile(file.name, file.type, file.size)) {
+      setErrorMsg("Choose a non-empty PDF, Word, JPEG or PNG file up to 15 MiB.")
+      return
+    }
     setErrorMsg("")
     const sizeStr = file.size > 1024 * 1024
       ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
@@ -113,6 +118,7 @@ export default function InstitutionApplyPage({
         )
       )
     }
+    reader.onerror = () => setErrorMsg("Unable to read that file. Choose another file.")
     reader.readAsDataURL(file)
   }
 
@@ -232,7 +238,7 @@ export default function InstitutionApplyPage({
             name: d.name,
             document_type: d.type,
             file_name: d.fileName,
-            file_url: d.fileData || `/uploads/admissions/${d.type.toLowerCase()}.pdf`,
+            file_url: d.fileData,
           })),
       }
 
@@ -369,7 +375,7 @@ export default function InstitutionApplyPage({
                 <p className="text-[10px] font-bold uppercase tracking-wider font-['Space_Mono',monospace] text-[#EAAD62]">
                   Official Application Reference Code
                 </p>
-                <p className="text-2xl font-black font-['Space_Mono',monospace] text-[#EFEAD8] tracking-widest">
+                <p className="text-2xl font-black font-['Space_Mono',monospace] text-[#EFEAD8] tracking-normal break-all">
                   {submittedApp.referenceCode}
                 </p>
                 <p className="text-[11px] text-slate-400 font-sans">
@@ -379,7 +385,7 @@ export default function InstitutionApplyPage({
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-4">
                 <Link
-                  href={`/apply/status?id=${encodeURIComponent(submittedApp.referenceCode)}`}
+                  href="/apply/status"
                   className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#E57D37] to-[#FF5500] px-6 py-3.5 text-xs font-bold text-[#EFEAD8] shadow-lg shadow-[#FF5500]/25 hover:opacity-95 font-['Space_Grotesk',sans-serif] uppercase tracking-wider"
                 >
                   <span>Track Status & Sign Offer</span>
@@ -783,6 +789,7 @@ export default function InstitutionApplyPage({
                             onChange={(e) => {
                               if (e.target.files?.[0]) {
                                 handleFileSelected(doc.id, e.target.files[0])
+                                e.target.value = ""
                               }
                             }}
                             className="hidden"
@@ -821,7 +828,7 @@ export default function InstitutionApplyPage({
                                   </div>
                                 ) : (
                                   <p className="text-[11px] font-['Space_Mono',monospace] text-slate-400">
-                                    PDF, DOC, JPG or PNG (Max 15MB)
+                                    PDF, Word, JPEG or PNG. Up to 15 MiB per file and 60 MiB in total.
                                   </p>
                                 )}
                               </div>

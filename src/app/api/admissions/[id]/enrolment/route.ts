@@ -1,3 +1,4 @@
+import { actorHasFeature } from "@/lib/institution-feature"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
@@ -7,7 +8,7 @@ const adminRoles = new Set(["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"])
 
 async function access(id: string) {
   const actor = await getCurrentUserContext()
-  if (!actor?.is_active || actor.isImpersonating || !actor.institution_id || !adminRoles.has(actor.role)) return null
+  if (!actor || !(await actorHasFeature(actor, "admissions_workflow")) || !actor.institution_id || !adminRoles.has(actor.role)) return null
   const admin = createSupabaseAdminClient()
   const { data: application } = await admin
     .from("admissions_applications")

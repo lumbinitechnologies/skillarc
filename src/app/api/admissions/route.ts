@@ -1,3 +1,5 @@
+import { actorHasFeature } from "@/lib/institution-feature"
+import { z } from "zod"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
@@ -8,7 +10,7 @@ const adminRoles: Set<string> = new Set([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN, ROL
 async function authorize() {
   const actor = await getCurrentUserContext()
   if (!actor) return { response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) }
-  if (!adminRoles.has(actor.role) || !actor.institution_id) return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) }
+  if (!(await actorHasFeature(actor, "admissions_workflow")) || !adminRoles.has(actor.role) || !actor.institution_id) return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) }
   return { actor, admin: createSupabaseAdminClient() }
 }
 
@@ -19,11 +21,16 @@ export async function GET() {
     const { actor, admin } = auth
     const { data, error } = await admin
       .from("admissions_applications")
-      .select("*, programs(id,name), intakes(id,name,start_date,end_date), admission_documents(id,document_name,file_url,status), offer_letters(id,version,status,course_fees,term_start,rendered_html,agreement_document_id,signed_at,acceptance_reference)")
+      .select("*, programs(id,name), intakes(id,name,start_date,end_date), admission_documents(id,document_name,status), offer_letters(id,version,status,course_fees,currency,term_start,rendered_html,agreement_document_id,signed_at,acceptance_reference)")
       .eq("institution_id", actor.institution_id)
       .order("created_at", { ascending: false })
     if (error) throw error
-    return NextResponse.json({ applications: data ?? [] })
+    const applications = (data ?? []).map(row => ({
+      ...row,
+      application_data: { ...row.application_data, documents: undefined },
+      offer_letters: row.offer_letters?.sort((a: { version: number }, b: { version: number }) => b.version - a.version),
+    }))
+    return NextResponse.json({ applications }, { headers: { "Cache-Control": "private, no-store" } })
   } catch (error) {
     console.error("Admissions list error:", error)
     return NextResponse.json({ error: "Unable to load admissions" }, { status: 500 })
@@ -43,7 +50,7 @@ export async function POST(request: NextRequest) {
     const intakeId = typeof body.intake_id === "string" ? body.intake_id : null
     const feeConfigurationId = typeof body.fee_configuration_id === "string" ? body.fee_configuration_id : null
     const requestedStudentId = typeof body.student_id === "string" && body.student_id ? body.student_id : null
-    if (!firstName || !lastName || !email || !programId || !intakeId || !feeConfigurationId) {
+    if (!firstName || !lastName || !z.email().safeParse(email).success || !programId || !intakeId || !feeConfigurationId) {
       return NextResponse.json({ error: "first_name, last_name, email, program_id, intake_id, and fee_configuration_id are required" }, { status: 400 })
     }
     const { data: existing } = await admin.from("users").select("id,role").eq("institution_id", actor.institution_id).eq("email", email).maybeSingle()

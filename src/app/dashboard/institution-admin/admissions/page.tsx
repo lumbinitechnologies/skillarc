@@ -55,7 +55,7 @@ type Application = {
   visa_expiry?: string | null
   english_evidence?: string | null
   application_data?: Record<string, unknown> | null
-  status: "APPLIED" | "UNDER_REVIEW" | "APPROVED" | "OFFER_SENT" | "OFFER_ACCEPTED" | "DECLINED" | "REJECTED" | "ENROLLED"
+  status: "APPLIED" | "UNDER_REVIEW" | "APPROVED" | "OFFER_SENT" | "OFFER_ACCEPTED" | "DECLINED" | "REJECTED" | "EXPIRED" | "ENROLLED"
   program_id?: string
   intake_id?: string
   course_start_date?: string
@@ -66,13 +66,13 @@ type Application = {
   admission_documents?: Array<{
     id: string
     document_name: string
-    file_url: string
     status: string
   }>
   offer_letters?: Array<{
     id: string
     version: number
     status: string
+    currency: string
     course_fees: number
     term_start: string
     term_end: string
@@ -128,6 +128,7 @@ export default function AdmissionsPage() {
   const [activeTab, setActiveTab] = useState<string>("ALL")
   const [search, setSearch] = useState("")
   const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState("")
   const [selectedApp, setSelectedApp] = useState<Application | null>(null)
   const [previewDoc, setPreviewDoc] = useState<{ name: string; url: string } | null>(null)
 
@@ -174,7 +175,9 @@ export default function AdmissionsPage() {
 
       if (appsRes.ok) {
         const json = await appsRes.json()
-        setApplications(json.applications || [])
+        const current: Application[] = json.applications ?? []
+        setApplications(current)
+        setSelectedApp(selected => current.find(row => row.id === selected?.id) ?? null)
       }
 
       if (configRes.ok) {
@@ -247,42 +250,23 @@ export default function AdmissionsPage() {
       return
     }
 
+    if (actionName === "REJECTED" && !window.confirm("Reject this application? This ends the review.")) return
     setBusy(true)
+    setActionError("")
     try {
-      const endpoint =
-        actionName === "OFFER"
-          ? `/api/admissions/${id}/offer`
-          : actionName === "ACCEPT" || actionName === "DECLINE"
-          ? `/api/admissions/${id}/accept`
-          : `/api/admissions/${id}`
-
-      const method =
-        actionName === "OFFER" || actionName === "ACCEPT" || actionName === "DECLINE"
-          ? "POST"
-          : "PATCH"
-
-      const body =
-        actionName === "ACCEPT"
-          ? { decision: "accept" }
-          : actionName === "DECLINE"
-          ? { decision: "decline" }
-          : actionName === "OFFER"
-          ? undefined
-          : { status: actionName }
-
-      const res = await fetch(endpoint, {
-        method,
+      const generate = actionName === "OFFER"
+      const res = await fetch("/api/admissions/" + id + (generate ? "/offer" : ""), {
+        method: generate ? "POST" : "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: body ? JSON.stringify(body) : undefined,
+        body: generate ? undefined : JSON.stringify({ status: actionName }),
       })
-
-      if (res.ok) {
-        await loadData()
-        if (selectedApp?.id === id) {
-          const updated = applications.find((a) => a.id === id)
-          if (updated) setSelectedApp(updated)
-        }
+      if (!res.ok) {
+        const data = await res.json()
+        setActionError(data.error || "Review action failed. Refresh before retrying.")
       }
+      await loadData()
+    } catch {
+      setActionError("Unable to verify the change. Refresh before retrying.")
     } finally {
       setBusy(false)
     }
@@ -396,20 +380,14 @@ export default function AdmissionsPage() {
     const matchSearch =
       `${app.first_name} ${app.last_name} ${app.email}`.toLowerCase().includes(search.toLowerCase())
 
-    if (activeTab === "ALL") return matchSearch
-    if (activeTab === "APPLIED") return matchSearch && app.status === "APPLIED"
-    if (activeTab === "UNDER_REVIEW") return matchSearch && app.status === "UNDER_REVIEW"
-    if (activeTab === "OFFER_SENT") return matchSearch && (app.status === "OFFER_SENT" || app.status === "APPROVED")
-    if (activeTab === "OFFER_ACCEPTED") return matchSearch && app.status === "OFFER_ACCEPTED"
-    if (activeTab === "ENROLLED") return matchSearch && app.status === "ENROLLED"
-    return matchSearch
+    return matchSearch && (activeTab === "ALL" || app.status === activeTab)
   })
 
   // Metrics
   const totalCount = applications.length
   const appliedCount = applications.filter((a) => a.status === "APPLIED").length
   const reviewCount = applications.filter((a) => a.status === "UNDER_REVIEW").length
-  const offerCount = applications.filter((a) => a.status === "OFFER_SENT" || a.status === "APPROVED").length
+  const offerCount = applications.filter((a) => a.status === "OFFER_SENT").length
   const acceptedCount = applications.filter((a) => a.status === "OFFER_ACCEPTED").length
   const enrolledCount = applications.filter((a) => a.status === "ENROLLED").length
 
@@ -427,7 +405,7 @@ export default function AdmissionsPage() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Review online applications, issue legally compliant offer letters, and finalize academic course enrolments.
+            Review online applications, issue offers, and finalize academic course enrolments.
           </p>
         </div>
 
@@ -546,7 +524,8 @@ export default function AdmissionsPage() {
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto">
-          {["ALL", "APPLIED", "UNDER_REVIEW", "OFFER_SENT", "OFFER_ACCEPTED", "ENROLLED"].map((t) => (
+          {actionError && !selectedApp && <p role="alert" className="text-red-700">{actionError}</p>}
+          {["ALL", "APPLIED", "UNDER_REVIEW", "APPROVED", "OFFER_SENT", "OFFER_ACCEPTED", "REJECTED", "DECLINED", "EXPIRED", "ENROLLED"].map((t) => (
             <button
               key={t}
               onClick={() => setActiveTab(t)}
@@ -631,7 +610,7 @@ export default function AdmissionsPage() {
                           </button>
                         )}
 
-                        {(a.status === "APPROVED" || a.status === "UNDER_REVIEW") && (
+                        {a.status === "APPROVED" && (
                           <button
                             disabled={busy}
                             onClick={() => handleAction(a.id, "OFFER")}
@@ -641,13 +620,13 @@ export default function AdmissionsPage() {
                           </button>
                         )}
 
-                        {a.status === "OFFER_SENT" && (
+                        {a.status === "UNDER_REVIEW" && (
                           <button
                             disabled={busy}
-                            onClick={() => handleAction(a.id, "ACCEPT")}
-                            className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                            onClick={() => handleAction(a.id, "REJECTED")}
+                            className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
                           >
-                            Mark Accepted
+                            Reject
                           </button>
                         )}
 
@@ -759,16 +738,9 @@ export default function AdmissionsPage() {
                 const appVisa = profileValue(selectedApp.visa_type, selectedApp.application_data?.visa_type)
                 const appEnglish = profileValue(selectedApp.english_evidence, selectedApp.application_data?.english_evidence, selectedApp.application_data?.englishEvidence)
 
-                const allDocs = (selectedApp.admission_documents && selectedApp.admission_documents.length > 0)
-                  ? selectedApp.admission_documents
-                  : (Array.isArray(selectedApp.application_data?.documents))
-                  ? selectedApp.application_data.documents.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object").map((doc, idx) => ({
-                      id: `doc-${idx}`,
-                      document_name: profileValue(doc.name, doc.file_name, doc.document_type),
-                      file_url: profileValue(doc.file_url, doc.url),
-                      status: "UPLOADED",
-                    }))
-                  : []
+                const allDocs = (selectedApp.admission_documents ?? []).map(doc => ({
+                  ...doc, file_url: "/api/admissions/" + selectedApp.id + "/documents/" + doc.id,
+                }))
 
                 return (
                   <>
@@ -859,7 +831,8 @@ export default function AdmissionsPage() {
                                     <span>Preview</span>
                                   </button>
                                   <a
-                                    href={doc.file_url}
+                                    aria-label={"Download " + doc.document_name}
+                                    href={doc.file_url + "?download"}
                                     download={doc.document_name}
                                     target="_blank"
                                     rel="noopener noreferrer"
@@ -893,7 +866,7 @@ export default function AdmissionsPage() {
                     </div>
                     <div>
                       <p className="text-slate-400 font-semibold text-[10px] uppercase">Tuition Fee</p>
-                      <p className="font-bold text-slate-900">${latestOffer.course_fees?.toLocaleString()} AUD</p>
+                      <p className="font-bold text-slate-900">{latestOffer.currency} {latestOffer.course_fees?.toLocaleString()}</p>
                     </div>
                     <div>
                       <p className="text-slate-400 font-semibold text-[10px] uppercase">Signed At</p>
@@ -920,6 +893,7 @@ export default function AdmissionsPage() {
                 </button>
 
                 <div className="flex items-center gap-2 flex-wrap">
+                  {actionError && <p role="alert" className="text-red-700">{actionError}</p>}
                   {selectedApp.status === "APPLIED" && (
                     <button
                       disabled={busy}
@@ -940,7 +914,7 @@ export default function AdmissionsPage() {
                     </button>
                   )}
 
-                  {(selectedApp.status === "APPROVED" || selectedApp.status === "UNDER_REVIEW") && (
+                  {selectedApp.status === "APPROVED" && (
                     <button
                       disabled={busy}
                       onClick={() => handleAction(selectedApp.id, "OFFER")}
@@ -950,13 +924,13 @@ export default function AdmissionsPage() {
                     </button>
                   )}
 
-                  {selectedApp.status === "OFFER_SENT" && (
+                  {selectedApp.status === "UNDER_REVIEW" && (
                     <button
                       disabled={busy}
-                      onClick={() => handleAction(selectedApp.id, "ACCEPT")}
-                      className="rounded-2xl bg-emerald-50 border border-emerald-200 px-5 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition-all shadow-sm"
+                      onClick={() => handleAction(selectedApp.id, "REJECTED")}
+                      className="rounded-2xl bg-rose-50 border border-rose-200 px-5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-all shadow-sm"
                     >
-                      Mark Offer Accepted
+                      Reject application
                     </button>
                   )}
 
@@ -1301,7 +1275,7 @@ export default function AdmissionsPage() {
 
               <div className="flex items-center gap-2">
                 <a
-                  href={previewDoc.url}
+                  href={previewDoc.url + "?download"}
                   download={previewDoc.name}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -1320,13 +1294,13 @@ export default function AdmissionsPage() {
             </div>
 
             <div className="flex-1 bg-slate-100 p-4 sm:p-6 overflow-y-auto flex items-center justify-center min-h-[400px]">
-              {previewDoc.url.startsWith("data:image/") || previewDoc.url.endsWith(".png") || previewDoc.url.endsWith(".jpg") || previewDoc.url.endsWith(".jpeg") ? (
+              {/[.](png|jpe?g)[)]?$/i.test(previewDoc.name) ? (
                 <img
                   src={previewDoc.url}
                   alt={previewDoc.name}
                   className="max-h-[70vh] max-w-full rounded-2xl object-contain shadow-lg border border-slate-200"
                 />
-              ) : previewDoc.url.startsWith("data:application/pdf") || previewDoc.url.endsWith(".pdf") ? (
+              ) : /[.]pdf[)]?$/i.test(previewDoc.name) ? (
                 <iframe
                   src={previewDoc.url}
                   title={previewDoc.name}
@@ -1340,7 +1314,7 @@ export default function AdmissionsPage() {
                     This file format cannot be rendered inline. Click below to download or view in a dedicated viewer.
                   </p>
                   <a
-                    href={previewDoc.url}
+                    href={previewDoc.url + "?download"}
                     download={previewDoc.name}
                     target="_blank"
                     rel="noopener noreferrer"

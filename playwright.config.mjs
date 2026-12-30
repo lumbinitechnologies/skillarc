@@ -9,6 +9,11 @@ const server = {
 };
 export default defineConfig({
   webServer: [
+    {
+      ...server,
+      command: 'node e2e/mail-server.mjs',
+      url: 'http://127.0.0.1:38524/health',
+    },
     server,
     {
       ...server,

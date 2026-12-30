@@ -2,6 +2,7 @@ import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
   ['applicant-one', 'STUDENT'],
   ['applicant-two', 'STUDENT'],
+  ['offer-holder', 'STUDENT'],
   ['intake-officer', 'INSTITUTION_ADMIN'],
   ['pair', 'PARENT'],
   ['coordinator', 'PROGRAM_HEAD'],

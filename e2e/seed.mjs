@@ -56,6 +56,10 @@ export async function seed(directory, env, password) {
       .select('id')
       .single();
     assert.equal(flags.error, null);
+    const sydney = await admin.from('organizations')
+      .update({ features: ['multi_week_timetable', 'admissions_workflow'] })
+      .eq('id', fixtureId(2)).select('id').single();
+    assert.equal(sydney.error, null);
     const companies = await admin.from('companies').upsert([
       { id: fixtureId(830), institution_id: fixtureId(100), name: 'India training partner' },
       { id: fixtureId(831), institution_id: fixtureId(200), name: 'Sydney training partner' },

@@ -1,0 +1,42 @@
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+
+// Process memory only. Never relay a message or log its contents.
+const endpoint = 'http://127.0.0.1:38524';
+const key = process.env.RESEND_API_KEY;
+if (!key?.startsWith('re_fixture_') || process.env.RESEND_BASE_URL !== endpoint ||
+    process.env.NEXT_PUBLIC_SUPABASE_URL !== 'http://127.0.0.1:58521')
+  throw new Error('Mail capture requires the disposable website runner');
+
+const inbox = new Map();
+createServer(async (req, res) => {
+  const send = (status, value) => {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(value));
+  };
+  if (req.url === '/health') return send(200, {});
+  if (req.headers.authorization !== 'Bearer ' + key) return send(403, {});
+  try {
+    const url = new URL(req.url, endpoint);
+    if (req.method === 'GET' && url.pathname === '/inbox')
+      return send(200, inbox.get(url.searchParams.get('to')) ?? []);
+    if (req.method !== 'POST' || url.pathname !== '/emails') return send(404, {});
+    let body = '';
+    for await (const part of req) {
+      body += part;
+      if (body.length > 262144) return send(413, {});
+    }
+    const { to, subject, text } = JSON.parse(body);
+    const recipients = [to].flat();
+    if (recipients.some(email => typeof email !== 'string' || !/^[^@\s]+@[^@\s]+\.invalid$/i.test(email)))
+      return send(400, {});
+    for (const email of recipients) {
+      const messages = inbox.get(email) ?? [];
+      messages.push({ subject, text });
+      inbox.set(email, messages);
+    }
+    send(200, { id: randomUUID() });
+  } catch {
+    send(400, {});
+  }
+}).listen(38524, '127.0.0.1');

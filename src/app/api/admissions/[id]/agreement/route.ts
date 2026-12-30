@@ -1,3 +1,4 @@
+import { actorHasFeature } from "@/lib/institution-feature"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
@@ -6,7 +7,7 @@ type Context = { params: Promise<{ id: string }> }
 
 export async function POST(request: NextRequest, { params }: Context) {
   const actor = await getCurrentUserContext()
-  if (!actor?.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+  if (!actor || !(await actorHasFeature(actor, "admissions_workflow")) || !actor.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   const { id } = await params
   const body = await request.json() as { rendered_html?: string; storage_bucket?: string; storage_path?: string }
   if (!body.rendered_html && (!body.storage_bucket || !body.storage_path)) return NextResponse.json({ error: "Agreement HTML or private storage reference is required" }, { status: 400 })

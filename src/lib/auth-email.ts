@@ -239,3 +239,21 @@ export async function sendPasswordResetEmail(params: {
     return { success: false, error: readErrorMessage(err) || "Failed to send email" }
   }
 }
+
+export async function sendApplicantCode(to: string, purpose: "track" | "accept" | "decline", code: string) {
+  const client = getResendClient()
+  if (!client) throw new Error("Verification email unavailable")
+  const action = purpose + " your " + (purpose === "track" ? "application" : "offer")
+  const { error } = await client.emails.send({
+    from: getFromEmail(),
+    to: [to],
+    subject: "SkillArc verification to " + action,
+    text: [
+      "Use this code only to " + action + " on SkillArc.",
+      code,
+      "It expires in 10 minutes and works once. Do not share it with anyone, including support.",
+      "If you did not request this code, ignore this email. No decision has been recorded by this request.",
+    ].join("\n\n"),
+  })
+  if (error) throw new Error("Verification email unavailable")
+}

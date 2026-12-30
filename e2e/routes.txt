@@ -6,6 +6,7 @@ api/account/profile/route.ts
 api/account/settings/route.ts
 api/admissions/[id]/accept/route.ts
 api/admissions/[id]/agreement/route.ts
+api/admissions/[id]/documents/[documentId]/route.ts
 api/admissions/[id]/enrolment/route.ts
 api/admissions/[id]/offer/route.ts
 api/admissions/[id]/route.ts

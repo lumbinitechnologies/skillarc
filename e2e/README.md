@@ -1,6 +1,6 @@
 # Local website verification
 
-Use Node 24, npm, Docker and a clean checkout without environment files. Run on an isolated machine with free ports 38521, 38523 and 58520–58522. Docker can publish the Supabase ports on all interfaces. Keep them inaccessible from untrusted networks.
+Use Node 24, npm, Docker and a clean checkout without environment files. Run on an isolated machine with free ports 38521, 38523, 38524 and 58520–58522. Docker can publish the Supabase ports on all interfaces. Keep them inaccessible from untrusted networks.
 
 ```sh
 npm ci
@@ -13,6 +13,14 @@ npm run test:website
 For a smaller fresh run use `npm run test:website -- -g 'STU-01|FAC-03|ATT-01'`. Each invocation uses a random local Supabase project, a temporary copy of the tracked migrations, local Auth admin provisioning and a private storage bucket. The CLI is pinned by the lockfile. No hosted credentials are required. Never run the seed against another database. The runner attempts to stop only its own project and removes its temporary directory after a successful stop. If interrupted, verify the printed temporary directory and project ID before using `npx supabase stop --no-backup --workdir <that-directory>`. Never reset the shared stack.
 
 The runner builds Next for production with the disposable local configuration, then starts it on loopback. Run in a clean checkout because this replaces the local `.next` output. Playwright uses one worker, no retries, new contexts and real password sign-in. The attendance test delays a real request until controls have been checked. No response is fabricated. A separate server on port 38523 runs with the prelaunch gate closed for the existing HTTP smoke, including write refusal. The CPU model smoke, SQL tests and other server checks remain in Database CI.
+
+## Applicant verification and private documents
+
+Run `npm run test:website -- -g 'applicant-|PUB-0|visitor-|admissions-|admission-existing-role|intake-last-seat'` for the public and admissions handoffs. The runner uses an ephemeral server secret and sends the mail SDK only to a loopback capture process on port 38524. It accepts synthetic recipients under `.invalid` and keeps messages in memory for the test run. Use the isolated runner without providing a mail key. Verification codes and signature data must stay out of reports.
+
+New references, verified tracking, consent and file registration depend on the reviewed applicant verification migration. The server requires a random, private `APPLICATION_VERIFICATION_SECRET` of at least 32 bytes and a working mail transport. If configuration is missing, verification fails closed. Never ship the runner’s capture configuration or an example key. Any hosted test needs separate authorization and a synthetic inbox. Confirm expiry, delayed delivery, retries, lock recovery and support procedures with the deployment owner. No staff action can replace the applicant’s decision.
+
+Public applicant files use a private `student-documents` bucket with an opaque application prefix until a student exists. Reviewers request the exact document through the authenticated admissions endpoint. Verify upload limits and the scanner in the [document policy](../docs/student-document-storage-policy.md) before any use with real files. The synthetic tests verify file validation and access control only.
 
 ## Evidence
 

@@ -1,3 +1,4 @@
+import { emailCode } from './mail.mjs';
 import { test, expect, signIn } from './roles.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
@@ -11,7 +12,7 @@ test('PUB-01 mobile keyboard tracking validation', async ({ page }) => {
   await expect(page).toHaveURL('/apply/status');
   const input = page.getByPlaceholder(/Enter Reference Code/);
   await input.press('Enter');
-  await expect(page.getByText('Enter an application reference or email.')).toBeVisible();
+  await expect(page.getByText('Enter your full application reference.')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Track Application' })).toBeEnabled();
 });
 test('visitor-track-submitted-reference unknown reference can be corrected', async ({ page }) => {
@@ -19,12 +20,19 @@ test('visitor-track-submitted-reference unknown reference can be corrected', asy
   const input = page.getByPlaceholder(/Enter Reference Code/);
   await input.fill('APP-1900-0000');
   await input.press('Enter');
-  await expect(page.getByText(/Application not found. Please check/)).toBeVisible();
+  await expect(page.getByText(/If the details match/)).toBeVisible();
+  const code = page.getByLabel('Verification code');
+  await expect(code).toBeFocused();
+  await code.fill('00000000');
+  await code.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: /could not be verified/ })).toBeVisible();
+  await expect(page.getByText(/identity check/)).toBeVisible();
   await expect(input).toBeEditable();
   await input.fill('');
   await input.press('Enter');
-  await expect(page.getByText('Enter an application reference or email.')).toBeVisible();
-  await expect(page.getByText(/Application not found/)).toHaveCount(0);
+  await expect(page.getByText('Enter your full application reference.')).toBeVisible();
+  await expect(code).toHaveCount(0);
+  await expect(page.getByText(/could not be verified/)).toHaveCount(0);
 });
 
 test('PUB-02 application validation and authorized review queue', async ({
@@ -48,14 +56,26 @@ test('PUB-02 application validation and authorized review queue', async ({
   const response = await request.post(path, { data });
   expect(response.status()).toBe(201);
   const { applicationId, referenceCode } = await response.json();
-  expect(referenceCode).toMatch(/^APP-\d{4}-\d{4}$/);
+  expect(referenceCode).toMatch(/^APP-\d{4}-[0-9A-F]{32}$/);
   await page.goto('/apply/status');
   const tracking = page.getByPlaceholder(/Enter Reference Code/);
   await tracking.fill(referenceCode);
   await tracking.press('Enter');
+  const code = page.getByLabel('Verification code');
+  await expect(code).toBeFocused();
+  await code.fill('00000000');
+  await code.press('Enter');
+  await expect(page.getByRole('alert').filter({ hasText: /could not be verified/ })).toBeVisible();
+  await code.fill(await emailCode(data.email));
+  await code.press('Enter');
   await expect(page.getByRole('heading', { name: 'Synthetic Applicant' })).toBeVisible();
   await expect(page.getByText('APPLIED', { exact: true }).first()).toBeVisible();
   await expect(page.getByText('[Synthetic v1] Applied Computing', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert').filter({ hasText: /could not be verified/ })).toHaveCount(0);
+  await expect(page).toHaveURL('/apply/status');
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Synthetic Applicant' })).toHaveCount(0);
+  await expect(page.getByLabel('Application reference')).toHaveValue('');
   expect((await request.get('/api/admissions')).status()).toBe(401);
   for (const account of ['student', 'admin-au']) {
     const other = await browser.newPage();
