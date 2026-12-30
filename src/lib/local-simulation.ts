@@ -8,7 +8,7 @@ export function localSimulationEnabled() {
     && process.env.SKILLARC_SIMULATION_KEY?.startsWith("fixture_") === true
 }
 
-export async function simulateLocal(kind:"code",payload:Record<string,unknown>):Promise<unknown> {
+export async function simulateLocal(kind:"code" | "comparison",payload:Record<string,unknown>):Promise<unknown> {
   if (!localSimulationEnabled()) throw new Error("Simulation unavailable")
   const result=await fetch("http://127.0.0.1:38524/simulation/"+kind,{
     method:"POST",

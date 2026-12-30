@@ -8,11 +8,15 @@ const textExtensions = new Set([
   "rb", "go", "cs", "rs", "php", "kt", "swift", "sql", "r", "ipynb", "css", "tex",
 ])
 
+export function isCourseText(name:string) {
+  return textExtensions.has(name.toLowerCase().split(".").pop() ?? "")
+}
+
 export function validCourseBytes(name: string, mime: string, bytes: Buffer) {
   if (!bytes.length || bytes.length > maxCourseFileBytes || /[\\/]/.test(name)) return false
   const ext = name.toLowerCase().split(".").pop() ?? ""
   const type = mime.split(";")[0].toLowerCase()
-  if (textExtensions.has(ext)) {
+  if (isCourseText(name)) {
     if (!/^(text\/(?!html)|application\/(json|javascript|x-\w+|octet-stream|typescript|sql))/.test(type)) return false
     if (bytes.includes(0)) return false
     try {

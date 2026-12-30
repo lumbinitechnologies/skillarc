@@ -77,3 +77,11 @@ The browser clock test advances only that page. [Database tests](../supabase/tes
 ```sh
 npm run test:website -- -g 'quiz-recovery|quiz-attempt-isolation|quiz-unanswered-confirmation|quiz-clock-closure|student-coding-submission'
 ```
+
+## Coursework review
+
+[Management checks](assessment-management.spec.mjs) exercise competing edits, private attachments, an open quiz, current teaching assignments and changes in access during review. Use the same isolated runner and directly signed-in test roles. The task editor sends the version it opened. A conflict requires a fresh read.
+
+The comparison endpoint accepts a submission ID and revision. It does not accept raw answers or arbitrary locations. A reviewer needs an active teaching assignment for the student's section and the organization's `plagiarism` feature. Only other current submissions for this task and section are eligible. The result is a text similarity estimate for a reviewer. It has no effect on marks, publication or discipline. Feedback, identities and unverified files are excluded. Earlier unversioned records are retained without presenting them as current results.
+
+The provisional implementation limits a comparison to 100 responses. It uses up to 16,000 characters of readable text per response. The two character-level distance checks use the first 1,024 characters. Unsupported, unreadable or oversized files require manual review. No permission to send work outside the institution or automatically judge authorship is assumed. In the disposable runner only, the additional `ai_evaluation` feature permits a simulated acknowledgement with just the count of comparisons. An interrupted acknowledgement saves no score. No live model or credentials are needed.

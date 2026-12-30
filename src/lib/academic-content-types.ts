@@ -8,6 +8,7 @@ export interface QuizQuestion {
 }
 export interface CodingTestCase { input: string; output: string }
 export interface AcademicAssignment {
+  updated_at?: string | null
   id: string
   subject_id: string
   faculty_id: string
@@ -50,6 +51,7 @@ export interface AcademicSubmission {
   code_content: string | null
   language?: string | null
   file_url: string | null
+  compared?: number
   plagiarism_rate?: number | null
   verification_status?: string | null
   ai_probability?: number | null

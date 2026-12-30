@@ -357,10 +357,15 @@ export async function GET(request: NextRequest, context: { params: Promise<{ buc
 export async function POST(request: NextRequest, context: { params: Promise<{ bucket: string }> }) {
   if ((await context.params).bucket !== "assignments") return privateNotFound()
   const user = await getCurrentUserContext()
-  if (!user?.is_active || user.isImpersonating || !["FACULTY", "STUDENT"].includes(user.role)) return privateNotFound()
+  if (!user?.is_active || user.isImpersonating) return privateNotFound()
+  if (user.role === "HOD" || user.role === "PROGRAM_HEAD") {
+    const session = await createSupabaseServerClient()
+    const {data:assigned, error} = await session.rpc("has_assigned_teaching_class")
+    if (error || assigned !== true) return privateNotFound()
+  } else if (user.role !== "FACULTY" && user.role !== "STUDENT") return privateNotFound()
   const body = await request.json().catch(() => null)
   const path = typeof body?.path === "string" ? normalizePrivateStoragePath(body.path) : null
-  const owner = user.role === "FACULTY" ? "faculty-" + user.id : user.id
+  const owner = user.role === "STUDENT" ? user.id : "faculty-" + user.id
   if (!path || path.split("/").length !== 2 || path.split("/")[0] !== owner) return privateNotFound()
   const admin = createSupabaseAdminClient()
   const { data: file, error } = await admin.storage.from("assignments").download(path)

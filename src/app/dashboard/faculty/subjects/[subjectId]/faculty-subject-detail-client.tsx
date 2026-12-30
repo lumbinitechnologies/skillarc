@@ -62,7 +62,6 @@ import {
   createAssignmentAction,
   updateAssignmentAction,
   deleteAssignmentAction,
-  runPlagiarismScanAction
 } from "@/app/actions/assignments"
 import {
   createGradeColumnAction,
@@ -84,7 +83,7 @@ import {
   sendProjectGroupUpdateAction,
   getSubjectStudentsAction,
 } from "@/app/actions/project-groups"
-import { detectAIContent } from "@/lib/ai-detector"
+import { Comparison } from "@/modules/gradebook/Comparison"
 import { supabase } from "@/lib/supabase"
 import { getPrivateStorageHref } from "@/lib/private-storage"
 import { uploadCourseFile } from "@/lib/course-upload"
@@ -124,6 +123,7 @@ interface FacultySubjectDetailClientProps {
   submissions: AcademicSubmission[]
   students: AcademicStudent[]
   classroomSections: { id: string; name: string }[]
+  comparisonEnabled: boolean
   videoEnabled: boolean
   meetings: CourseMeeting[]
   projects: CourseProject[]
@@ -144,6 +144,7 @@ export function FacultySubjectDetailClient({
   submissions,
   students,
   classroomSections,
+  comparisonEnabled,
   videoEnabled,
   meetings,
   projects,
@@ -197,23 +198,8 @@ export function FacultySubjectDetailClient({
     setTimeout(() => setToast(null), 3000)
   }
 
-  // Local submissions & Plagiarism state
+  // Keep submissions aligned with confirmed server revisions.
   const [localSubmissions, setLocalSubmissions] = useState<AcademicSubmission[]>(submissions)
-  const [isScanningPlagiarism, setIsScanningPlagiarism] = useState(false)
-  // Keyed by submission ID — stores the latest Gemini scan result for display
-  const [scanResults, setScanResults] = useState<Record<string, {
-    aiVerdict?: string
-    aiConfidence?: string
-    aiSummary?: string
-    aiSignals?: Record<string, boolean>
-    usedGemini?: boolean
-  }>>({})
-  const [plagiarismScanResult, setPlagiarismScanResult] = useState<{
-    rate: number
-    risk: string
-    matchedStudent: string
-  } | null>(null)
-
   const [resetInputs0, setResetInputs0] = useState<readonly unknown[] | null>(null)
   const nextResetInputs0 = [submissions]
   if (resetInputs0 === null || nextResetInputs0.some((value, index) => !Object.is(value, resetInputs0[index]))) {
@@ -569,8 +555,8 @@ export function FacultySubjectDetailClient({
   }
 
   const handleDeleteAssignment = async (id: string) => {
-    if (!confirm("Remove this coursework? Items with submissions are protected.")) return
-    const res = await deleteAssignmentAction(id, subject.id)
+    if (!confirm("Remove this coursework? Saved and submitted work is protected.")) return
+    const res = await deleteAssignmentAction(id, subject.id, assignments.find(item=>item.id===id)?.updated_at)
     if (!res.success) {
       alert("Error deleting coursework: " + res.error)
     }
@@ -668,21 +654,6 @@ export function FacultySubjectDetailClient({
     .filter(state => state.canPublish))
   const activeQueueList = activeQueueTab === "pending" ? pendingGrading : gradedGrading
   const currentSub = activeQueueList[currentEvalIdx] || null
-  const aiResultText = currentSub
-    ? [
-        currentSub.code_content,
-        currentSub.feedback,
-        Array.isArray(currentSub.quiz_answers)
-          ? currentSub.quiz_answers.map((a) => String(a ?? "")).join(" ")
-          : typeof currentSub.quiz_answers === "string"
-          ? currentSub.quiz_answers
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : ""
-  const aiResult = currentSub ? detectAIContent(aiResultText) : null
-
   const [resetInputs3, setResetInputs3] = useState<readonly unknown[] | null>(null)
   const nextResetInputs3 = [currentSub?.id, currentSub?.revision, currentSub?.assessment.latest?.sequence, activeQueueTab]
   if (resetInputs3 === null || nextResetInputs3.some((value, index) => !Object.is(value, resetInputs3[index]))) {
@@ -1451,256 +1422,12 @@ export function FacultySubjectDetailClient({
                           </div>
                         )}
 
-                        {/* Plagiarism & AI Integrity Checker */}
-                        {selectedGradingAssignment.type !== "Quiz" && currentSub && aiResult && (
-                          <div className="border border-slate-200/80 rounded-2xl p-5 space-y-5 bg-white/60 backdrop-blur-md shadow-xs text-left hover:shadow-sm transition-all duration-300">
-                            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                              <div>
-                                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-1.5 font-['Plus_Jakarta_Sans']">
-                                  🛡️ Submission Integrity Scan
-                                </h4>
-                                <p className="text-[10px] text-slate-400">Evaluate peer copying and AI-generated probabilities</p>
-                              </div>
-                              <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
-                                currentSub.plagiarism_rate == null
-                                  ? "bg-slate-100 text-slate-500"
-                                  : currentSub.plagiarism_rate === -1 || currentSub.verification_status === "NO_CONTENT"
-                                  ? "bg-amber-50 text-amber-600 border border-amber-100"
-                                  : (currentSub.plagiarism_rate >= 50 || (currentSub.ai_probability ?? 0) >= 60)
-                                  ? "bg-rose-50 text-rose-600 border border-rose-100"
-                                  : "bg-emerald-50 text-emerald-600 border border-emerald-100"
-                              }`}>
-                                {currentSub.plagiarism_rate == null
-                                  ? "NOT SCANNED"
-                                  : currentSub.plagiarism_rate === -1 || currentSub.verification_status === "NO_CONTENT"
-                                  ? "NO CONTENT"
-                                  : (currentSub.plagiarism_rate >= 50 || (currentSub.ai_probability ?? 0) >= 60)
-                                  ? "FLAGGED"
-                                  : "CLEAN"}
-                              </span>
-                            </div>
-
-                            {currentSub.plagiarism_rate != null ? (
-                              currentSub.plagiarism_rate === -1 || currentSub.verification_status === "NO_CONTENT" ? (
-                                // No extractable content
-                                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-base">⚠️</span>
-                                    <p className="text-[11px] font-bold text-amber-800">No Analysable Text Found</p>
-                                  </div>
-                                  <p className="text-[10px] text-amber-700 leading-relaxed">
-                                    {currentSub.integrity_note ||
-                                      (currentSub.file_url
-                                        ? "The uploaded file could not be read as text. This may be a scanned image, protected PDF, or unsupported format. Please review the file manually."
-                                        : "This submission has no text answer, code, or readable file attachment. Nothing could be compared against peers.")}
-                                  </p>
-                                  {currentSub.file_url && (
-                                    <p className="text-[9px] text-amber-600 italic">
-                                      Supported formats for automatic extraction: PDF, DOCX, TXT, MD, CSV, most code files (.py, .js, .ts, .java, etc.)
-                                    </p>
-                                  )}
-                                </div>
-                              ) : (
-                              <div className="space-y-4">
-                                {/* Stats Row */}
-                                <div className="grid grid-cols-2 gap-3">
-                                  {/* Plagiarism Overlap Card */}
-                                  <div className={`p-3.5 border rounded-xl space-y-1.5 ${currentSub.plagiarism_rate >= 50 ? 'bg-rose-50/60 border-rose-100' : 'bg-slate-50/80 border-slate-100'}`}>
-                                    <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Peer Copying</div>
-                                    <div className="flex items-baseline gap-1">
-                                      <span className={`text-xl font-bold font-['Space_Grotesk'] ${currentSub.plagiarism_rate >= 50 ? 'text-rose-600' : 'text-slate-800'}`}>{currentSub.plagiarism_rate}%</span>
-                                      <span className={`text-[9px] font-extrabold ${currentSub.plagiarism_rate >= 50 ? 'text-rose-500' : currentSub.plagiarism_rate >= 30 ? 'text-amber-500' : 'text-emerald-500'}`}>
-                                        {currentSub.plagiarism_rate >= 60 ? 'HIGH' : currentSub.plagiarism_rate >= 30 ? 'MOD' : 'LOW'}
-                                      </span>
-                                    </div>
-                                    <div className="w-full bg-slate-200/60 rounded-full h-1.5 mt-1">
-                                      <div
-                                        className={`h-1.5 rounded-full transition-all ${currentSub.plagiarism_rate >= 50 ? 'bg-rose-500' : currentSub.plagiarism_rate >= 30 ? 'bg-amber-400' : 'bg-emerald-500'}`}
-                                        style={{ width: `${Math.min(currentSub.plagiarism_rate, 100)}%` }}
-                                      />
-                                    </div>
-                                  </div>
-
-                                  {/* AI Detection Card — Gemini powered */}
-                                  <div className={`p-3.5 border rounded-xl space-y-2 ${(currentSub.ai_probability ?? 0) >= 60 ? 'bg-rose-50/60 border-rose-100' : 'bg-slate-50/80 border-slate-100'}`}>
-                                    <div className="flex items-center justify-between">
-                                      <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">AI Content</div>
-                                      {scanResults[currentSub.id]?.usedGemini && (
-                                        <span className="text-[8px] font-bold text-indigo-500 bg-indigo-50 px-1.5 py-0.5 rounded-full border border-indigo-100">Gemini</span>
-                                      )}
-                                    </div>
-                                    <div className="flex items-baseline gap-1">
-                                      <span className={`text-xl font-bold font-['Space_Grotesk'] ${(currentSub.ai_probability ?? 0) >= 60 ? 'text-rose-600' : 'text-slate-800'}`}>{currentSub.ai_probability ?? 0}%</span>
-                                      <span className={`text-[9px] font-extrabold ${
-                                        (currentSub.ai_probability ?? 0) >= 75 ? 'text-rose-500' : (currentSub.ai_probability ?? 0) >= 55 ? 'text-amber-500' : 'text-emerald-500'
-                                      }`}>
-                                        {scanResults[currentSub.id]?.aiVerdict?.replace(/_/g, ' ') ?? aiResult?.risk ?? 'LOW'}
-                                      </span>
-                                    </div>
-                                    <div className="w-full bg-slate-200/60 rounded-full h-1.5">
-                                      <div
-                                        className={`h-1.5 rounded-full transition-all ${(currentSub.ai_probability ?? 0) >= 60 ? 'bg-rose-500' : (currentSub.ai_probability ?? 0) >= 30 ? 'bg-amber-400' : 'bg-emerald-500'}`}
-                                        style={{ width: `${Math.min(currentSub.ai_probability ?? 0, 100)}%` }}
-                                      />
-                                    </div>
-                                    {scanResults[currentSub.id]?.aiConfidence && (
-                                      <div className="text-[9px] text-slate-400">
-                                        Confidence: <span className="font-bold text-slate-600">{scanResults[currentSub.id].aiConfidence}</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* Gemini AI analysis summary + signals */}
-                                {scanResults[currentSub.id]?.aiSummary && (
-                                  <div className={`text-[10px] leading-relaxed p-2.5 rounded-lg border ${
-                                    (currentSub.ai_probability ?? 0) >= 60
-                                      ? 'bg-rose-50/50 border-rose-100 text-rose-700'
-                                      : 'bg-indigo-50/40 border-indigo-100 text-indigo-700'
-                                  }`}>
-                                    🤖 <strong>Gemini says:</strong> {scanResults[currentSub.id].aiSummary}
-                                  </div>
-                                )}
-
-                                {/* Signals grid */}
-                                {scanResults[currentSub.id]?.aiSignals && (
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    {Object.entries(scanResults[currentSub.id].aiSignals!).map(([key, val]) => (
-                                      <div key={key} className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[9px] font-semibold ${
-                                        val ? 'bg-rose-50 border-rose-100 text-rose-700' : 'bg-slate-50 border-slate-100 text-slate-400'
-                                      }`}>
-                                        <span>{val ? '🚩' : '✅'}</span>
-                                        <span>{key.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-
-                                {/* Note / matched peer */}
-                                <div className={`text-[10px] leading-relaxed p-2.5 rounded-lg border ${
-                                  currentSub.plagiarism_rate > 0
-                                    ? 'bg-rose-50/50 border-rose-100 text-rose-700'
-                                    : 'bg-slate-50/50 border-slate-100 text-slate-500'
-                                }`}>
-                                  {currentSub.plagiarism_rate > 0 ? (
-                                    <>🚨 Peer overlap of <strong>{currentSub.plagiarism_rate}%</strong> detected.
-                                    {currentSub.matched_student ? <> Likely match: <strong>{currentSub.matched_student}</strong>.</> : ""}</>
-                                  ) : (
-                                    <>ℹ️ {currentSub.integrity_note || "No significant peer overlap detected. The submission appears original within this batch."}</>
-                                  )}
-                                </div>
-
-                                {/* Stylometric Accordion — only shows if there was extractable text */}
-                                {aiResult && aiResultText.trim().length > 10 && (
-                                <div className="border border-slate-100 rounded-xl overflow-hidden bg-slate-50/30">
-                                  <details className="group">
-                                    <summary className="flex justify-between items-center p-3 text-[11px] font-bold text-slate-600 cursor-pointer hover:bg-slate-50 transition select-none list-none [&::-webkit-details-marker]:hidden">
-                                      <span className="flex items-center gap-1.5">📊 Linguistic Stylometric Signature</span>
-                                      <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-open:rotate-90 transition-transform" />
-                                    </summary>
-                                    <div className="p-3.5 border-t border-slate-100 space-y-3 bg-white/40">
-                                      {[
-                                        { label: 'Lexical Diversity (Vocabulary richness)', value: aiResult.lexicalScore, color: 'bg-indigo-500' },
-                                        { label: 'Burstiness (Sentence variation)', value: aiResult.burstinessScore, color: 'bg-purple-500' },
-                                        { label: 'Linguistic Repetition (Clarity Index)', value: aiResult.repetitionScore, color: 'bg-teal-500' },
-                                        { label: 'Stylometry (Avg. word length)', value: aiResult.stylometryScore, color: 'bg-amber-500' },
-                                        { label: 'Punctuation Signature (Writing footprint)', value: aiResult.punctuationScore, color: 'bg-emerald-500' },
-                                      ].map(({ label, value, color }) => (
-                                        <div key={label} className="space-y-1">
-                                          <div className="flex justify-between text-[10px]">
-                                            <span className="text-slate-500 font-medium">{label}</span>
-                                            <span className="font-bold text-slate-700">{value}%</span>
-                                          </div>
-                                          <div className="w-full bg-slate-100/80 rounded-full h-1.5">
-                                            <div className={`h-1.5 rounded-full ${color}`} style={{ width: `${value}%` }} />
-                                          </div>
-                                        </div>
-                                      ))}
-                                      <p className="text-[9px] text-slate-400 pt-1 leading-normal italic">
-                                        * Scores closer to 100% indicate highly natural human-like variations. AI models generate text with extremely low burstiness, highly repetitive structure, and low punctuation variance.
-                                      </p>
-                                    </div>
-                                  </details>
-                                </div>
-                                )}
-                              </div>
-                              )
-                            ) : (
-                              <div className="text-center py-5 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-xs">
-                                Click below to run plagiarism matches &amp; stylometric AI analysis
-                              </div>
-                            )}
-
-                            <button
-                              onClick={async () => {
-                                setIsScanningPlagiarism(true)
-                                try {
-                                  const res = await runPlagiarismScanAction(currentSub.id)
-                                  if (res.success) {
-                                    const isNoContent = (res).noContent === true
-                                    triggerToast(
-                                      isNoContent
-                                        ? "Scanned — no readable text found in submission"
-                                        : (res).usedGemini
-                                        ? "Integrity scan complete (Gemini AI)"
-                                        : "Integrity scan complete",
-                                      isNoContent ? "info" : "success"
-                                    )
-                                    // Store Gemini-specific fields in local state
-                                    if (!isNoContent) {
-                                      setScanResults(prev => ({
-                                        ...prev,
-                                        [currentSub.id]: {
-                                          aiVerdict: (res).aiVerdict,
-                                          aiConfidence: (res).aiConfidence,
-                                          aiSummary: res.aiSummary ?? undefined,
-                                          aiSignals: res.aiSignals ?? undefined,
-                                          usedGemini: (res).usedGemini,
-                                        },
-                                      }))
-                                    }
-                                    setLocalSubmissions(prev =>
-                                      prev.map(s =>
-                                        s.id === currentSub.id
-                                          ? {
-                                              ...s,
-                                              plagiarism_rate: res.plagiarismRate ?? 0,
-                                              ai_probability: res.aiProbability ?? 0,
-                                              matched_student: res.matchedStudent ?? "None",
-                                              verification_status: isNoContent
-                                                ? "NO_CONTENT"
-                                                : ((res.plagiarismRate ?? 0) >= 50 || (res.aiProbability ?? 0) >= 60)
-                                                ? "FLAGGED"
-                                                : "CLEAN",
-                                              integrity_note: res.note ?? null,
-                                            }
-                                          : s
-                                      )
-                                    )
-                                  } else {
-                                    triggerToast("Integrity scan failed: " + res.error, "warning")
-                                  }
-                                } catch (err) {
-                                  console.error("Scan error:", err)
-                                  triggerToast("Integrity scan failed. Please try again.", "warning")
-                                } finally {
-                                  setIsScanningPlagiarism(false)
-                                }
-                              }}
-                              disabled={isScanningPlagiarism}
-                              className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-[0.98] flex items-center justify-center gap-1.5"
-                            >
-                              {isScanningPlagiarism ? (
-                                <>
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Running Integrity Scan...
-                                </>
-                              ) : currentSub.plagiarism_rate != null ? (
-                                "Re-run Integrity Scan"
-                              ) : (
-                                "Run Integrity Scan"
-                              )}
-                            </button>
-                          </div>
+                        {comparisonEnabled && currentSub &&
+                          ["Assignment","Coding Assignment"].includes(selectedGradingAssignment.type) && (
+                            <Comparison
+                              key={[currentSub.id,currentSub.revision,currentSub.plagiarism_rate,currentSub.compared].join("-")}
+                              submission={currentSub}
+                            />
                         )}
                       </div>
 
@@ -3682,7 +3409,7 @@ function CreateWorksheetModal({
 
     let res
     if (editingAssignment) {
-      res = await updateAssignmentAction(editingAssignment.id, subjectId, {
+      res = await updateAssignmentAction(editingAssignment.id, subjectId, editingAssignment.updated_at, {
         ...data, due_date: deadlineEdited ? fullDueDateStr : undefined,
       })
     } else {

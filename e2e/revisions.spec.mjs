@@ -154,6 +154,7 @@ test('submission-file-history replacement retains earlier bytes for current revi
   const instructor=await asUser('lab-tutor');
   const upload=async n=>{
     const name='logbook'+n+'.txt';
+    await expect(page.getByLabel('Attach your answer')).toBeEnabled();
     const checked=page.waitForResponse(r=>r.url().endsWith('/api/storage/assignments') && r.request().method()==='POST');
     await page.getByLabel('Attach your answer').setInputFiles({
       name,mimeType:'text/plain',buffer:Buffer.from('Field report version '+n),
