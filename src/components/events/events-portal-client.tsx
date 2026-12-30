@@ -114,7 +114,9 @@ export default function EventsPortalClient({ initialData }: { initialData?: Even
   const userName = session?.name ?? "";
   const userEmail = session?.email ?? "";
   const userRole = session?.role ?? "student";
-  const institutionId = session?.institution_id ?? null;
+  const campuses = initialData?.campuses ?? seedData?.campuses;
+  const [campus, setCampus] = useState("");
+  const institutionId = campuses ? campus : session?.institution_id ?? null;
 
   const [events, setEvents] = useState<EventItem[]>(seedData?.events ?? []);
   const [loading, setLoading] = useState<boolean>(!seedData);
@@ -673,6 +675,10 @@ export default function EventsPortalClient({ initialData }: { initialData?: Even
     e.preventDefault();
     if (!form.name || !form.date || !form.time || !userId) return;
 
+    if (campuses && !isEditing && !campuses.some((item) => item.id === campus)) {
+      alert("Choose a campus before publishing.");
+      return;
+    }
     const time24 = parseTime12To24(form.time);
     const eventDateStr = `${form.date}T${time24}:00`;
     const selectedDate = new Date(eventDateStr);
@@ -911,6 +917,7 @@ export default function EventsPortalClient({ initialData }: { initialData?: Even
               variant="primary"
               className="text-xs flex items-center gap-1.5 shadow-md shadow-amber-200"
               onClick={() => {
+                setCampus("");
                 setForm({
                   name: "",
                   department: colgDepts[0]?.id || "",
@@ -2166,6 +2173,16 @@ export default function EventsPortalClient({ initialData }: { initialData?: Even
             </div>
 
             <form onSubmit={handleCreateEvent} className="space-y-4">
+              {campuses && !isEditing && (
+                <label className="block text-xs font-bold text-slate-600">
+                  Event campus
+                  <select required value={campus} onChange={(e) => setCampus(e.target.value)}
+                    className="mt-1 block w-full rounded-xl border border-slate-200 bg-white p-3 text-sm">
+                    <option value="">Choose a campus</option>
+                    {campuses.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+              )}
               <div>
                 <label className="block text-[10px] font-black text-slate-400 uppercase tracking-wider mb-1.5">Event Title *</label>
                 <Input required value={form.name} onChange={e => setForm(p => ({ ...p, name: e.target.value }))} />

@@ -35,7 +35,7 @@ export async function POST(request: NextRequest) {
       .eq("id", user.id)
       .maybeSingle()
 
-    const userRole = (dbUser?.role || (user.user_metadata)?.role || "student").toLowerCase()
+    const userRole = (dbUser?.role || "student").toLowerCase()
     const ALLOWED_ROLES = new Set(["super_admin", "org_admin", "institution_admin", "hod", "program_head", "faculty"])
 
     if (!ALLOWED_ROLES.has(userRole)) {
@@ -64,6 +64,11 @@ export async function POST(request: NextRequest) {
         { error: "Only JPG, PNG, WebP, GIF, or SVG images are accepted" },
         { status: 415 }
       )
+    }
+
+    if (eventId) {
+      const { data: event } = await supabase.from("events").select("id").eq("id", eventId).maybeSingle()
+      if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 })
     }
 
     // Ensure storage bucket exists
@@ -101,7 +106,7 @@ export async function POST(request: NextRequest) {
 
     // If an eventId was provided, update the event record directly
     if (eventId) {
-      const { data: currentEvent } = await admin
+      const { data: currentEvent } = await supabase
         .from("events")
         .select("id, description, image_url, gallery_images")
         .eq("id", eventId)
@@ -117,7 +122,7 @@ export async function POST(request: NextRequest) {
 
         if (uploadType === "cover") {
           descObj.image_url = publicUrl
-          await admin
+          await supabase
             .from("events")
             .update({
               image_url: publicUrl,
@@ -141,7 +146,7 @@ export async function POST(request: NextRequest) {
           const updatedGallery = [...existingGallery, newGalleryItem]
           descObj.gallery_images = updatedGallery
 
-          await admin
+          await supabase
             .from("events")
             .update({
               gallery_images: updatedGallery,
@@ -186,7 +191,7 @@ export async function DELETE(request: NextRequest) {
       .eq("id", user.id)
       .maybeSingle()
 
-    const userRole = (dbUser?.role || (user.user_metadata)?.role || "student").toLowerCase()
+    const userRole = (dbUser?.role || "student").toLowerCase()
     const ALLOWED_ROLES = new Set(["super_admin", "org_admin", "institution_admin", "hod", "program_head", "faculty"])
 
     if (!ALLOWED_ROLES.has(userRole)) {
@@ -202,7 +207,7 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "Missing event_id or image_url" }, { status: 400 })
     }
 
-    const { data: currentEvent } = await admin
+    const { data: currentEvent } = await supabase
       .from("events")
       .select("id, description, image_url, gallery_images")
       .eq("id", event_id)
@@ -235,7 +240,7 @@ export async function DELETE(request: NextRequest) {
       descObj.image_url = null
     }
 
-    await admin
+    await supabase
       .from("events")
       .update({
         gallery_images: updatedGallery,

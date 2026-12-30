@@ -1,20 +1,22 @@
 import { getHodContext } from "@/lib/hod-context"
-import { getCachedSections } from "@/lib/institution-cache"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import HodSectionsClient from "./sections-client"
 
 export const dynamic = "force-dynamic"
 
 export default async function HodSectionsPage() {
-  const { admin, institutionId, profile } = await getHodContext()
+  const { db, institutionId, profile } = await getHodContext()
 
-  // Use cached sections (60s TTL) — they rarely change
-  const rawSections = await getCachedSections(institutionId)
+  // Campus-wide cached data would bypass the signed-in HOD's policies.
+  const { data: rawSections, error } = await db.from("sections")
+    .select("id, name, semester, programs:program_id(id, name), advisor:users!sections_faculty_advisor_id_fkey(name, email)")
+    .eq("institution_id", institutionId)
+    .order("name")
+  if (error) throw error
 
   // Student counts are real-time (change constantly) — not cached
   const sectionIds = rawSections.map((s) => s.id)
   const studentCountRes = sectionIds.length
-    ? await admin.from("students").select("section_id").in("section_id", sectionIds)
+    ? await db.from("students").select("section_id").in("section_id", sectionIds)
     : { data: [] }
 
   const studentRows = (studentCountRes.data ?? [])

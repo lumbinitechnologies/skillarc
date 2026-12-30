@@ -1,7 +1,7 @@
 /**
  * Shared server-side context helper for HOD dashboard pages.
  */
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 import { redirect } from "next/navigation"
 import { ROLES } from "@/constants/roles"
@@ -12,7 +12,8 @@ export async function getHodContext() {
   if (session.role !== ROLES.HOD) redirect("/auth/login")
   if (!session.institution_id) redirect("/dashboard")
 
-  const admin = createSupabaseAdminClient()
+  if (!session.department_id || session.isImpersonating) redirect("/dashboard")
+  const db = await createSupabaseServerClient()
 
-  return { profile: session, admin, institutionId: session.institution_id }
+  return { profile: session, db, institutionId: session.institution_id }
 }

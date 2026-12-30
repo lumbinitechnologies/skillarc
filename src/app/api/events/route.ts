@@ -1,6 +1,6 @@
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { getCurrentUserContext } from "@/lib/user-context"
 import { ROLES } from "@/constants/roles"
 
@@ -27,8 +27,9 @@ export async function GET(request: NextRequest) {
     const isGlobalAdmin = new Set<string>([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN]).has(profile.role) || profile.isSuperAdmin
     const institutionId = isGlobalAdmin ? (requestedInstitutionId || profile.institution_id) : profile.institution_id
 
-    const admin = createSupabaseAdminClient()
-    let query = admin.from("events").select("*")
+    if (profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
+    const db = await createSupabaseServerClient()
+    let query = db.from("events").select("*")
 
     if (institutionId) {
       query = query.eq("institution_id", institutionId)
@@ -64,14 +65,15 @@ export async function POST(request: NextRequest) {
     const isGlobalAdmin = new Set<string>([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN]).has(profile.role) || profile.isSuperAdmin
     const institutionId = isGlobalAdmin ? (body.institution_id || profile.institution_id) : profile.institution_id
 
-    if (!institutionId && !isGlobalAdmin) {
+    if (!institutionId && profile.role !== ROLES.SUPER_ADMIN) {
       return NextResponse.json(
         { error: "Institution ID is required to create an event." },
         { status: 400 }
       )
     }
 
-    const admin = createSupabaseAdminClient()
+    if (profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
+    const db = await createSupabaseServerClient()
 
     const eventPayload: Record<string, unknown> = {
       title: body.title,
@@ -86,7 +88,7 @@ export async function POST(request: NextRequest) {
       eventPayload.image_url = body.image_url
     }
 
-    const { data, error } = await admin
+    const { data, error } = await db
       .from("events")
       .insert([eventPayload])
       .select()
@@ -95,7 +97,7 @@ export async function POST(request: NextRequest) {
     if (error) {
       if (eventPayload.image_url) {
         delete eventPayload.image_url
-        const { data: retryData, error: retryError } = await admin
+        const { data: retryData, error: retryError } = await db
           .from("events")
           .insert([eventPayload])
           .select()

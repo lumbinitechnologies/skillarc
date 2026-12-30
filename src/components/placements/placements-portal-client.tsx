@@ -991,7 +991,7 @@ function DrivesTabView({
           title: form.job_title,
           description: form.description,
           deadline: form.deadline || new Date().toISOString().split("T")[0],
-          institution_id: institutionId,
+          institution_id: companies.find((company) => company.id === form.company_id)?.institution_id ?? institutionId,
         }])
         .select("id, company_id, title, description, deadline, companies(name)")
         .single();
@@ -1050,14 +1050,14 @@ function DrivesTabView({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">Company Recruiter *</label>
-                <Select required value={form.company_id} onChange={e => setForm(p => ({ ...p, company_id: e.target.value }))}>
+                <Select aria-label="Company recruiter" required value={form.company_id} onChange={e => setForm(p => ({ ...p, company_id: e.target.value }))}>
                   <option value="">Select Company</option>
                   {companies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                 </Select>
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">Job Designation *</label>
-                <Input required value={form.job_title} onChange={e => setForm(p => ({ ...p, job_title: e.target.value }))} />
+                <Input aria-label="Job designation" required value={form.job_title} onChange={e => setForm(p => ({ ...p, job_title: e.target.value }))} />
               </div>
               <div>
                 <label className="block text-xs font-bold text-slate-500 mb-1">Deadline Date</label>

@@ -844,24 +844,14 @@ export async function reviewLeaveApplicationAction({
     return { success: false, error: "Please sign in again to review leave requests." }
   }
 
-  const { data: leaveApp, error: fetchErr } = await supabase
-    .from("leave_applications")
-    .select("id, student_id, from_date, to_date")
-    .eq("id", leaveId)
-    .single()
-
-  if (fetchErr || !leaveApp) {
-    return { success: false, error: "Leave application not found." }
+  if (status !== "APPROVED" && status !== "REJECTED") {
+    return { success: false, error: "Invalid leave decision." }
   }
 
+  // The database checks the current section advisor and stamps the actor/time.
   const { data: saved, error: updateErr } = await supabase
     .from("leave_applications")
-    .update({
-      status,
-      approved_by: user.id,
-      approved_at: new Date().toISOString(),
-      updated_at: new Date().toISOString(),
-    })
+    .update({ status })
     .eq("id", leaveId)
     .select("id, status")
     .maybeSingle()

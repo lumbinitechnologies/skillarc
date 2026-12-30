@@ -36,3 +36,9 @@ For new behavior update `e2e/scenarios.json`, start the test title with its uniq
 - The application build, local Auth and fixture seed must all succeed. If any fail before Playwright starts, there is no new scenario evidence. Check the run timestamp to avoid reading a previous report. An interrupted test is tracked separately from failures and completed executions.
 - A browser scenario can cross roles. The primary role gets one count. Boundary counts are a subset of the same rows. A passing subset is insufficient for website acceptance. The inventory does not assert a default authorization decision for unresolved assignments.
 - For the focused rate and period tests run `node --import tsx --test --experimental-test-coverage --test-coverage-include='**/period-picker.ts' --test-coverage-include='**/student-rate.ts' src/modules/attendance/period-picker.test.ts src/modules/attendance/student-rate.test.ts`. The percentages describe these modules only.
+
+### Access regression checks
+
+Run `npm run test:website -- -g 'hod-department-only-isolation|organization-admin-placements|organization-admin-events|super-admin-events|LEV-01'` with the isolated setup above. The HOD check also requests a different department through the student API. Organization checks include a persisted drive, event campus selection and denied event writes. Use direct sign-in for each role. An impersonated Super Admin session still carries Super Admin database permissions.
+
+The disposable database CI suite includes [portal_scope.sql](../supabase/tests/portal_scope.sql). It compares two departments, two owned campuses and a different organization, exercises allowed and denied writes, and tests approval, rejection, forged decision fields, finality and advisor reassignment. The authoritative advisor comes from the student's current section. A request's stored advisor ID cannot grant access.

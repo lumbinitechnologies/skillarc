@@ -12,14 +12,21 @@ export async function GET(request: NextRequest) {
     const canReadAll = new Set<string>([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN, ROLES.INSTITUTION_ADMIN, ROLES.HOD, ROLES.PROGRAM_HEAD, ROLES.FACULTY]).has(profile.role)
     if (!canReadAll && profile.role !== ROLES.STUDENT) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
-    const adminClient = createSupabaseAdminClient()
+    const isHod = profile.role === ROLES.HOD
+    const useRosterPolicies = isHod || profile.role === ROLES.ORG_ADMIN
+    if (useRosterPolicies && profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
+    const roster = useRosterPolicies ? await createSupabaseServerClient() : createSupabaseAdminClient()
 
     const { searchParams } = request.nextUrl
     const requestedInstitutionId = searchParams.get("institution_id")
     const isGlobalAdmin = new Set<string>([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN]).has(profile.role) || profile.isSuperAdmin
     if (!isGlobalAdmin && requestedInstitutionId && requestedInstitutionId !== profile.institution_id) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     const institutionId = isGlobalAdmin ? requestedInstitutionId : profile.institution_id
-    const departmentId = searchParams.get("department_id")
+    const requestedDepartment = searchParams.get("department_id")
+    if (isHod && (!profile.department_id || (requestedDepartment && requestedDepartment !== profile.department_id))) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+    const departmentId = isHod ? profile.department_id : requestedDepartment
     const search = searchParams.get("search")
     const page   = Math.max(1, Number(searchParams.get("page")  ?? 1))
     const limit  = Math.min(100, Math.max(1, Number(searchParams.get("limit") ?? 25)))
@@ -27,7 +34,7 @@ export async function GET(request: NextRequest) {
     const to     = from + limit - 1
 
     // Query students table (now separate from users)
-    let query = adminClient
+    let query = roster
       .from("students")
       .select("id,institution_id,program_id,section_id,intake_id,semester,registration_number,admission_year,dob,gender", { count: "exact" })
 
@@ -38,7 +45,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (departmentId) {
-      const { data: deptPrograms } = await adminClient
+      const { data: deptPrograms } = await roster
         .from("programs")
         .select("id")
         .eq("department_id", departmentId)
@@ -54,7 +61,7 @@ export async function GET(request: NextRequest) {
 
     if (search) {
       // Find matching user IDs
-      const { data: matchedUsers } = await adminClient
+      const { data: matchedUsers } = await roster
         .from("users")
         .select("id")
         .eq("role", ROLES.STUDENT)
@@ -87,12 +94,12 @@ export async function GET(request: NextRequest) {
     const programIds = Array.from(new Set(students.map(s => s.program_id).filter(Boolean)))
 
     const [usersRes, sectionsRes, programsRes] = await Promise.all([
-      adminClient.from("users").select("id, name, email, role, phone, is_active").in("id", studentIds),
+      roster.from("users").select("id, name, email, role, phone, is_active").in("id", studentIds),
       sectionIds.length
-        ? adminClient.from("sections").select("id, name, semester, program_id").in("id", sectionIds)
+        ? roster.from("sections").select("id, name, semester, program_id").in("id", sectionIds)
         : Promise.resolve({ data: [] }),
       programIds.length
-        ? adminClient.from("programs").select("id, name").in("id", programIds)
+        ? roster.from("programs").select("id, name").in("id", programIds)
         : Promise.resolve({ data: [] }),
     ])
 

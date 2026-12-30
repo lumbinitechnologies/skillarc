@@ -1,3 +1,4 @@
+import { fixtureId } from '../scripts/fixtures/academic.mjs';
 import { test, expect, signIn } from './roles.mjs';
 import { verifyAcademicSmoke } from '../scripts/ci/academic-smoke.mjs';
 test('API-01 academic HTTP contracts', async ({ baseURL }) => {
@@ -82,4 +83,14 @@ test('hod-department-only-isolation campus and department rosters', async ({
   await login('hod', '/dashboard/hod/students');
   await expect(page.getByText('[Synthetic v1] student', { exact: true }).first()).toBeVisible();
   await expect(page.getByText(other, { exact: true })).toHaveCount(0);
+  const roster = await page.request.get('/api/students');
+  expect(roster.ok()).toBeTruthy();
+  const names = (await roster.json()).students.map((row) => row.name);
+  expect(names).toContain('[Synthetic v1] student');
+  expect(names).not.toContain(other);
+  const outside = await page.request.get('/api/students?department_id=' + fixtureId(701));
+  expect(outside.status()).toBe(403);
+  await page.goto('/dashboard/hod/sections');
+  await expect(page.getByRole('heading', { name: 'Section [Synthetic v1] Section A', exact: true }).first()).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Section [Synthetic] Section B', exact: true })).toHaveCount(0);
 });

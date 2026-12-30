@@ -4,16 +4,17 @@ import HodStudentsClient from "./students-client"
 export const dynamic = "force-dynamic"
 
 export default async function HodStudentsPage() {
-  const { admin, institutionId, profile } = await getHodContext()
+  const { db, institutionId, profile } = await getHodContext()
 
   const [studentsRes, sectionsRes] = await Promise.all([
-    admin
+    db
       .from("users")
       .select("id, name, email, phone, created_at")
+      .eq("department_id", profile.department_id)
       .eq("institution_id", institutionId)
       .eq("role", "STUDENT")
       .order("name"),
-    admin
+    db
       .from("sections")
       .select("id, name, semester, programs:program_id(id, name)")
       .eq("institution_id", institutionId)
@@ -26,7 +27,7 @@ export default async function HodStudentsPage() {
   // Fetch student records to get section mapping
   const studentIds = users.map((u) => u.id)
   const studentRecordsRes = studentIds.length
-    ? await admin
+    ? await db
         .from("students")
         .select("id, section_id, registration_number, semester, admission_year")
         .in("id", studentIds)

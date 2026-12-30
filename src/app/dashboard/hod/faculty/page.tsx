@@ -4,11 +4,12 @@ import HodFacultyClient from "./faculty-client"
 export const dynamic = "force-dynamic"
 
 export default async function HodFacultyPage() {
-  const { admin, institutionId, profile } = await getHodContext()
+  const { db, institutionId, profile } = await getHodContext()
 
-  const facultyRes = await admin
+  const facultyRes = await db
     .from("users")
     .select("id, name, email, phone, created_at")
+    .eq("department_id", profile.department_id)
     .eq("institution_id", institutionId)
     .in("role", ["FACULTY", "HOD", "PROGRAM_HEAD"])
     .order("name")
@@ -18,13 +19,13 @@ export default async function HodFacultyPage() {
 
   const [subjectsRes, usersRoleRes] = await Promise.all([
     facultyIds.length
-      ? admin
+      ? db
           .from("faculty_subjects")
           .select("faculty_id, subject_id, subjects:subject_id(id, name, code), sections:section_id(id, name)")
           .in("faculty_id", facultyIds)
       : Promise.resolve({ data: [] }),
     facultyIds.length
-      ? admin
+      ? db
           .from("users")
           .select("id, role")
           .in("id", facultyIds)

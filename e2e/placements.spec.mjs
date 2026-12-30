@@ -17,6 +17,18 @@ for (const [id, account, route] of [
     const foreign = page.getByText(/Sydney synthetic internship/);
     if (account === 'super-admin') await expect(foreign).toBeVisible();
     else await expect(foreign).toHaveCount(0);
+    if (account === 'org-admin') {
+      await page.getByRole('button', { name: 'Register Drive' }).click();
+      const company = page.getByLabel('Company recruiter');
+      await expect(company.getByRole('option', { name: 'Sydney training partner' })).toHaveCount(0);
+      await company.selectOption({ label: 'India training partner' });
+      await page.getByLabel('Job designation').fill('Verified campus trainee');
+      await page.getByRole('button', { name: 'Submit Registration' }).click();
+      await expect(page.getByText(/Verified campus trainee/).first()).toBeVisible();
+      await page.reload();
+      await page.getByRole('button', { name: /^(Placement )?Drives$/i }).click();
+      await expect(page.getByText(/Verified campus trainee/).first()).toBeVisible();
+    }
   });
 }
 

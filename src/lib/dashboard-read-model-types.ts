@@ -60,6 +60,7 @@ export type DashboardEvent = {
 }
 
 export type EventsDashboardData = {
+  campuses?: Array<{ id: string; name: string }>
   events: DashboardEvent[]
   departments: Array<{ id: string; name: string }>
 }

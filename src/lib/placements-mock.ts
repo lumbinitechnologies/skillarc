@@ -24,6 +24,7 @@ export interface Student {
 }
 
 export interface Company {
+  institution_id?: string | null;
   id: string;
   name: string;
   website?: string;

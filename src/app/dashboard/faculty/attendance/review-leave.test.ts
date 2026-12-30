@@ -29,8 +29,9 @@ stub("@/lib/supabase-server", {
           assert.equal(value, "request")
           return this
         },
-        single: async () => ({ data: { id: "request" } }),
-        update() {
+        update(payload: { status: string }) {
+          assert.deepEqual(Object.keys(payload), ["status"])
+          assert.ok(["APPROVED", "REJECTED"].includes(payload.status))
           return this
         },
         maybeSingle: async () => ({ data: saved, error: null }),
@@ -49,4 +50,12 @@ test("leave review only reports success after confirming the saved request and d
   saved = { id: "request", status: "APPROVED" }
   assert.equal((await approve()).success, true)
   assert.deepEqual(refreshed, ["/dashboard/faculty/attendance", "/dashboard/student/attendance"])
+})
+
+
+test("leave review accepts rejection and rejects invalid runtime decisions", async () => {
+  saved = { id: "request", status: "REJECTED" }
+  assert.equal((await reviewLeaveApplicationAction({ leaveId: "request", status: "REJECTED" })).success, true)
+  // @ts-expect-error Server actions receive untrusted runtime input.
+  assert.equal((await reviewLeaveApplicationAction({ leaveId: "request", status: "PENDING" })).success, false)
 })

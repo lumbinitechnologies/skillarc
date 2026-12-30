@@ -1,6 +1,6 @@
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { getCurrentUserContext } from "@/lib/user-context"
 import { ROLES } from "@/constants/roles"
 
@@ -34,7 +34,10 @@ export async function PATCH(
       )
     }
 
-    const admin = createSupabaseAdminClient()
+    if (profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
+    const db = await createSupabaseServerClient()
+    const { data: event } = await db.from("events").select("id").eq("id", id).maybeSingle()
+    if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 })
     const body = await request.json()
     const updatePayload: Record<string, unknown> = {}
 
@@ -46,7 +49,7 @@ export async function PATCH(
     if (body.venue !== undefined) updatePayload.venue = body.venue
     if (body.image_url !== undefined) updatePayload.image_url = body.image_url
 
-    const { data, error } = await admin
+    const { data, error } = await db
       .from("events")
       .update(updatePayload)
       .eq("id", id)
@@ -56,7 +59,7 @@ export async function PATCH(
     if (error) {
       if (updatePayload.image_url) {
         delete updatePayload.image_url
-        const { data: retryData, error: retryError } = await admin
+        const { data: retryData, error: retryError } = await db
           .from("events")
           .update(updatePayload)
           .eq("id", id)
@@ -96,12 +99,15 @@ export async function DELETE(
       )
     }
 
-    const admin = createSupabaseAdminClient()
+    if (profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
+    const db = await createSupabaseServerClient()
+    const { data: event } = await db.from("events").select("id").eq("id", id).maybeSingle()
+    if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 })
 
     // Clean up registrations first
-    await admin.from("event_registrations").delete().eq("event_id", id)
+    await db.from("event_registrations").delete().eq("event_id", id)
 
-    const { error } = await admin.from("events").delete().eq("id", id)
+    const { error } = await db.from("events").delete().eq("id", id).select("id").single()
 
     if (error) {
       return NextResponse.json({ error: error.message }, { status: 400 })

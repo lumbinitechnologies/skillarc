@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 import type { UserContext } from "@/lib/user-context"
 import type { Company, Drive, Student } from "@/lib/placements-mock"
 import type {
@@ -107,6 +108,7 @@ function calculatePlacementAnalytics(
 function mapCompanies(rows: any[]): Company[] {
   return rows.map((company) => ({
     id: company.id,
+    institution_id: company.institution_id,
     name: company.name,
     industry: "Technology",
     website: company.website,
@@ -176,12 +178,23 @@ function mapStudents(rows: any[], users: Map<string, PlacementUser>, application
   })
 }
 
+// Organization admins may span campuses. Use their own session so policies
+// constrain every relation, including nested applications and registrations.
+async function portalClient(context: UserContext) {
+  if (context.role === "ORG_ADMIN") {
+    if (!context.organization_id || context.isImpersonating) throw new Error("Organization session required")
+    return createSupabaseServerClient()
+  }
+  if (context.role !== "SUPER_ADMIN" && !context.institution_id) throw new Error("Campus session required")
+  return createSupabaseAdminClient()
+}
+
 async function loadPlacementDashboardDataImpl(context: UserContext): Promise<PlacementDashboardData> {
-  const admin = createSupabaseAdminClient()
-  const institutionId = context.institution_id
+  const admin = await portalClient(context)
+  const institutionId = context.role === "ORG_ADMIN" ? null : context.institution_id
   const isStudent = ["STUDENT", "PARENT"].includes(context.role)
 
-  let companiesQuery = admin.from("companies").select("id, name, website, description").order("name", { ascending: true })
+  let companiesQuery = admin.from("companies").select("id, institution_id, name, website, description").order("name", { ascending: true })
   let postsQuery = admin.from("job_posts").select("id, company_id, title, description, deadline, companies(name, website, description)")
   let applicationsQuery = admin.from("applications").select(`
     id,
@@ -325,18 +338,24 @@ async function loadEventsRows(admin: ReturnType<typeof createSupabaseAdminClient
 }
 
 async function loadEventsDashboardDataImpl(context: UserContext): Promise<EventsDashboardData> {
-  const admin = createSupabaseAdminClient()
+  const admin = await portalClient(context)
   const departmentsQuery = admin.from("departments").select("id, name").order("name", { ascending: true })
-  if (context.institution_id) departmentsQuery.eq("institution_id", context.institution_id)
+  const institutionId = context.role === "ORG_ADMIN" ? null : context.institution_id
+  if (institutionId) departmentsQuery.eq("institution_id", institutionId)
 
-  const [departmentsResult, events] = await Promise.all([
+  const [campuses, departmentsResult, events] = await Promise.all([
+    context.role === "ORG_ADMIN"
+      ? admin.from("institutions").select("id, name").eq("organization_id", context.organization_id).order("name")
+      : Promise.resolve({ data: undefined, error: null }),
     departmentsQuery,
-    loadEventsRows(admin, context.institution_id),
+    loadEventsRows(admin, institutionId),
   ])
 
+  if (campuses.error) throw new Error(campuses.error.message)
   if (departmentsResult.error) throw new Error(departmentsResult.error.message)
 
   return {
+    campuses: campuses.data,
     departments: (departmentsResult.data ?? []) as Array<{ id: string; name: string }>,
     events: events.map(mapEvent),
   }

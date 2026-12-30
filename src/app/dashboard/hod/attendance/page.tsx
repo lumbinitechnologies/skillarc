@@ -4,10 +4,10 @@ import HodAttendanceClient from "./attendance-client"
 export const dynamic = "force-dynamic"
 
 export default async function HodAttendancePage() {
-  const { admin, institutionId, profile } = await getHodContext()
+  const { db, institutionId, profile } = await getHodContext()
 
   // Sections in this institution
-  const sectionsRes = await admin
+  const sectionsRes = await db
     .from("sections")
     .select("id, name, semester, programs:program_id(id, name)")
     .eq("institution_id", institutionId)
@@ -18,7 +18,7 @@ export default async function HodAttendancePage() {
 
   // All students in these sections
   const studentsRes = sectionIds.length
-    ? await admin
+    ? await db
         .from("students")
         .select("id, section_id")
         .in("section_id", sectionIds)
@@ -29,7 +29,7 @@ export default async function HodAttendancePage() {
 
   // Attendance records
   const recordsRes = studentIds.length
-    ? await admin
+    ? await db
         .from("attendance_records")
         .select("student_id, status, attendance_sessions!inner(section_id, attendance_date)")
         .in("student_id", studentIds)
