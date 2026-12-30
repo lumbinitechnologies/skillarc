@@ -11,7 +11,8 @@ BEGIN
   PERFORM set_config('request.jwt.claims', json_build_object('sub',pg_temp.k(n),'role','authenticated')::text,true);
 END $$;
 
-INSERT INTO organizations(id,name) VALUES (pg_temp.k(1),'Test A'),(pg_temp.k(2),'Test B');
+INSERT INTO organizations(id,name,features) VALUES
+  (pg_temp.k(1),'Test A',ARRAY['placements']),(pg_temp.k(2),'Test B',ARRAY['placements']);
 INSERT INTO institutions(id,organization_id,name)
 SELECT pg_temp.k(n), pg_temp.k(CASE WHEN n=13 THEN 2 ELSE 1 END), 'Campus '||n FROM generate_series(11,13) n;
 INSERT INTO departments(id,name,institution_id)

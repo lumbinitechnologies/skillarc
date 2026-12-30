@@ -34,9 +34,9 @@ SELECT is((SELECT public FROM storage.buckets WHERE id = 'resumes'), false, 'res
 INSERT INTO storage.objects (bucket_id, name, owner_id) VALUES
   ('resumes', 'resumes/94000000-0000-4000-8000-000000000023/existing_resume.pdf', '94000000-0000-4000-8000-000000000023');
 
-INSERT INTO public.organizations (id, name) VALUES
-  ('94000000-0000-4000-8000-000000000001', 'Synthetic A'),
-  ('94000000-0000-4000-8000-000000000002', 'Synthetic B');
+INSERT INTO public.organizations (id, name, features) VALUES
+  ('94000000-0000-4000-8000-000000000001', 'Synthetic A', ARRAY['placements']),
+  ('94000000-0000-4000-8000-000000000002', 'Synthetic B', ARRAY['placements']);
 INSERT INTO public.institutions (id, organization_id, name) VALUES
   ('94000000-0000-4000-8000-000000000011', '94000000-0000-4000-8000-000000000001', 'Synthetic campus A'),
   ('94000000-0000-4000-8000-000000000012', '94000000-0000-4000-8000-000000000002', 'Synthetic campus B');

@@ -163,7 +163,7 @@ test("full scope retains academic and role-domain reads", async () => {
     applications: [{ status: "SHORTLISTED", job_post: { title: "Engineer", institution_id: "institution-1", company: { name: "Company" } } }],
     group_members: [{ group_id: "group-1", project_groups: { group_name: "Group One", project: { title: "Project One" } } }],
   })
-  const result = await readAuthorizedDashboard(supabase, student, "all")
+  const result = await readAuthorizedDashboard(supabase, student, "all", supabase)
 
   assert.match(result.context ?? "", /Algorithms/)
   assert.ok(supabase.calls.some((call) => call.startsWith("rpc:get_student_attendance_summary")))
@@ -259,4 +259,32 @@ test("project tools read membership through the active session and never through
   },"all",direct)
   assert.doesNotMatch(preview.context ?? "",/Revoked team|Current team/)
   assert.equal(preview.sources.some(s => s.id.includes("project-groups")), false)
+})
+
+test("placement reads are filtered by the signed-in account, with no elevated fallback during previews", async () => {
+  const elevated = mockSupabase({
+    applications:[{status:"SELECTED",job_post:{title:"Foreign role",institution_id:"institution-1"}}],
+    job_posts:[{title:"Hidden opportunity"}],
+  })
+  const session = mockSupabase({
+    applications:[{status:"APPLIED",job_post:{title:"Lab placement",institution_id:"institution-1"}}],
+    job_posts:[{title:"Workshop"}],
+  })
+  const absent = await readAuthorizedDashboard(elevated,student,"placements")
+  assert.doesNotMatch(absent.context ?? "",/Foreign role|Lab placement/)
+  const tools = createAssistantTools(student,undefined,undefined,async () => elevated,async () => session)
+  const placement = tools.get_my_placements as unknown as { execute: (input: Record<string, never>) => Promise<string> }
+  assert.match(await placement.execute({}), /Lab placement/)
+  const mine = await readAuthorizedDashboard(elevated,student,"placements",session)
+  assert.match(mine.context ?? "",/Lab placement/)
+  assert.doesNotMatch(mine.context ?? "",/Foreign role/)
+  const staff = await readAuthorizedDashboard(elevated,{...student,role:"INSTITUTION_ADMIN"},"placements",session)
+  assert.match(staff.context ?? "",/Workshop/)
+  assert.doesNotMatch(staff.context ?? "",/Hidden opportunity/)
+  const preview = await readAuthorizedDashboard(elevated,{
+    ...student,actorUserId:"manager",isImpersonating:true,
+  },"all",session)
+  assert.doesNotMatch(preview.context ?? "",/Foreign role|Lab placement/)
+  assert.equal(elevated.calls.some(c => /^(applications|job_posts)\./.test(c)),false)
+  assert.equal(session.calls.some(c => /resume_url/.test(c)),false)
 })

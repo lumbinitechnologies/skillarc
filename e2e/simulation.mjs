@@ -1,5 +1,6 @@
 // An inert local provider substitute. It never evaluates submitted code,
 // contacts another service or records the student's answer.
+import { practiceSimulation } from "./practice-simulator.mjs"
 import { billingSimulation } from "./billing-simulator.mjs"
 
 const failures=new Set();
@@ -13,12 +14,13 @@ export async function simulate(req,send) {
     if(body.length>65536) return send(413,{});
   }
   const data=JSON.parse(body);
-  if(req.url==='/simulation/fail-next' && ['code','comparison'].includes(data.kind)){
+  if(req.url==='/simulation/fail-next' && ['code','comparison','practice'].includes(data.kind)){
     failures.add(data.kind);
     return send(202,{});
   }
   const kind=req.url.slice('/simulation/'.length);
   if(failures.delete(kind)) return send(503,{});
+  if(kind==='practice') return practiceSimulation(data,send);
   if(kind==='billing') return billingSimulation(data,send);
   if (kind==='comparison') {
     if (Object.keys(data).join()!=='count' || !Number.isSafeInteger(data.count) || data.count<1) {

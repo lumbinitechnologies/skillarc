@@ -16,7 +16,7 @@ export async function readAuthorizedDashboard(
   supabase: SupabaseClient,
   principal: AssistantPrincipal,
   scope: AssistantReadScope = "all",
-  teamSession: SupabaseClient = supabase,
+  dashboardSession?: SupabaseClient,
 ): Promise<AssistantReadResult> {
   if (scope === "profile") {
     return {
@@ -47,7 +47,7 @@ export async function readAuthorizedDashboard(
     name: principal.name || "the current user",
   }
   const context = await fetchAcademicContext(supabase, academicProfile, scope, principal)
-  const domain = await readAuthorizedDomainData(supabase, principal, scope, teamSession)
+  const domain = await readAuthorizedDomainData(supabase, principal, scope, dashboardSession)
 
   return {
     context: [context, domain.context].filter(Boolean).join("\n").slice(0, 10000) || null,
@@ -68,9 +68,9 @@ async function readAuthorizedDomainData(
   supabase: SupabaseClient,
   principal: AssistantPrincipal,
   scope: AssistantReadScope,
-  teamSession: SupabaseClient,
+  dashboardSession?: SupabaseClient,
 ): Promise<AssistantReadResult> {
-  const ownSession = !principal.isImpersonating && principal.actorUserId === principal.userId
+  const ownSession = !!dashboardSession && !principal.isImpersonating && principal.actorUserId === principal.userId
   const lines: string[] = []
   const sources: SourceCitation[] = []
   const rows = (value: unknown): Record<string, unknown>[] => Array.isArray(value)
@@ -128,8 +128,8 @@ async function readAuthorizedDomainData(
             .order("created_at", { ascending: false })
             .limit(3)
         : Promise.resolve({ data: [], error: null }),
-      scope === "all" || scope === "placements"
-        ? supabase
+      ownSession && (scope === "all" || scope === "placements")
+        ? dashboardSession
             .from("applications")
             .select("status, job_post:job_post_id!inner(title, deadline, institution_id, company:company_id(name))")
             .eq("student_id", principal.userId)
@@ -137,7 +137,7 @@ async function readAuthorizedDomainData(
             .limit(12)
         : Promise.resolve({ data: [], error: null }),
       ownSession && (scope === "all" || scope === "project_groups")
-        ? teamSession
+        ? dashboardSession
             .from("group_members")
             .select("group_id, project_groups(id, group_name, project:projects(title, faculty_id))")
             .eq("student_id", principal.userId)
@@ -173,7 +173,7 @@ async function readAuthorizedDomainData(
   }
 
   if (ownSession && ["FACULTY", "HOD", "PROGRAM_HEAD"].includes(principal.role) && (scope === "all" || scope === "project_groups")) {
-    const { data } = await teamSession
+    const { data } = await dashboardSession
       .from("projects")
       .select("id, title, description, created_at, project_groups(id, group_name)")
       .eq("faculty_id", principal.userId)
@@ -198,8 +198,8 @@ async function readAuthorizedDomainData(
             .eq("institution_id", principal.institutionId)
             .limit(100)
         : Promise.resolve({ data: [], error: null }),
-      scope === "all" || scope === "placements"
-        ? supabase
+      ownSession && (scope === "all" || scope === "placements")
+        ? dashboardSession
             .from("job_posts")
             .select("title, deadline, companies(name)")
             .eq("institution_id", principal.institutionId)

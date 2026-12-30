@@ -5,6 +5,9 @@ const nextConfig: NextConfig = {
     SKILLARC_BUILD_PRELAUNCH: process.env.SKILLARC_PRELAUNCH === "true" ? "true" : "false",
   },
   experimental: {
+    // Pass a single 15 MiB document plus multipart framing through the proxy.
+    // Individual handlers still enforce their own size and format limits.
+    proxyClientMaxBodySize: 15 * 1024 * 1024 + 8192,
     // Optimise imports — ensures only the icons/exports actually used get bundled
     // instead of entire barrel files (lucide-react has 700+ icons).
     // Works with both Turbopack and webpack.

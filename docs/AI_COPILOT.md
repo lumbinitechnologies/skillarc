@@ -28,6 +28,8 @@ Apply `migrations/024_ai_copilot.sql` and then `migrations/027_canonical_knowled
 - The Next.js Vercel Cron worker is the only active document-ingestion runner. It claims `knowledge_ingestion_jobs` with `FOR UPDATE SKIP LOCKED`, extracts approved Storage objects or assignment text, embeds with the configured 384-dimensional model, and marks documents ready only after chunk persistence.
 - The new assistant reads `knowledge_chunks` through the server-only `match_knowledge_chunks` RPC. Retrieval remains fail-closed while `KNOWLEDGE_SEARCH_ENABLED=false` or until the migration verification gates pass.
 
+The placement adapter rechecks the signed-in account and current campus feature on each request. It accepts the documented typed tasks for that role and never falls back to a stock score or hiring recommendation. The website suite binds its [local practice simulator](../e2e/practice-simulator.mjs) to the disposable server. In that environment no answer reaches an external provider. Outside the disposable runner, provider-backed placement tasks remain off by default. `SKILLARC_PLACEMENT_AI_ENABLED` is a separate server-side opt-in for a future authorized configuration using the existing typed service. Review privacy, rate limiting and provider terms before activation. The built-in question bank supports unscored self-review without a provider.
+
 ## Safety boundary
 
 Arca has no insert, update, delete, publish, submit, or generic SQL tool. Workflow links come from the source-controlled registry in `src/lib/assistant/workflows.ts`; the faculty project-team workflow explicitly tells users that the final publish action is manual.

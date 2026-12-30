@@ -39,9 +39,9 @@ export function createAssistantTools(
       if (!read) {
         read = (async () => {
           const supabase = await dataClientFactory(principal)
-          // Team membership depends on the current enrolment. Use the same
-          // RLS session as the website, separate from assistant persistence.
-          const session = scope === "all" || scope === "project_groups"
+          // Teams and placements need the current signed-in account and its
+          // live policies, separate from the client used to store messages.
+          const session = scope === "all" || scope === "project_groups" || scope === "placements"
             ? await sessionFactory()
             : supabase
           return readAuthorizedDashboard(supabase, principal, scope, session)

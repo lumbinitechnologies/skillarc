@@ -1,4 +1,5 @@
 import { z } from "zod"
+import { uploadCareerDocument } from "@/lib/career-document"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { maxCourseFileBytes, validCourseBytes } from "@/lib/course-file"
 import { canManageAcademicSubject } from "@/lib/assignment-authorization"
@@ -314,8 +315,10 @@ export async function GET(request: NextRequest, context: { params: Promise<{ buc
     }
     if (!path) return privateNotFound()
     if (bucket === "resumes") {
-      const [folder, ownerId] = path.split("/")
-      if (actor.role !== "STUDENT" || folder !== "resumes" || ownerId !== actor.id) return privateNotFound()
+      const { data: allowed, error } = await admin.rpc("can_read_career_document", {
+        p_actor: actor.id, p_path: path,
+      })
+      if (error || allowed !== true) return privateNotFound()
     } else if (!await canReadAssignmentFile(actor, path, admin)) {
       return privateNotFound()
     }
@@ -355,9 +358,11 @@ export async function GET(request: NextRequest, context: { params: Promise<{ buc
 // Upload bytes go directly to the private bucket under the signed-in owner's
 // policy. Verify the stored object before allowing any coursework reference.
 export async function POST(request: NextRequest, context: { params: Promise<{ bucket: string }> }) {
-  if ((await context.params).bucket !== "assignments") return privateNotFound()
+  const { bucket } = await context.params
   const user = await getCurrentUserContext()
   if (!user?.is_active || user.isImpersonating) return privateNotFound()
+  if (bucket === "resumes") return uploadCareerDocument(request, user)
+  if (bucket !== "assignments") return privateNotFound()
   if (user.role === "HOD" || user.role === "PROGRAM_HEAD") {
     const session = await createSupabaseServerClient()
     const {data:assigned, error} = await session.rpc("has_assigned_teaching_class")

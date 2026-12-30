@@ -1,5 +1,12 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['jobs-applicant','STUDENT'],
+  ['jobs-handled','STUDENT'],
+  ['jobs-checks','STUDENT'],
+  ['jobs-concurrent','STUDENT'],
+  ['jobs-private','STUDENT'],
+  ['jobs-files','STUDENT'],
+  ['jobs-dated','STUDENT'],
   ['ledger-existing','STUDENT'],
   ['ledger-household','PARENT'],
   ['ledger-learner','STUDENT'],

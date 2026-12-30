@@ -23,6 +23,7 @@ export type AssistantTaskResponse<T = unknown> = {
   task: AssistantTask
   text: string
   data?: T
+  simulated?: boolean
 }
 
 /** Typed browser client for the temporary placement/interview adapter. */
@@ -37,8 +38,10 @@ export async function requestAssistantTask<T = unknown>(
   })
   const data = await response.json().catch(() => ({})) as Partial<AssistantTaskResponse<T>> & { error?: string }
   if (!response.ok) throw new Error(data.error || "The assistant task failed")
+  if (data.task !== task || !data.data || typeof data.text !== "string") throw new Error("Incomplete practice result")
   return {
-    task: data.task ?? task,
+    task,
+    simulated: data.simulated === true,
     text: data.text ?? "",
     data: data.data,
   }

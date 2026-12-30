@@ -57,7 +57,7 @@ export async function seed(directory, env, password) {
       .single();
     assert.equal(flags.error, null);
     const sydney = await admin.from('organizations')
-      .update({ features: ['multi_week_timetable', 'admissions_workflow'] })
+      .update({ features: ['multi_week_timetable', 'admissions_workflow', 'placements'] })
       .eq('id', fixtureId(2)).select('id').single();
     assert.equal(sydney.error, null);
     const companies = await admin.from('companies').upsert([
@@ -306,7 +306,7 @@ export async function seed(directory, env, password) {
       assert.equal(result.count, count, table + ' fixture cardinality');
     }
   }
-  for (const bucket of ['student-documents', 'assignments']) {
+  for (const bucket of ['student-documents', 'assignments', 'resumes']) {
     const { error } = await admin.storage.createBucket(bucket, { public: false });
     if (error && !/already exists/i.test(error.message)) throw error;
     const result = await admin.storage.getBucket(bucket);

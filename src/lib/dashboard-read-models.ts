@@ -3,180 +3,12 @@
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import type { UserContext } from "@/lib/user-context"
-import type { Company, Drive, Student } from "@/lib/placements-mock"
 import type {
   DashboardEvent,
   EventsDashboardData,
-  PlacementAnalytics,
-  PlacementApplication,
   PlacementDashboardData,
 } from "@/lib/dashboard-read-model-types"
 import { measureServer } from "@/lib/perf"
-
-type PlacementUser = { id: string; name: string; email: string }
-type PlacementApplicationRow = PlacementApplication & {
-  users?: { institution_id?: string | null } | Array<{ institution_id?: string | null }>
-  job_posts?: unknown
-}
-
-function relationValue<T>(value: T | T[] | null | undefined): T | null {
-  return Array.isArray(value) ? value[0] ?? null : value ?? null
-}
-
-function calculatePlacementAnalytics(
-  students: Student[],
-  companies: Company[],
-): PlacementAnalytics {
-  const total = students.length
-  const placed = students.filter((student) => student.status === "Placed")
-  const placedCount = placed.length
-  const averagePackage = placed.reduce((sum, student) => sum + (student.package ?? 0), 0) / (placedCount || 1)
-
-  const yearly: Record<number, { placements: number; total: number; packageSum: number }> = {}
-  for (let year = 2020; year <= 2024; year += 1) {
-    yearly[year] = { placements: 0, total: 0, packageSum: 0 }
-  }
-
-  students.forEach((student, index) => {
-    const year = 2020 + (index % 5)
-    yearly[year].total += 1
-    if (student.status === "Placed") {
-      yearly[year].placements += 1
-      yearly[year].packageSum += student.package ?? 0
-    }
-  })
-
-  const trend = Object.entries(yearly)
-    .sort(([first], [second]) => Number(first) - Number(second))
-    .map(([year, value]) => ({
-      year: Number(year),
-      placements: value.placements,
-      placement_rate: Math.round((value.placements / (value.total || 1)) * 1000) / 10,
-      avg_package: Math.round((value.packageSum / (value.placements || 1)) * 100) / 100,
-    }))
-
-  const branchMap: Record<string, { placed: number; total: number }> = {}
-  students.forEach((student) => {
-    const branch = student.branch || "Unknown"
-    branchMap[branch] ??= { placed: 0, total: 0 }
-    branchMap[branch].total += 1
-    if (student.status === "Placed") branchMap[branch].placed += 1
-  })
-
-  const branches = Object.entries(branchMap).map(([branch, value]) => ({
-    branch,
-    placements: value.placed,
-    total: value.total,
-    rate: Math.round((value.placed / value.total) * 1000) / 10,
-  }))
-
-  const companyMap: Record<string, { selected: number; packageSum: number; total: number }> = {}
-  students.forEach((student) => {
-    if (!student.company) return
-    companyMap[student.company] ??= { selected: 0, packageSum: 0, total: 0 }
-    companyMap[student.company].total += 1
-    if (student.status === "Placed") {
-      companyMap[student.company].selected += 1
-      companyMap[student.company].packageSum += student.package ?? 0
-    }
-  })
-
-  const companyStats = Object.entries(companyMap)
-    .map(([company, value]) => ({
-      company,
-      applicants: value.total,
-      selected: value.selected,
-      avg_package: Math.round((value.packageSum / (value.selected || 1)) * 100) / 100,
-      selection_rate: Math.round((value.selected / value.total) * 1000) / 10,
-    }))
-    .sort((first, second) => second.selected - first.selected)
-
-  return {
-    kpi: {
-      total_students: total,
-      placed_students: placedCount,
-      companies: companies.length,
-      avg_package: Math.round(averagePackage * 100) / 100,
-      placement_rate: Math.round((placedCount / (total || 1)) * 1000) / 10,
-    },
-    trend,
-    branches,
-    company_stats: companyStats,
-  }
-}
-
-function mapCompanies(rows: any[]): Company[] {
-  return rows.map((company) => ({
-    id: company.id,
-    institution_id: company.institution_id,
-    name: company.name,
-    industry: "Technology",
-    website: company.website,
-    location: company.website || "Corporate",
-    email: "recruiting@" + (company.website || "company.com"),
-  }))
-}
-
-function mapDrives(rows: any[]): Drive[] {
-  return rows.map((post) => {
-    const company = relationValue(post.companies)
-    const deadline = post.deadline || "2026-07-15"
-
-    return {
-      id: post.id,
-      company_id: post.company_id,
-      company_name: company?.name || "Corporate Partner",
-      job_title: post.title,
-      job_type: "Full Time",
-      ctc: 8.5,
-      vacancies: 10,
-      eligible_branches: ["CSE", "IT", "ECE"],
-      min_cgpa: 7,
-      backlogs_allowed: 0,
-      skills_required: post.description || "System engineering",
-      rounds: ["Online Assessment", "Technical", "HR Screen"],
-      interview_mode: "Online",
-      drive_status: new Date(deadline) < new Date() ? "Completed" : "Upcoming",
-      applied: 0,
-      shortlisted: 0,
-      selected: 0,
-      created_at: deadline,
-    } satisfies Drive
-  })
-}
-
-function mapStudents(rows: any[], users: Map<string, PlacementUser>, applications: PlacementApplicationRow[]): Student[] {
-  return rows.map((student) => {
-    const user = users.get(student.id)
-    const studentApplications = applications.filter((application) => application.student_id === student.id)
-    const placedApplication = studentApplications.find((application) => application.status === "SELECTED")
-    const jobPost = relationValue((placedApplication)?.job_posts)
-    const company = relationValue((jobPost as any)?.companies)
-    const program = relationValue(student.program)
-    const companyName = company?.name
-
-    return {
-      student_id: student.id,
-      name: user?.name || user?.email?.split("@")[0] || "Unknown Student",
-      branch: program?.name || "Computer Science",
-      year: student.admission_year
-        ? Math.max(1, Math.min(4, new Date().getFullYear() - student.admission_year + 1))
-        : 4,
-      skills: "React, TypeScript, SQL, Node.js",
-      hackathons: 1,
-      papers: 0,
-      conferences: 0,
-      sports: 0,
-      clubs: 1,
-      status: companyName ? "Placed" : "Not Placed",
-      company: companyName,
-      package: companyName ? 8.5 : undefined,
-      sgpa: { sem1: 8, sem2: 8.2, sem3: 8.5, sem4: 8.1, sem5: 8.3, sem6: 8.4, sem7: 8, sem8: 8.2 },
-      backlogs: { sem1: 0, sem2: 0, sem3: 0, sem4: 0, sem5: 0, sem6: 0, sem7: 0, sem8: 0 },
-      attendance: { sem1: 85, sem2: 85, sem3: 85, sem4: 85, sem5: 85, sem6: 85, sem7: 85, sem8: 85 },
-    } satisfies Student
-  })
-}
 
 // Organization admins may span campuses. Use their own session so policies
 // constrain every relation, including nested applications and registrations.
@@ -189,74 +21,15 @@ async function portalClient(context: UserContext) {
   return createSupabaseAdminClient()
 }
 
-async function loadPlacementDashboardDataImpl(context: UserContext): Promise<PlacementDashboardData> {
-  const admin = await portalClient(context)
-  const institutionId = context.role === "ORG_ADMIN" ? null : context.institution_id
-  const isStudent = ["STUDENT", "PARENT"].includes(context.role)
-
-  let companiesQuery = admin.from("companies").select("id, institution_id, name, website, description").order("name", { ascending: true })
-  let postsQuery = admin.from("job_posts").select("id, company_id, title, description, deadline, companies(name, website, description)")
-  let applicationsQuery = admin.from("applications").select(`
-    id,
-    student_id,
-    status,
-    job_post_id,
-    resume_url,
-    users!inner(institution_id),
-    job_posts(title, company_id, companies(name))
-  `)
-  let studentsQuery = admin.from("students").select("id, admission_year, program:program_id(name)")
-
-  if (institutionId) {
-    companiesQuery = companiesQuery.eq("institution_id", institutionId)
-    postsQuery = postsQuery.eq("institution_id", institutionId)
-    applicationsQuery = applicationsQuery.eq("users.institution_id", institutionId)
-    studentsQuery = studentsQuery.eq("institution_id", institutionId)
-  }
-
-  const [companiesResult, postsResult, applicationsResult, studentsResult, attendanceResult, personalApplicationsResult] = await Promise.all([
-    companiesQuery,
-    postsQuery,
-    applicationsQuery,
-    studentsQuery,
-    isStudent ? admin.from("attendance_records").select("status").eq("student_id", context.id) : Promise.resolve({ data: [] as Array<{ status: string }>, error: null }),
-    isStudent
-      ? admin.from("applications").select("id, student_id, job_post_id, status, resume_url").eq("student_id", context.id)
-      : Promise.resolve({ data: [] as PlacementApplication[], error: null }),
-  ])
-
-  const firstError = [companiesResult, postsResult, applicationsResult, studentsResult, attendanceResult, personalApplicationsResult]
-    .find((result) => result.error)?.error
-  if (firstError) throw new Error(firstError.message)
-
-  const studentsRows = (studentsResult.data ?? [])
-  const studentIds = studentsRows.map((student) => student.id)
-  const usersResult = studentIds.length
-    ? await admin.from("users").select("id, name, email").in("id", studentIds).order("name")
-    : { data: [] as PlacementUser[], error: null }
-
-  if (usersResult.error) throw new Error(usersResult.error.message)
-
-  const applications = (applicationsResult.data ?? []) as PlacementApplicationRow[]
-  const users = new Map<string, PlacementUser>((usersResult.data ?? []).map((user) => [user.id, user]))
-  const companies = mapCompanies((companiesResult.data ?? []))
-  const drives = mapDrives((postsResult.data ?? []))
-  const students = mapStudents(studentsRows, users, applications)
-  const attendance = (attendanceResult.data ?? []) as Array<{ status: string }>
-  const present = attendance.filter((record) => record.status === "PRESENT" || record.status === "LATE").length
-
-  return {
-    companies,
-    drives,
-    students,
-    analytics: calculatePlacementAnalytics(students, companies),
-    studentApplications: (personalApplicationsResult.data ?? []) as PlacementApplication[],
-    attendancePercent: attendance.length ? Math.round((present / attendance.length) * 100) : 85,
-  }
-}
-
-export function loadPlacementDashboardData(context: UserContext): Promise<PlacementDashboardData> {
-  return measureServer("dashboard.placements.server-loader", () => loadPlacementDashboardDataImpl(context))
+export function loadPlacementDashboardData(context: UserContext) {
+  return measureServer("dashboard.placements.server-loader", async (): Promise<PlacementDashboardData | null> => {
+    if (!context.is_active || context.isImpersonating) return null
+    const client = await createSupabaseServerClient()
+    const { data, error } = await client.rpc("career_board")
+    if (error) throw new Error("Placement records unavailable")
+    if (!data || data.role !== context.role) return null
+    return data as PlacementDashboardData
+  })
 }
 
 function formatTime24To12(time24: string) {
