@@ -1,6 +1,8 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
   ['pair', 'PARENT'],
+  ['coordinator', 'PROGRAM_HEAD'],
+  ['designer', 'STUDENT'],
   ['junior', 'STUDENT'],
   ['senior', 'STUDENT'],
   ['neighbor', 'STUDENT'],

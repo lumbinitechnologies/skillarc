@@ -171,6 +171,34 @@ export async function seed(directory, env, password) {
     }));
     const users = await admin.from('users').upsert(profiles);
     if (users.error) throw new Error('Profile seed: ' + users.error.message);
+    // A second program in the SAME department. Department membership alone
+    // cannot distinguish these students. Languages is in another department.
+    const otherProgram = {
+      programs: {
+        id: fixtureId(710), institution_id: fixtureId(100), department_id: fixtureId(101),
+        organization_id: fixtureId(1), name: '[Synthetic] Design',
+      },
+      sections: {
+        id: fixtureId(711), institution_id: fixtureId(100), program_id: fixtureId(710),
+        semester: 1, name: '[Synthetic] Design studio',
+      },
+      subjects: {
+        id: fixtureId(712), institution_id: fixtureId(100), program_id: fixtureId(710),
+        semester: 1, name: '[Synthetic] Illustration', code: 'ART101', credits: 4, subject_type: 'THEORY',
+      },
+      students: {
+        id: ids.designer, institution_id: fixtureId(100), program_id: fixtureId(710),
+        section_id: fixtureId(711), semester: 1, registration_number: 'SYN-designer',
+      },
+    };
+    for (const [table, row] of Object.entries(otherProgram)) {
+      const result = await admin.from(table).upsert(row);
+      assert.equal(result.error, null, table + ': ' + result.error?.message);
+    }
+    const grant = await admin.from('program_head_assignments').upsert({
+      head_id: ids['program-head'], institution_id: fixtureId(100), program_id: fixtureId(102),
+    });
+    assert.equal(grant.error, null);
     const neighbor = await admin.from('students').upsert({
       id: ids.neighbor,
       institution_id: fixtureId(100),

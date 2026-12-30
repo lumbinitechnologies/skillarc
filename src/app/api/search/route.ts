@@ -13,6 +13,9 @@ export async function GET(req: NextRequest) {
   const supabase = await createSupabaseServerClient()
   const iid = context.institution_id
   const role = context.role
+  if (role === ROLES.PROGRAM_HEAD && (context.isImpersonating || !context.is_active)) {
+    return NextResponse.json({ results: [] }, { status: 403 })
+  }
   const pattern = `%${q}%`
 
   type SearchResult = { id: string; type: string; title: string; subtitle: string; href: string }
@@ -26,10 +29,10 @@ export async function GET(req: NextRequest) {
     ])
 
     for (const s of studentsRes.data ?? []) {
-      results.push({ id: s.id, type: "Student", title: s.name, subtitle: s.email, href: `/dashboard/institution-admin/students` })
+      results.push({ id: s.id, type: "Student", title: s.name, subtitle: s.email, href: role === ROLES.PROGRAM_HEAD ? "/dashboard/program-head/students" : role === ROLES.HOD ? "/dashboard/hod/students" : "/dashboard/institution-admin/students" })
     }
     for (const f of facultyRes.data ?? []) {
-      results.push({ id: f.id, type: "Faculty", title: f.name, subtitle: f.email, href: `/dashboard/institution-admin/faculty` })
+      results.push({ id: f.id, type: "Faculty", title: f.name, subtitle: f.email, href: role === ROLES.PROGRAM_HEAD ? "/dashboard/program-head/courses" : role === ROLES.HOD ? "/dashboard/hod/faculty" : "/dashboard/institution-admin/faculty" })
     }
   }
 
@@ -38,6 +41,8 @@ export async function GET(req: NextRequest) {
   for (const sub of subjectsRes.data ?? []) {
     const href = role === ROLES.INSTITUTION_ADMIN
       ? `/dashboard/institution-admin/subjects`
+      : role === ROLES.PROGRAM_HEAD
+      ? "/dashboard/program-head/courses"
       : role === ROLES.FACULTY
       ? `/dashboard/faculty/subjects`
       : `/dashboard/student/subjects`

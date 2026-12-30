@@ -1,3 +1,4 @@
+import { canManageAcademicSubject } from "@/lib/assignment-authorization"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext, type UserContext } from "@/lib/user-context"
@@ -216,6 +217,8 @@ async function canReadAssignmentFile(
       .maybeSingle()
     if (institutionError) throw institutionError
 
+    if (actor.role === "PROGRAM_HEAD" &&
+        (actor.isImpersonating || !(await canManageAcademicSubject(actor.id, assignment.subject_id, assignment.section_ids ?? [])))) continue
     let facultyHasSubject = false
     if (actor.role === "FACULTY" && actor.institution_id === institutionId) {
       const { data: relationships, error } = await admin

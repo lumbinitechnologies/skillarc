@@ -4,9 +4,9 @@ import PHSectionsClient from "./sections-client"
 export const dynamic = "force-dynamic"
 
 export default async function PHSectionsPage() {
-  const { admin, institutionId, profile } = await getProgramHeadContext()
+  const { db, institutionId, profile, programs } = await getProgramHeadContext()
 
-  const sectionsRes = await admin
+  const sectionsRes = await db
     .from("sections")
     .select(`
       id, name, semester,
@@ -14,13 +14,14 @@ export default async function PHSectionsPage() {
       advisor:faculty_advisor_id(id, name, email)
     `)
     .eq("institution_id", institutionId)
+    .in("program_id", programs)
     .order("name")
 
   const rawSections = (sectionsRes.data ?? [])
   const sectionIds = rawSections.map((s) => s.id)
 
   const studentCountRes = sectionIds.length
-    ? await admin.from("students").select("section_id").in("section_id", sectionIds)
+    ? await db.from("students").select("section_id").in("section_id", sectionIds)
     : { data: [] }
 
   const studentRows = (studentCountRes.data ?? [])

@@ -120,7 +120,8 @@ export async function GET(
       request.nextUrl.searchParams.get("institution_id") || profile.institution_id
     const departmentId = request.nextUrl.searchParams.get("department_id")
 
-    const supabase = createSupabaseAdminClient()
+    if (profile.isImpersonating || !profile.is_active) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    const supabase = await createSupabaseServerClient()
 
     let query = supabase
       .from("programs")

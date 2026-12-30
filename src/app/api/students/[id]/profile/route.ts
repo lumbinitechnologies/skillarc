@@ -1,3 +1,4 @@
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
@@ -10,6 +11,13 @@ async function authorizeStudent(studentId: string, write = false) {
   const actor = await getCurrentUserContext()
   if (!actor) return { error: "Unauthorized", status: 401 as const }
 
+  if (actor.role === ROLES.PROGRAM_HEAD || actor.role === ROLES.HOD || actor.role === ROLES.FACULTY) {
+    if (!actor.is_active || actor.isImpersonating) return { error: "Forbidden", status: 403 as const }
+    const db = await createSupabaseServerClient()
+    const { data, error } = await db.from("students").select("id").eq("id", studentId).maybeSingle()
+    if (error) throw error
+    if (!data) return { error: "Forbidden", status: 403 as const }
+  }
   const admin = createSupabaseAdminClient()
   const { data: student, error } = await admin
     .from("students")

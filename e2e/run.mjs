@@ -98,6 +98,8 @@ try {
     env: {
       ...runtime,
       WEB_TEST_PASSWORD: password,
+      WEB_COORDINATOR: ids.coordinator,
+      WEB_DESIGNER: ids.designer,
       WEB_PAIR: ids.pair,
       WEB_JUNIOR: ids.junior,
       WEB_SENIOR: ids.senior,

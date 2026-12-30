@@ -4,30 +4,31 @@ import PHStudentsClient from "./students-client"
 export const dynamic = "force-dynamic"
 
 export default async function PHStudentsPage() {
-  const { admin, institutionId, profile } = await getProgramHeadContext()
+  const { db, institutionId, profile, programs } = await getProgramHeadContext()
 
   const [usersRes, studentRecordsRes, sectionsRes] = await Promise.all([
-    admin
+    db
       .from("users")
       .select("id, name, email, phone, created_at")
       .eq("institution_id", institutionId)
       .eq("role", "STUDENT")
       .order("name"),
-    admin
+    db
       .from("students")
       .select("id, section_id, registration_number, semester, admission_year, program_id")
-      .eq("institution_id", institutionId),
-    admin
+      .eq("institution_id", institutionId).in("program_id", programs),
+    db
       .from("sections")
       .select("id, name, semester, programs:program_id(id, name)")
-      .eq("institution_id", institutionId),
+      .eq("institution_id", institutionId).in("program_id", programs),
   ])
 
   const users = (usersRes.data ?? [])
   const studentRecords = (studentRecordsRes.data ?? [])
   const sections = (sectionsRes.data ?? [])
 
-  const students = users.map((u) => {
+  const roster = new Set(studentRecords.map(row => row.id))
+  const students = users.filter(user => roster.has(user.id)).map((u) => {
     const rec = studentRecords.find((r) => r.id === u.id)
     const sec = sections.find((s) => s.id === rec?.section_id)
     const prog = Array.isArray(sec?.programs) ? sec.programs[0] : sec?.programs

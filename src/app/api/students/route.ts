@@ -13,7 +13,7 @@ export async function GET(request: NextRequest) {
     if (!canReadAll && profile.role !== ROLES.STUDENT) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
     const isHod = profile.role === ROLES.HOD
-    const useRosterPolicies = isHod || profile.role === ROLES.ORG_ADMIN
+    const useRosterPolicies = isHod || profile.role === ROLES.PROGRAM_HEAD || profile.role === ROLES.ORG_ADMIN
     if (useRosterPolicies && profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
     const roster = useRosterPolicies ? await createSupabaseServerClient() : createSupabaseAdminClient()
 
@@ -38,6 +38,13 @@ export async function GET(request: NextRequest) {
       .from("students")
       .select("id,institution_id,program_id,section_id,intake_id,semester,registration_number,admission_year,dob,gender", { count: "exact" })
 
+    if (profile.role === ROLES.PROGRAM_HEAD) {
+      const { data, error } = await roster.from("program_head_assignments")
+        .select("program_id").eq("head_id", profile.id)
+      if (error) throw error
+      if (!data.length) return NextResponse.json({ students: [], totalCount: 0, page, limit })
+      query = query.in("program_id", data.map(row => row.program_id))
+    }
     if (profile.role === ROLES.STUDENT) query = query.eq("id", profile.id)
 
     if (institutionId) {

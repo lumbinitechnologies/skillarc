@@ -1,6 +1,7 @@
 "use client"
 
 import { useState } from "react"
+import { ProgramHeadAccess, type HeadAccess } from "./program-head-access"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { useToast } from "@/components/ui/use-toast"
@@ -33,6 +34,7 @@ import type {
 } from "@/modules/programs"
 
 interface ProgramsClientPageProps {
+  headAccess?: HeadAccess | null
   initialPrograms: ProgramWithDepartment[]
   departments: Array<{
     id: string
@@ -43,6 +45,7 @@ interface ProgramsClientPageProps {
 }
 
 export function ProgramsClientPage({
+  headAccess,
   initialPrograms,
   departments,
   institutionId,
@@ -284,6 +287,9 @@ export function ProgramsClientPage({
           Import CSV
         </Button>
       </motion.div>
+
+      {headAccess === null && <p role="alert">Program assignments could not be loaded. Reload to try again.</p>}
+      {headAccess && <ProgramHeadAccess initial={headAccess} institutionId={institutionId} programs={programs} />}
 
       <SearchBar
         value={search}
