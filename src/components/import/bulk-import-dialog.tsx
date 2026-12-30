@@ -215,22 +215,18 @@ export function BulkImportDialog({ open, onOpenChange, entity, institutionId, on
         throw new Error(data.error || "Bulk import failed")
       }
 
-      const importedCount = data.createdCount ?? rows.length
-      const warningText = data.warnings?.length
-        ? `\n⚠️ ${data.warnings.join(" | ")}`
-        : ""
-
-      toast({
-        title: "Import complete",
-        description: `${importedCount} record${importedCount === 1 ? "" : "s"} imported successfully.${warningText}`,
-      })
-
+      const counts = [
+        `${data.createdCount ?? 0} created`,
+        `${data.updatedCount ?? 0} updated`,
+        `${data.skippedCount ?? 0} skipped`,
+        `${data.failedRows ?? 0} failed`,
+      ].join(", ")
       if (data.warnings?.length) {
-        setError(`⚠️ Partial import: ${data.warnings.join(" | ")}`)
-        // Don't close dialog so user can read the warnings
+        setError([counts, ...data.warnings].join("\n"))
         onImported?.()
         return
       }
+      toast({ title: "Import complete", description: counts })
 
       onImported?.()
       onOpenChange(false)
@@ -317,7 +313,7 @@ export function BulkImportDialog({ open, onOpenChange, entity, institutionId, on
         </div>
 
         {error ? (
-          <div className="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>
+          <div role="alert" className="whitespace-pre-line rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">{error}</div>
         ) : null}
 
         <DialogFooter>

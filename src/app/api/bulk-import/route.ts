@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseServerClient } from "@/lib/supabase-server"
+import { getCurrentUserContext } from "@/lib/user-context"
+import { importCatalog } from "@/modules/institutions/catalog-import"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { ROLES } from "@/constants/roles"
 import { inviteUser, resolveAppOrigin } from "@/lib/invite-user"
@@ -19,48 +20,30 @@ function toTitleCase(value: string) {
 
 export async function POST(request: NextRequest) {
   try {
-    const supabase = await createSupabaseServerClient()
-    const { data: { user } } = await supabase.auth.getUser()
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-
-    const admin = createSupabaseAdminClient()
-
-    const { data: profile } = await admin
-      .from("users")
-      .select("role, institution_id, organization_id")
-      .eq("id", user.id)
-      .single()
-
-    const allowedRoles = new Set([
-      ROLES.SUPER_ADMIN,
-      ROLES.ORG_ADMIN,
-      ROLES.INSTITUTION_ADMIN,
-      ROLES.HOD,
-      ROLES.PROGRAM_HEAD,
-    ])
-
-    if (!profile || !allowedRoles.has(profile.role)) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    const actor = await getCurrentUserContext()
+    if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    const forbidden = () => NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    if (!actor.is_active || actor.isImpersonating ||
+        ![ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN, ROLES.INSTITUTION_ADMIN].some(role => role === actor.role)) {
+      return forbidden()
     }
-
-    const body = await request.json()
-    const { entity, rows } = body
-    const institution_id = body.institution_id || profile.institution_id
-
-    if (!institution_id) {
-      return NextResponse.json({ error: "Institution ID is required" }, { status: 400 })
-    }
-
-    if (
-      profile.role !== ROLES.SUPER_ADMIN &&
-      profile.institution_id &&
-      profile.institution_id !== institution_id
-    ) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
-
-    if (!entity || !Array.isArray(rows) || rows.length === 0) {
+    const body = await request.json().catch(() => null)
+    const { entity, rows } = body ?? {}
+    const institution_id = body?.institution_id || actor.institution_id
+    if (!entity || !Array.isArray(rows) || !rows.length || !institution_id ||
+        rows.some(row => !row || typeof row !== "object" || Array.isArray(row))) {
       return NextResponse.json({ error: "Invalid import payload" }, { status: 400 })
+    }
+    if (actor.role === ROLES.INSTITUTION_ADMIN && actor.institution_id !== institution_id) return forbidden()
+    const admin = createSupabaseAdminClient()
+    const { data: campus } = await admin.from("institutions").select("organization_id")
+      .eq("id", institution_id).maybeSingle()
+    if (!campus?.organization_id || (actor.role !== ROLES.SUPER_ADMIN &&
+      actor.organization_id !== campus.organization_id)) return forbidden()
+    const profile = { ...actor, organization_id: campus.organization_id }
+    if (["departments", "programs", "sections", "subjects"].includes(entity)) {
+      const result = await importCatalog(admin, institution_id, campus.organization_id, entity, rows)
+      return NextResponse.json({ success: !result.failedRows, ...result })
     }
 
     const origin = resolveAppOrigin(request.headers)
@@ -297,88 +280,7 @@ export async function POST(request: NextRequest) {
       }
 
     // ─────────────────────────────────────────────────────────────
-    // 3. SUBJECTS
-    // ─────────────────────────────────────────────────────────────
-    } else if (entity === "subjects") {
-      for (const row of rows) {
-        const name = String(row.name || "").trim()
-        const code = String(row.code || "").trim()
-        if (!name || !code) continue
-
-        try {
-          let programId: string | null = null
-          const programName = String(row.program_name || "").trim()
-          if (programName) {
-            // 1. Try matching program name directly
-            const { data: program } = await admin
-              .from("programs")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .ilike("name", `%${programName}%`)
-              .limit(1)
-              .maybeSingle()
-            programId = program?.id ?? null
-
-            // 2. If not found, try matching by associated department name
-            if (!programId) {
-              const { data: deptProg } = await admin
-                .from("programs")
-                .select("id, departments!inner(name)")
-                .eq("institution_id", institution_id)
-                .ilike("departments.name", `%${programName}%`)
-                .limit(1)
-                .maybeSingle()
-              programId = deptProg?.id ?? null
-            }
-          }
-
-          const { data: existingSub } = await admin
-            .from("subjects")
-            .select("id")
-            .eq("institution_id", institution_id)
-            .ilike("code", code)
-            .maybeSingle()
-
-          let normalizedType: string = "THEORY"
-          const rawType = String(row.subject_type || "").trim().toUpperCase()
-          if (rawType === "LAB" || rawType === "PRACTICAL") {
-            normalizedType = "LAB"
-          } else if (rawType === "ELECTIVE") {
-            normalizedType = "ELECTIVE"
-          } else {
-            normalizedType = "THEORY"
-          }
-
-          if (existingSub?.id) {
-            const { error: updErr } = await admin.from("subjects").update({
-              name: toTitleCase(name),
-              semester: row.semester ? Number(row.semester) : null,
-              program_id: programId,
-              credits: row.credits ? Number(row.credits) : null,
-              subject_type: normalizedType,
-            }).eq("id", existingSub.id)
-            if (updErr) throw updErr
-          } else {
-            const { error: insErr } = await admin.from("subjects").insert({
-              institution_id: institution_id,
-              name: toTitleCase(name),
-              code: code.toUpperCase(),
-              semester: row.semester ? Number(row.semester) : null,
-              program_id: programId,
-              credits: row.credits ? Number(row.credits) : null,
-              subject_type: normalizedType,
-            })
-            if (insErr) throw insErr
-          }
-
-          createdCount += 1
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import subject (${code}):`, rowError)
-        }
-      }
-
-    // ─────────────────────────────────────────────────────────────
-    // 4. FACULTY-SUBJECTS
+    // Faculty subject mappings
     // ─────────────────────────────────────────────────────────────
     } else if (entity === "faculty-subjects") {
       for (const row of rows) {
@@ -854,234 +756,7 @@ export async function POST(request: NextRequest) {
         return NextResponse.json({ createdCount, failedRows, warnings })
       }
     // ─────────────────────────────────────────────────────────────
-    // 7. DEPARTMENTS
     // ─────────────────────────────────────────────────────────────
-    } else if (entity === "departments") {
-      for (const row of rows) {
-        const name = String(row.name || "").trim()
-        if (!name) continue
-
-        try {
-          // Upsert by name (case-insensitive) to avoid duplicates
-          const { data: existing } = await admin
-            .from("departments")
-            .select("id")
-            .eq("institution_id", institution_id)
-            .ilike("name", name)
-            .maybeSingle()
-
-          if (!existing) {
-            const { error: insErr } = await admin.from("departments").insert({
-              name: toTitleCase(name),
-              institution_id: institution_id,
-            })
-            if (insErr) throw insErr
-          }
-
-          createdCount += 1
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import department (${name}):`, rowError)
-        }
-      }
-
-    // ─────────────────────────────────────────────────────────────
-    // 8. PROGRAMS
-    // ─────────────────────────────────────────────────────────────
-    } else if (entity === "programs") {
-      for (const row of rows) {
-        const name = String(row.name || "").trim()
-        if (!name) continue
-
-        try {
-          // Resolve department by name — try exact match first, then partial
-          let departmentId: string | null = null
-          const departmentName = String(row.department_name || "").trim()
-          if (departmentName) {
-            // 1. Exact match (case-insensitive)
-            const { data: exactDept } = await admin
-              .from("departments")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .ilike("name", departmentName)
-              .maybeSingle()
-
-            if (exactDept?.id) {
-              departmentId = exactDept.id
-            } else {
-              // 2. Partial match fallback
-              const { data: partialDept } = await admin
-                .from("departments")
-                .select("id, name")
-                .eq("institution_id", institution_id)
-                .ilike("name", `%${departmentName}%`)
-                .maybeSingle()
-
-              if (partialDept?.id) {
-                departmentId = partialDept.id
-              } else {
-                console.warn(
-                  `[bulk-import] Program "${name}": department "${departmentName}" not found in institution ${institution_id}. Program will be created without a department link.`
-                )
-              }
-            }
-          }
-
-          const { data: existing } = await admin
-            .from("programs")
-            .select("id")
-            .eq("institution_id", institution_id)
-            .ilike("name", name)
-            .maybeSingle()
-
-          if (!existing) {
-            const { error: insErr } = await admin.from("programs").insert({
-              name: toTitleCase(name),
-              department_id: departmentId,
-              institution_id: institution_id,
-              organization_id: profile.organization_id,
-            })
-            if (insErr) throw insErr
-          } else {
-            // Always update department link if provided and resolved
-            if (departmentId) {
-              await admin.from("programs").update({ department_id: departmentId }).eq("id", existing.id)
-            }
-          }
-
-          createdCount += 1
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import program (${name}):`, rowError)
-        }
-      }
-
-
-    // ─────────────────────────────────────────────────────────────
-    // 9. SECTIONS
-    // ─────────────────────────────────────────────────────────────
-    } else if (entity === "sections") {
-      for (const row of rows) {
-        const name = String(row.name || "").trim()
-        const semester = Number(row.semester || 1)
-        if (!name || !Number.isFinite(semester)) continue
-
-        try {
-          const programName = String(row.program_name || "").trim()
-          const departmentName = String(row.department_name || "").trim()
-
-          // ── 1. Resolve department (exact first, then partial) ──
-          let departmentId: string | null = null
-          if (departmentName) {
-            const { data: exactDept } = await admin
-              .from("departments")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .ilike("name", departmentName)
-              .maybeSingle()
-
-            if (exactDept?.id) {
-              departmentId = exactDept.id
-            } else {
-              const { data: partialDept } = await admin
-                .from("departments")
-                .select("id")
-                .eq("institution_id", institution_id)
-                .ilike("name", `%${departmentName}%`)
-                .maybeSingle()
-
-              if (partialDept?.id) {
-                departmentId = partialDept.id
-              } else {
-                console.warn(
-                  `[bulk-import] Section "${name}": department "${departmentName}" not found — program lookup will run without department filter.`
-                )
-              }
-            }
-          }
-
-          // ── 2. Resolve program (exact first, then partial; narrowed by dept if resolved) ──
-          let programId: string | null = null
-          if (programName) {
-            // Try exact match first
-            let exactQuery = admin
-              .from("programs")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .ilike("name", programName)
-
-            if (departmentId) exactQuery = exactQuery.eq("department_id", departmentId)
-
-            const { data: exactProg } = await exactQuery.maybeSingle()
-
-            if (exactProg?.id) {
-              programId = exactProg.id
-            } else {
-              // Partial match fallback
-              let partialQuery = admin
-                .from("programs")
-                .select("id")
-                .eq("institution_id", institution_id)
-                .ilike("name", `%${programName}%`)
-
-              if (departmentId) partialQuery = partialQuery.eq("department_id", departmentId)
-
-              const { data: partialProg } = await partialQuery.maybeSingle()
-
-              if (partialProg?.id) {
-                programId = partialProg.id
-              } else {
-                console.warn(
-                  `[bulk-import] Section "${name}" skipped — could not resolve program "${programName}"${departmentName ? ` (under department "${departmentName}")` : ""}.`
-                )
-              }
-            }
-          } else {
-            console.warn(`[bulk-import] Section "${name}" skipped — program_name is required.`)
-          }
-
-          if (!programId) continue
-
-          // ── 3. Resolve optional faculty advisor ──
-          let facultyAdvisorId: string | null = null
-          const facultyEmail = String(row.faculty_advisor_email || "").trim()
-          if (facultyEmail) {
-            const { data: fac } = await admin
-              .from("users")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .eq("email", facultyEmail)
-              .maybeSingle()
-            facultyAdvisorId = fac?.id ?? null
-          }
-
-          // ── 4. Insert or update section ──
-          const { data: existing } = await admin
-            .from("sections")
-            .select("id")
-            .eq("institution_id", institution_id)
-            .eq("program_id", programId)
-            .ilike("name", name)
-            .eq("semester", semester)
-            .maybeSingle()
-
-          if (!existing) {
-            const { error: insErr } = await admin.from("sections").insert({
-              name: toTitleCase(name),
-              semester,
-              program_id: programId,
-              institution_id: institution_id,
-              faculty_advisor_id: facultyAdvisorId,
-            })
-            if (insErr) throw insErr
-          } else if (facultyAdvisorId) {
-            await admin.from("sections").update({ faculty_advisor_id: facultyAdvisorId }).eq("id", existing.id)
-          }
-
-          createdCount += 1
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import section (${name}):`, rowError)
-        }
-      }
-
     } else {
       return NextResponse.json({ error: "Unsupported entity" }, { status: 400 })
     }
