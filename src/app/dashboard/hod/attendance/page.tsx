@@ -1,3 +1,4 @@
+import { readDepartmentCounts, sectionSummary } from "@/modules/attendance/section-summary"
 import { getHodContext } from "@/lib/hod-context"
 import HodAttendanceClient from "./attendance-client"
 
@@ -6,61 +7,21 @@ export const dynamic = "force-dynamic"
 export default async function HodAttendancePage() {
   const { db, institutionId, profile } = await getHodContext()
 
-  // Sections in this institution
+  // The signed-in HOD can see only their department.
   const sectionsRes = await db
     .from("sections")
     .select("id, name, semester, programs:program_id(id, name)")
     .eq("institution_id", institutionId)
     .order("name")
 
-  const rawSections = (sectionsRes.data ?? [])
-  const sectionIds = rawSections.map((s) => s.id)
-
-  // All students in these sections
-  const studentsRes = sectionIds.length
-    ? await db
-        .from("students")
-        .select("id, section_id")
-        .in("section_id", sectionIds)
-    : { data: [] }
-
-  const students = (studentsRes.data ?? [])
-  const studentIds = students.map((s) => s.id)
-
-  // Attendance records
-  const recordsRes = studentIds.length
-    ? await db
-        .from("attendance_records")
-        .select("student_id, status, attendance_sessions!inner(section_id, attendance_date)")
-        .in("student_id", studentIds)
-        .not("status", "eq", "NOT_MARKED")
-    : { data: [] }
-
-  const records = (recordsRes.data ?? [])
-
-  // Build per-section attendance summary
+  if (sectionsRes.error) throw sectionsRes.error
+  const rawSections = sectionsRes.data
+  const counts = await readDepartmentCounts(db, institutionId, rawSections.map(s => s.id), true)
   const sectionStats = rawSections.map((sec) => {
     const prog = Array.isArray(sec.programs) ? sec.programs[0] : sec.programs
-    const sectionStudentIds = students.filter((s) => s.section_id === sec.id).map((s) => s.id)
-    const secRecords = records.filter((r) => sectionStudentIds.includes(r.student_id))
-
-    const total = secRecords.length
-    const present = secRecords.filter((r) =>
-      ["PRESENT", "APPROVED_ABSENCE", "EXCUSED", "LATE"].includes(r.status)
-    ).length
-    const absent = secRecords.filter((r) => r.status === "ABSENT").length
-    const rate = total > 0 ? Math.round((present / total) * 100) : null
-
     return {
-      id: sec.id,
-      name: sec.name,
-      semester: sec.semester,
-      programName: prog?.name ?? "—",
-      studentCount: sectionStudentIds.length,
-      totalClasses: total,
-      present,
-      absent,
-      rate,
+      id: sec.id, name: sec.name, semester: sec.semester, programName: prog?.name ?? "—",
+      ...sectionSummary(counts.get(sec.id)!),
     }
   })
 

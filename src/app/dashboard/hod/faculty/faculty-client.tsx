@@ -48,7 +48,7 @@ export default function HodFacultyClient({
         icon={<GraduationCap className="h-5 w-5" />}
         eyebrow="HOD Portal"
         title={t.faculty_plural}
-        subtitle={`${faculty.length} ${t.faculty_plural.toLowerCase()} in the institution.`}
+        subtitle={`${faculty.length} ${t.faculty_plural.toLowerCase()} in your department.`}
       />
 
       <motion.div variants={container} initial="hidden" animate="show" className="rounded-3xl border border-slate-100 bg-white shadow-sm overflow-hidden">
@@ -67,6 +67,8 @@ export default function HodFacultyClient({
             {faculty.map((f) => (
               <motion.div key={f.id} variants={item}>
                 <button
+                  type="button"
+                  aria-expanded={expanded === f.id}
                   onClick={() => setExpanded(expanded === f.id ? null : f.id)}
                   className="w-full flex items-center gap-4 px-6 py-4 hover:bg-slate-50/40 text-left transition-colors"
                 >

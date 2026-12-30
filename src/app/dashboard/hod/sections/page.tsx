@@ -1,3 +1,4 @@
+import { readDepartmentCounts } from "@/modules/attendance/section-summary"
 import { getHodContext } from "@/lib/hod-context"
 import HodSectionsClient from "./sections-client"
 
@@ -13,17 +14,7 @@ export default async function HodSectionsPage() {
     .order("name")
   if (error) throw error
 
-  // Student counts are real-time (change constantly) — not cached
-  const sectionIds = rawSections.map((s) => s.id)
-  const studentCountRes = sectionIds.length
-    ? await db.from("students").select("section_id").in("section_id", sectionIds)
-    : { data: [] }
-
-  const studentRows = (studentCountRes.data ?? [])
-  const countMap: Record<string, number> = {}
-  for (const r of studentRows) {
-    countMap[r.section_id] = (countMap[r.section_id] ?? 0) + 1
-  }
+  const counts = await readDepartmentCounts(db, institutionId, rawSections.map(s => s.id))
 
   const sections = rawSections.map((s) => {
     const program = Array.isArray(s.programs) ? s.programs[0] : s.programs
@@ -35,7 +26,7 @@ export default async function HodSectionsPage() {
       programName: program?.name ?? "—",
       advisorName: advisor?.name ?? "Not assigned",
       advisorEmail: advisor?.email ?? "",
-      studentCount: countMap[s.id] ?? 0,
+      studentCount: counts.get(s.id)?.assigned ?? 0,
     }
   })
 
