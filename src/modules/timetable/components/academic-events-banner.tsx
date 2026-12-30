@@ -1,7 +1,7 @@
 "use client"
 
 import React from "react"
-import { Calendar, AlertCircle, Info, Sparkles } from "lucide-react"
+import { Calendar } from "lucide-react"
 import { AcademicEvent } from "../types/timetable.types"
 
 interface Props {
@@ -43,7 +43,7 @@ export default function AcademicEventsBanner({
           ? "bg-amber-100 text-amber-700 border-amber-200"
           : "bg-sky-100 text-sky-700 border-sky-200"
 
-        const emoji = isHoliday ? "🇦🇺" : isBreak ? "🏖️" : "📅"
+        const emoji = isBreak ? "🏖️" : "📅"
 
         return (
           <div

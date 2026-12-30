@@ -5,6 +5,7 @@ export const extra = [
   ['offer-holder', 'STUDENT'],
   ['intake-officer', 'INSTITUTION_ADMIN'],
   ['pair', 'PARENT'],
+  ['parent-au', 'PARENT'],
   ['coordinator', 'PROGRAM_HEAD'],
   ['designer', 'STUDENT'],
   ['junior', 'STUDENT'],

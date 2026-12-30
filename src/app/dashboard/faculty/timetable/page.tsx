@@ -1,3 +1,4 @@
+import { campusCalendar } from "@/modules/timetable/campus-calendar"
 import { relationOne } from "@/lib/academic-content-types"
 import { redirect } from "next/navigation"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
@@ -23,20 +24,14 @@ export default async function FacultyTimetablePage() {
   const weeksResult = multiWeekEnabled && profile.institution_id
     ? supabase
       .from("timetable_weeks")
-      .select("id, week_number, title, start_date, end_date")
+      .select("id, week_number, title, start_date, end_date, section_id")
       .eq("institution_id", profile.institution_id)
       .order("week_number", { ascending: true })
     : Promise.resolve({ data: [] })
 
   const [weeksResultData, eventsResult, settingsResult, timetableResult] = await measureServer("dashboard.faculty.timetable.data", () => Promise.all([
     weeksResult,
-    profile.institution_id
-      ? supabase
-          .from("academic_calendar_events")
-          .select("id, institution_id, title, event_type, start_date, end_date, description, affects_classes")
-          .eq("institution_id", profile.institution_id)
-          .order("start_date", { ascending: true })
-      : Promise.resolve({ data: [] }),
+    campusCalendar(profile),
     profile.institution_id
       ? supabase
           .from("institution_timetable_settings")
@@ -66,17 +61,10 @@ export default async function FacultyTimetablePage() {
       .order("period"),
   ]))
 
-  // Fetch weeks if multi-week is enabled
-  const weeksData = weeksResultData.data ?? []
-  const seenWeeks = new Set<string>()
-  const weeks = multiWeekEnabled ? weeksData.filter((week) => {
-    const key = `${week.week_number}-${week.start_date}-${week.end_date}`
-    if (seenWeeks.has(key)) return false
-    seenWeeks.add(key)
-    return true
-  }) : []
-
-  const academicEvents = eventsResult.data ?? []
+  const weeks = weeksResultData.data ?? []
+  const { events: academicEvents, campusName, timeZone, unavailable } = eventsResult
+  if (unavailable || timetableResult.error || ("error" in weeksResultData && weeksResultData.error))
+    return <p role="alert">The timetable could not be loaded. Please try again.</p>
   const settings = settingsResult.data
   const timetableRows = timetableResult.data ?? []
 
@@ -106,6 +94,7 @@ export default async function FacultyTimetablePage() {
 
   const slots = timetableRows.map((slot) => ({
     id: slot.id,
+    section_id: slot.section_id,
     day: slot.day,
     period: slot.period,
     subject: relationOne(slot.subjects)?.code ?? relationOne(slot.subjects)?.name ?? "Class",
@@ -124,6 +113,8 @@ export default async function FacultyTimetablePage() {
     <FacultyTimetableClient
       trainerName={profile.name || "Trainer"}
       slots={slots}
+      campusName={campusName}
+      timeZone={timeZone}
       weeks={weeks}
       academicEvents={academicEvents}
       periods={periodTimings}

@@ -498,14 +498,22 @@ function Builder() {
 
   const [activeSubject, setActiveSubject] = useState<Subject | null>(null)
   const [pendingDrop, setPendingDrop] = useState<PendingDrop | null>(null)
+  const [campus, setCampus] = useState<{name: string, academic_time_zone: string | null} | null>(null)
   const [institutionId, setInstitutionId] = useState<string>("")
   const [isClashModalOpen, setIsClashModalOpen] = useState(false)
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
-  const [sectionName, setSectionName] = useState<string>("Section A")
-  const [programName, setProgramName] = useState<string>("Graduate Diploma of Management")
+  const [sectionName, setSectionName] = useState<string>("Section")
+  const [programName, setProgramName] = useState<string>("")
 
   useEffect(() => {
-    timetableService.getCurrentInstitutionId().then(setInstitutionId).catch(() => {})
+    let active = true
+    timetableService.getCurrentInstitutionId().then(async id => {
+      const { data } = await supabase.from("institutions").select("name,academic_time_zone").eq("id", id).maybeSingle()
+      if (active) {
+        setInstitutionId(id)
+        setCampus(data)
+      }
+    }).catch(() => {})
 
     // Load section and program names for printing
     if (sectionId) {
@@ -516,13 +524,14 @@ function Builder() {
         .single()
         .then(({ data }) => {
           if (data) {
-            setSectionName(data.name || "Section A")
+            setSectionName(data.name || "Section")
             if (relationOne(data.program)?.name) {
               setProgramName(relationOne(data.program)?.name ?? "")
             }
           }
         })
     }
+    return () => { active = false }
   }, [sectionId])
 
   const sensors = useSensors(
@@ -642,7 +651,7 @@ function Builder() {
 
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <button
-              onClick={() => setIsPrintModalOpen(true)}
+              onClick={event => { event.currentTarget.focus(); setIsPrintModalOpen(true) }}
               style={{
                 display: "flex",
                 alignItems: "center",
@@ -709,7 +718,8 @@ function Builder() {
         <TimetablePrintModal
           open={isPrintModalOpen}
           onClose={() => setIsPrintModalOpen(false)}
-          institutionName="SkillArc Academic Institute"
+          institutionName={campus?.name}
+          timeZone={campus?.academic_time_zone ?? null}
           programName={programName}
           sectionName={sectionName}
           semester={semester || 1}

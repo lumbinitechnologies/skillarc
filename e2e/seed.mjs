@@ -169,12 +169,23 @@ export async function seed(directory, env, password) {
       email,
       role,
       is_active: true,
-      institution_id: ['ORG_ADMIN', 'SUPER_ADMIN'].includes(role) ? null : fixtureId(100),
-      department_id: role.endsWith('_ADMIN') ? null : fixtureId(name === 'neighbor' ? 701 : 101),
-      organization_id: role === 'SUPER_ADMIN' ? null : fixtureId(1),
+      institution_id: ['ORG_ADMIN', 'SUPER_ADMIN'].includes(role) ? null : fixtureId(name === 'parent-au' ? 200 : 100),
+      department_id: role.endsWith('_ADMIN') ? null : fixtureId(name === 'neighbor' ? 701 : name === 'parent-au' ? 201 : 101),
+      organization_id: role === 'SUPER_ADMIN' ? null : fixtureId(name === 'parent-au' ? 2 : 1),
     }));
     const users = await admin.from('users').upsert(profiles);
     if (users.error) throw new Error('Profile seed: ' + users.error.message);
+    const auLink = await admin.from('parent_student_relations').upsert({
+      id: fixtureId(964), parent_id: ids['parent-au'], student_id: ids['student-au'], relationship: 'Guardian',
+    });
+    assert.equal(auLink.error, null);
+    // Keep the baseline work week stable regardless of the runner's date.
+    // Dedicated calendar tests place closures on specific teaching days.
+    const weekend = new Date(anchor.getTime() + (6 - anchor.getUTCDay()) * 86400000).toISOString().slice(0, 10);
+    const moved = await admin.from('academic_calendar_events').update({ start_date: weekend, end_date: weekend })
+      .in('id', [fixtureId(130),fixtureId(230),fixtureId(330)]).select('id');
+    assert.equal(moved.error, null);
+    assert.equal(moved.data.length, 3);
     // A second program in the SAME department. Department membership alone
     // cannot distinguish these students. Languages is in another department.
     const otherProgram = {
@@ -271,6 +282,7 @@ export async function seed(directory, env, password) {
     for (const [table, column, key, count] of [
       ['users', 'id', ids.student, 1],
       ['parent_student_relations', 'parent_id', ids.pair, 2],
+      ['parent_student_relations', 'parent_id', ids['parent-au'], 1],
       ['submissions', 'student_id', ids.junior, 1],
       ['submissions', 'student_id', ids.senior, 1],
       ['parent_student_relations', 'parent_id', ids.family, 2],
