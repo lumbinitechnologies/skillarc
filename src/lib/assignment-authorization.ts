@@ -55,7 +55,20 @@ export async function canManageAcademicSubject(actorId: string, subjectId: strin
     // Otherwise only separately assigned teaching duties may authorize this action.
   }
 
-  if (["INSTITUTION_ADMIN", "HOD", "TEACHER"].includes(actor.role)) {
+  if (actor.role === "HOD") {
+    if (!subject.program_id || !actor.institution_id || actor.institution_id !== subject.institution_id) return false
+    const {data:head} = await admin.from("users").select("department_id").eq("id",actor.id).maybeSingle()
+    if (!head?.department_id) return false
+    const {data:program} = await admin.from("programs").select("id").eq("id",subject.program_id)
+      .eq("institution_id",actor.institution_id).eq("department_id",head.department_id).maybeSingle()
+    if (!program) return false
+    if (!sectionIds.length) return true
+    const {data:targets} = await admin.from("sections").select("id").eq("institution_id",actor.institution_id)
+      .eq("program_id",program.id).in("id",sectionIds)
+    return targets?.length === new Set(sectionIds).size
+  }
+
+  if (["INSTITUTION_ADMIN", "TEACHER"].includes(actor.role)) {
     return Boolean(actor.institution_id && actor.institution_id === subject.institution_id)
   }
 

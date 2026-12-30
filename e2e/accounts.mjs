@@ -1,5 +1,11 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['lab-tutor','FACULTY'],
+  ['lab-second','FACULTY'],
+  ['lab-reader','STUDENT'],
+  ['lab-partner','STUDENT'],
+  ['lab-visitor','STUDENT'],
+  ['lab-family','PARENT'],
   ['schedule-teacher','FACULTY'],
   ['schedule-list','FACULTY'],
   ['register-other-admin','INSTITUTION_ADMIN'],

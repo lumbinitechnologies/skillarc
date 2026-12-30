@@ -87,7 +87,8 @@ import {
 } from "@/app/actions/project-groups"
 import { detectAIContent } from "@/lib/ai-detector"
 import { supabase } from "@/lib/supabase"
-import { getPrivateStorageHref, makePrivateStorageReference } from "@/lib/private-storage"
+import { getPrivateStorageHref } from "@/lib/private-storage"
+import { uploadCourseFile } from "@/lib/course-upload"
 import { RegisterNotice, useAttendanceRegister, useCampusToday } from "@/modules/attendance/register"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
@@ -581,7 +582,6 @@ export function FacultySubjectDetailClient({
     const sectionIds = sections.map(s => s.id)
     const res = await createSubjectAnnouncementAction({
       subject_id: subject.id,
-      faculty_id: facultyId,
       title: `${subject.name} Announcement`,
       description: announcementText.trim(),
       section_ids: sectionIds,
@@ -599,7 +599,7 @@ export function FacultySubjectDetailClient({
   }
 
   const handleDeleteAssignment = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this coursework? This will also delete all student submissions.")) return
+    if (!confirm("Remove this coursework? Items with submissions are protected.")) return
     const res = await deleteAssignmentAction(id, subject.id)
     if (!res.success) {
       alert("Error deleting coursework: " + res.error)
@@ -2128,6 +2128,8 @@ export function FacultySubjectDetailClient({
                   <textarea
                     className="w-full text-slate-700 placeholder-slate-400 border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-2xl p-4 text-sm"
                     rows={3}
+                    aria-label="Course announcement"
+                    maxLength={10000}
                     placeholder="Share an update, homework details, or syllabus overview with your students..."
                     value={announcementText}
                     onChange={(e) => setAnnouncementText(e.target.value)}
@@ -2135,7 +2137,7 @@ export function FacultySubjectDetailClient({
                   <div className="flex justify-end mt-3">
                     <button
                       onClick={handlePostAnnouncement}
-                      disabled={isPostingAnnouncement || !announcementText.trim()}
+                      disabled={isPostingAnnouncement || !announcementText.trim() || !sections.length}
                       className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-sm"
                     >
                       <Send size={12} /> Post Announcement
@@ -2156,24 +2158,37 @@ export function FacultySubjectDetailClient({
                 {announcementsList.map((ann) => (
                   <div key={ann.id} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex items-start gap-4 hover:shadow-md transition-all">
                     <div className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center text-violet-600 flex-shrink-0 font-bold text-xs uppercase">
-                      {facultyName.substring(0, 2)}
+                      {(ann.faculty?.name || "Faculty").substring(0, 2)}
                     </div>
                     <div className="flex-grow min-w-0">
                       <div className="flex justify-between items-center">
-                        <h4 className="font-extrabold text-slate-800 text-sm">{facultyName}</h4>
+                        <h4 className="font-extrabold text-slate-800 text-sm">{ann.faculty?.name || "Faculty"}</h4>
                         <div className="text-[10px] text-slate-400 font-semibold">
                           {new Date(ann.created_at).toLocaleDateString("en-IN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                         </div>
                       </div>
                       <p className="text-xs text-slate-600 font-normal leading-relaxed mt-2 whitespace-pre-wrap">{ann.description}</p>
+                      {ann.replies?.length ? (
+                        <ul aria-label="Replies" className="mt-4 space-y-2 border-l-2 border-slate-200 pl-4">
+                          {ann.replies.map(reply => {
+                            const author = Array.isArray(reply.users) ? reply.users[0] : reply.users
+                            return (
+                              <li key={reply.id} className="text-sm leading-relaxed">
+                                <strong>{author?.name || "Student"}</strong>
+                                <p className="whitespace-pre-wrap">{reply.message}</p>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      ) : null}
                     </div>
-                    <button
-                      onClick={() => handleDeleteAssignment(ann.id)}
+                    {ann.faculty_id === facultyId && <button
+                      onClick={() => handleDeleteAnnouncement(ann.id)}
                       className="text-slate-300 hover:text-red-500 p-1"
                       title="Delete"
                     >
                       <Trash2 size={14} />
-                    </button>
+                    </button>}
                   </div>
                 ))}
               </div>
@@ -3460,12 +3475,16 @@ function SectionGroup({
                     <Pencil size={14} />
                   </button>
                   <button
+                    disabled={stats.total > 0}
+                    aria-label={`Delete ${item.title}`}
+                    aria-describedby={stats.total > 0 ? `protected-${item.id}` : undefined}
                     onClick={() => onDelete(item.id)}
                     className="p-2 text-slate-300 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                     title="Delete"
                   >
                     <Trash2 size={14} />
                   </button>
+                  {stats.total > 0 && <span id={`protected-${item.id}`} className="text-xs text-slate-600">Submissions retained</span>}
                 </div>
               </div>
             </div>
@@ -3552,18 +3571,13 @@ function CreateWorksheetModal({
     setIsUploadingFile(true)
     setFileName(file.name)
     try {
-      const bucketName = "assignments"
-      const filePath = `faculty-${facultyId}/${now}_${file.name}`
-
-      const { data, error } = await supabase.storage
-        .from(bucketName)
-        .upload(filePath, file)
-
-      if (error) {
-        throw error
+      const result = await uploadCourseFile(file, "faculty-" + facultyId)
+      const reference = result.reference
+      if (!reference) {
+        setFormError(result.error ?? "Unable to check this file.")
+        return
       }
-
-      setUploadedFiles(prev => [...prev, makePrivateStorageReference("assignments", filePath)])
+      setUploadedFiles(prev => [...prev, reference])
       setFormError(null)
     } catch (err: unknown) {
       if (typeof window !== "undefined" && !window.navigator.onLine) {
@@ -3890,7 +3904,7 @@ function CreateWorksheetModal({
               {editingAssignment ? "Edit" : "Create"} {type}
             </h2>
           </div>
-          <button onClick={onClose} type="button" className="p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-full transition-all">
+          <button onClick={onClose} aria-label="Close coursework" type="button" className="p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-full transition-all">
             <X size={18} />
           </button>
         </div>
@@ -3898,10 +3912,10 @@ function CreateWorksheetModal({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-grow overflow-y-auto p-6 space-y-6">
           {formError && (
-            <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-2xl flex items-center gap-2.5 text-xs font-semibold animate-in fade-in duration-200">
+            <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-2xl flex items-center gap-2.5 text-xs font-semibold animate-in fade-in duration-200">
               <AlertCircle size={16} className="text-rose-600 flex-shrink-0" />
               <span className="flex-1">{formError}</span>
-              <button type="button" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-600">
+              <button type="button" aria-label="Dismiss error" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-600">
                 <X size={14} />
               </button>
             </div>
@@ -4026,8 +4040,8 @@ function CreateWorksheetModal({
                   onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
                   onDrop={handleFileDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-all ${
+                  onClick={() => { if (!isUploadingFile) fileInputRef.current?.click() }}
+                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 transition-all ${
                     dragOver
                       ? "border-indigo-500 bg-indigo-50 scale-[1.01]"
                       : "border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/30"
@@ -4041,7 +4055,10 @@ function CreateWorksheetModal({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    className="hidden"
+                    aria-label="Attach a course file"
+                    className="sr-only"
+                    disabled={isUploadingFile}
+                    onClick={event => event.stopPropagation()}
                     onChange={handleFileSelect}
                   />
                 </div>
@@ -4063,6 +4080,7 @@ function CreateWorksheetModal({
                         </span>
                         <button
                           type="button"
+                          aria-label={`Remove ${url.split("/").pop()?.replace(/^\d+_/, "") || "attachment"}`}
                           onClick={e => { e.stopPropagation(); setUploadedFiles(prev => prev.filter((_, i) => i !== idx)); }}
                           className="text-indigo-300 hover:text-red-500 transition-colors p-0.5 rounded"
                         >
@@ -4110,8 +4128,8 @@ function CreateWorksheetModal({
                   onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
                   onDrop={handleFileDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-all ${
+                  onClick={() => { if (!isUploadingFile) fileInputRef.current?.click() }}
+                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 transition-all ${
                     dragOver
                       ? "border-indigo-500 bg-indigo-50 scale-[1.01]"
                       : "border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/30"
@@ -4125,7 +4143,10 @@ function CreateWorksheetModal({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    className="hidden"
+                    aria-label="Attach a course file"
+                    className="sr-only"
+                    disabled={isUploadingFile}
+                    onClick={event => event.stopPropagation()}
                     onChange={handleFileSelect}
                   />
                 </div>
@@ -4147,6 +4168,7 @@ function CreateWorksheetModal({
                         </span>
                         <button
                           type="button"
+                          aria-label={`Remove ${url.split("/").pop()?.replace(/^\d+_/, "") || "attachment"}`}
                           onClick={e => { e.stopPropagation(); setUploadedFiles(prev => prev.filter((_, i) => i !== idx)); }}
                           className="text-indigo-300 hover:text-red-500 transition-colors p-0.5 rounded"
                         >
@@ -4523,7 +4545,7 @@ function CreateWorksheetModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUploadingFile}
               className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
             >
               {isSubmitting ? "Saving..." : editingAssignment ? "Update coursework" : "Create coursework"}

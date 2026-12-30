@@ -131,13 +131,12 @@ export async function createAssignmentAction(data: {
       const notifAdmin = createSupabaseAdminClient()
 
       // Fetch all students in the target sections (students.id === users.id)
-      const { data: studentsList } = await notifAdmin
-        .from("students")
-        .select("id")
-        .in("section_id", data.section_ids)
+      const { data: studentsList } = await notifAdmin.rpc("course_notification_recipients", {
+        p_subject:data.subject_id, p_sections:data.section_ids,
+      })
 
       if (studentsList && studentsList.length > 0) {
-        const studentIds = studentsList.map(st => st.id)
+        const studentIds = studentsList.map((st: {id:string}) => st.id)
 
         // Notify students
         await dispatchBatchNotifications(
@@ -335,28 +334,17 @@ export async function deleteAssignmentAction(id: string, subjectId: string) {
     return { success: false, error: "You are not assigned to manage this course assignment." }
   }
 
-  // Delete dependent submissions through the service role only after the
-  // assignment and actor relationship have been verified above.
-  const admin = createSupabaseAdminClient()
-  const { error: subError } = await admin
-    .from("submissions")
-    .delete()
-    .eq("assignment_id", id)
-
-  if (subError) {
-    console.error("Error deleting submissions for assignment:", subError)
-    return { success: false, error: subError.message }
-  }
-
-  const { error } = await supabase
+  // A submission is an academic record. The existing foreign key is also
+  // the atomic safeguard when a student submits after the page was loaded.
+  const { data: removed, error } = await supabase
     .from("assignments")
     .delete()
     .eq("id", id)
-
-  if (error) {
-    console.error("Error deleting assignment:", error)
-    return { success: false, error: error.message }
-  }
+    .eq("subject_id", subjectId)
+    .select("id")
+    .maybeSingle()
+  if (error?.code === "23503") return { success: false, error: "Cannot remove coursework with submitted work." }
+  if (error || !removed) return { success: false, error: "Coursework unavailable. Refresh and try again." }
 
   await archiveAssignmentKnowledge(createSupabaseAdminClient(), id)
 

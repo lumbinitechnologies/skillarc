@@ -49,11 +49,15 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
     redirect("/dashboard/faculty/subjects")
   }
 
-  const { data: assignmentsResult = [] } = await createSupabaseAdminClient()
+  // Keep answer keys server-only until the session has selected the exact
+  // worksheets an instructor is entitled to manage.
+  const { data: visible } = await supabase.from("assignments").select("id").eq("subject_id", subjectId)
+  const { data: assignmentsResult = [] } = visible?.length ? await createSupabaseAdminClient()
     .from("assignments")
     .select("*")
     .eq("subject_id", subjectId)
-    .order("created_at", { ascending: false })
+    .in("id", visible.map(row => row.id))
+    .order("created_at", { ascending: false }) : { data: [] }
 
   // 2. Fetch Sections taught by this faculty for this subject
   const slots = slotsResult.data

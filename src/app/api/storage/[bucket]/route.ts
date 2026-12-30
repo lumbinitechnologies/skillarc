@@ -1,3 +1,6 @@
+import { z } from "zod"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
+import { maxCourseFileBytes, validCourseBytes } from "@/lib/course-file"
 import { canManageAcademicSubject } from "@/lib/assignment-authorization"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
@@ -161,12 +164,13 @@ async function canReadAssignmentFile(
   path: string,
   admin: ReturnType<typeof createSupabaseAdminClient>,
 ): Promise<boolean> {
+  const session = await createSupabaseServerClient()
   const references = assignmentReferences(path)
   const assignmentQueries = references.map((reference) =>
-    admin.from("assignments").select("id,subject_id,faculty_id,section_ids").contains("files", [reference])
+    session.from("assignments").select("id,subject_id,faculty_id,section_ids").contains("files", [reference])
   )
   const submissionQueries = references.map((reference) =>
-    admin.from("submissions").select("assignment_id,student_id").eq("file_url", reference)
+    session.from("submissions").select("assignment_id,student_id").eq("file_url", reference)
   )
   const [assignmentResults, submissionResults] = await Promise.all([
     Promise.all(assignmentQueries),
@@ -188,7 +192,10 @@ async function canReadAssignmentFile(
     return false
   }
   if (actor.role === "STUDENT" && studentOwnerId && actor.id !== studentOwnerId) return false
-  const assignmentIds = [...new Set(submissionRows.map((submission) => submission.assignment_id).filter(Boolean))]
+  if (studentOwnerId) assignments.clear()
+  const assignmentIds = studentOwnerId
+    ? [...new Set(submissionRows.filter(row => row.student_id === studentOwnerId).map(row => row.assignment_id).filter(Boolean))]
+    : []
   if (assignmentIds.length > 0) {
     const { data, error } = await admin
       .from("assignments")
@@ -200,7 +207,7 @@ async function canReadAssignmentFile(
   if (assignments.size === 0) return false
 
   for (const assignment of assignments.values()) {
-    if (!assignment.subject_id) continue
+    if (!assignment.subject_id || (!studentOwnerId && firstPathSegment !== "faculty-" + assignment.faculty_id)) continue
     const { data: subject, error: subjectError } = await admin
       .from("subjects")
       .select("institution_id")
@@ -217,7 +224,7 @@ async function canReadAssignmentFile(
       .maybeSingle()
     if (institutionError) throw institutionError
 
-    if (actor.role === "PROGRAM_HEAD" &&
+    if ((actor.role === "PROGRAM_HEAD" || actor.role === "HOD") &&
         (actor.isImpersonating || !(await canManageAcademicSubject(actor.id, assignment.subject_id, assignment.section_ids ?? [])))) continue
     let facultyHasSubject = false
     if (actor.role === "FACULTY" && actor.institution_id === institutionId) {
@@ -283,10 +290,22 @@ export async function GET(request: NextRequest, context: { params: Promise<{ buc
     if (!actor || !actor.is_active) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401, headers: { "Cache-Control": "private, no-store" } })
     }
-    const path = normalizePrivateStoragePath(request.nextUrl.searchParams.get("path") ?? "")
-    if (!path) return privateNotFound()
-
+    if (actor.isImpersonating) return privateNotFound()
+    const params = request.nextUrl.searchParams
     const admin = createSupabaseAdminClient()
+    const ticket = params.get("ticket")
+    let path = normalizePrivateStoragePath(params.get("path") ?? "")
+    // A single DELETE ... RETURNING chooses exactly one redeemer. A request from
+    // a different account cannot burn this ticket or change its object.
+    if (ticket !== null) {
+      if (params.has("path") || !z.string().uuid().safeParse(ticket).success) return privateNotFound()
+      const { data, error } = await admin.from("private_file_tickets").delete()
+        .eq("id", ticket).eq("bucket", bucket).eq("user_id", actor.id)
+        .gt("expires_at", new Date().toISOString()).select("path").maybeSingle()
+      if (error || !data) return privateNotFound()
+      path = normalizePrivateStoragePath(data.path)
+    }
+    if (!path) return privateNotFound()
     if (bucket === "resumes") {
       const [folder, ownerId] = path.split("/")
       if (actor.role !== "STUDENT" || folder !== "resumes" || ownerId !== actor.id) return privateNotFound()
@@ -294,19 +313,57 @@ export async function GET(request: NextRequest, context: { params: Promise<{ buc
       return privateNotFound()
     }
 
-    const expiresIn = 5 * 60
-    const { data, error } = await admin.storage.from(bucket).createSignedUrl(path, expiresIn)
-    if (error || !data?.signedUrl) return privateNotFound()
-    return new NextResponse(null, {
-      status: 302,
+    const headers = { "Cache-Control": "private, no-store", "Referrer-Policy": "no-referrer" }
+    if (ticket === null) {
+      await admin.from("private_file_tickets").delete().lt("expires_at", new Date().toISOString())
+      const { data, error } = await admin.from("private_file_tickets")
+        .insert({ user_id: actor.id, bucket, path }).select("id").single()
+      if (error || !data) return privateNotFound()
+      return new NextResponse(null, {
+        status: 302,
+        headers: { ...headers, Location: `/api/storage/${bucket}?ticket=${data.id}` },
+      })
+    }
+
+    // Never return a bearer Storage URL to the browser. Browser-origin links
+    // remain subject to current assignment, enrolment and user checks.
+    const { data, error } = await admin.storage.from(bucket).download(path)
+    if (error || !data) return privateNotFound()
+    const filename = path.split("/").pop()?.replace(/^\d+_/, "").replace(/[^a-zA-Z0-9._-]/g, "_") || "download"
+    return new NextResponse(data.stream(), {
       headers: {
-        Location: data.signedUrl,
-        "Cache-Control": "private, no-store",
-        "Referrer-Policy": "no-referrer",
+        ...headers,
+        "Content-Type": "application/octet-stream",
+        "Content-Disposition": `attachment; filename="${filename}"`,
+        "Content-Length": String(data.size),
+        "X-Content-Type-Options": "nosniff",
       },
     })
-  } catch (error) {
-    console.error("Private file access failed:", error)
+  } catch {
+    console.error("Private file access failed")
     return privateNotFound()
   }
+}
+
+// Upload bytes go directly to the private bucket under the signed-in owner's
+// policy. Verify the stored object before allowing any coursework reference.
+export async function POST(request: NextRequest, context: { params: Promise<{ bucket: string }> }) {
+  if ((await context.params).bucket !== "assignments") return privateNotFound()
+  const user = await getCurrentUserContext()
+  if (!user?.is_active || user.isImpersonating || !["FACULTY", "STUDENT"].includes(user.role)) return privateNotFound()
+  const body = await request.json().catch(() => null)
+  const path = typeof body?.path === "string" ? normalizePrivateStoragePath(body.path) : null
+  const owner = user.role === "FACULTY" ? "faculty-" + user.id : user.id
+  if (!path || path.split("/").length !== 2 || path.split("/")[0] !== owner) return privateNotFound()
+  const admin = createSupabaseAdminClient()
+  const { data: file, error } = await admin.storage.from("assignments").download(path)
+  if (!file || error) return privateNotFound()
+  const name = path.slice(owner.length + 1)
+  if (!file.size || file.size > maxCourseFileBytes ||
+      !validCourseBytes(name, file.type, Buffer.from(await file.arrayBuffer()))) {
+    return NextResponse.json({ error: "Empty, unsupported or mismatched file content." }, { status: 415 })
+  }
+  const result = await admin.from("course_file_checks").upsert({ path, owner_id: user.id })
+  if (result.error) return NextResponse.json({ error: "Unable to check the file. Retry." }, { status: 503 })
+  return NextResponse.json({ verified: true }, { headers: { "Cache-Control": "private, no-store" } })
 }

@@ -38,7 +38,7 @@ import {
 } from "lucide-react"
 
 import { submitAssignmentAction } from "@/app/actions/assignments"
-import { supabase } from "@/lib/supabase"
+import { uploadCourseFile } from "@/lib/course-upload"
 import { getPrivateStorageHref, makePrivateStorageReference, parsePrivateStoragePath } from "@/lib/private-storage"
 import type { TableRow } from "@/lib/database-row"
 
@@ -179,18 +179,14 @@ export function StudentAssignmentSolveClient({
     setIsUploadingFile(true)
     setFileName(file.name)
     try {
-      const bucketName = "assignments"
-      const filePath = `${studentId}/${Date.now()}_${file.name}`
-      
-      const { data, error } = await supabase.storage
-        .from(bucketName)
-        .upload(filePath, file)
-
-      if (error) {
-        throw error
+      const result = await uploadCourseFile(file, studentId)
+      if (!result.reference) {
+        setFileUrl("")
+        setFileName("")
+        showToast(result.error ?? "Unable to verify this file.", "error")
+        return
       }
-
-      setFileUrl(makePrivateStorageReference("assignments", filePath))
+      setFileUrl(result.reference)
       showToast("File uploaded successfully!", "success")
     } catch (err: unknown) {
       if (typeof window !== "undefined" && !window.navigator.onLine) {
@@ -1549,8 +1545,8 @@ export function StudentAssignmentSolveClient({
                     onDragOver={e => { e.preventDefault(); if (!isPastDueDate) setDragOver(true); }}
                     onDragLeave={() => setDragOver(false)}
                     onDrop={handleFileDrop}
-                    onClick={() => { if (!isPastDueDate) fileInputRef.current?.click(); }}
-                    className={`border-2 border-dashed rounded-2xl p-5 text-center transition-all ${
+                    onClick={() => { if (!isPastDueDate && !isUploadingFile) fileInputRef.current?.click(); }}
+                    className={`border-2 border-dashed rounded-2xl p-5 text-center focus-within:ring-2 focus-within:ring-indigo-500 transition-all ${
                       isPastDueDate
                         ? "border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed"
                         : dragOver
@@ -1568,8 +1564,10 @@ export function StudentAssignmentSolveClient({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      disabled={isPastDueDate}
-                      className="hidden"
+                      disabled={isPastDueDate || isUploadingFile}
+                      aria-label="Attach your answer"
+                      className="sr-only"
+                      onClick={event => event.stopPropagation()}
                       onChange={handleFileSelect}
                     />
                   </div>

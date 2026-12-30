@@ -234,7 +234,6 @@ export function StudentSubjectDetailClient({
     setIsReplying(prev => ({ ...prev, [announcementId]: true }))
     const res = await replyToAnnouncementAction({
       announcement_id: announcementId,
-      student_id: studentId,
       subject_id: subject.id,
       content: replyText,
     })
@@ -664,6 +663,8 @@ export function StudentSubjectDetailClient({
                                 value={replyTextByAnnouncement[item.id] || ""}
                                 onChange={(e) => setReplyTextByAnnouncement(prev => ({ ...prev, [item.id]: e.target.value }))}
                                 className="w-full rounded-3xl border border-slate-200 p-3 text-sm text-slate-700 focus:border-indigo-500 focus:outline-none"
+                                aria-label="Reply to this announcement"
+                                maxLength={4000}
                                 placeholder="Write a reply to this announcement..."
                               />
                               <button

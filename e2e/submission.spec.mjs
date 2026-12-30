@@ -11,7 +11,7 @@ test('ASG-01 private assignment submission and grading', async ({ page, login, b
   await submit.click();
   await expect(page.getByText(/Please provide a text response/)).toBeVisible();
   await page
-    .locator('input[type=file]')
+    .getByLabel('Attach your answer')
     .setInputFiles({ name: 'answer.txt', mimeType: 'text/plain', buffer: work });
   await expect(page.getByText(/storage:\/\/assignments.*answer.txt/).first()).toBeVisible();
   await submit.click();
@@ -41,11 +41,15 @@ test('ASG-01 private assignment submission and grading', async ({ page, login, b
     );
     const response = await teacher.request.get(path, { maxRedirects: 0 });
     expect(response.status()).toBe(302);
-    const url = response.headers().location;
-    expect(new URL(url).origin).toBe('http://127.0.0.1:58521');
-    const file = await fetch(url, { redirect: 'error' });
-    expect(file.ok).toBe(true);
-    expect(Buffer.from(await file.arrayBuffer()).equals(work)).toBe(true);
+    const url = new URL(response.headers().location,teacher.url());
+    expect(url.origin).toBe(new URL(teacher.url()).origin);
+    expect(url.pathname).toBe('/api/storage/assignments');
+    expect(url.searchParams.has('ticket')).toBe(true);
+    expect((await other.request.get(url.href,{maxRedirects:0})).status()).toBe(404);
+    const file = await teacher.request.get(url.href,{maxRedirects:0});
+    expect(file.status()).toBe(200);
+    expect((await file.body()).equals(work)).toBe(true);
+    expect((await teacher.request.get(url.href,{maxRedirects:0})).status()).toBe(404);
     const score = teacher.getByPlaceholder('Score', { exact: true });
     const save = teacher.getByRole('button', { name: 'Save Grade' });
     await score.fill('101');
