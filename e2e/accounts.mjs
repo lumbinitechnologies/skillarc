@@ -1,5 +1,7 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['schedule-teacher','FACULTY'],
+  ['schedule-list','FACULTY'],
   ['register-other-admin','INSTITUTION_ADMIN'],
   ['register-course','STUDENT'],
   ['register-teacher','FACULTY'],

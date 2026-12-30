@@ -1,5 +1,6 @@
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { NextRequest, NextResponse } from "next/server"
+import { periodSettings } from "@/modules/timetable/period-settings"
 import { ROLES } from "@/constants/roles"
 import { getCurrentUserContext } from "@/lib/user-context"
 import { createAcademicTimeZoneHandler } from "@/modules/institutions/academic-time-zone-handler"
@@ -42,8 +43,8 @@ export async function GET() {
             { id: "P1", label: "Period 1", time: "8:45 – 9:45" },
             { id: "P2", label: "Period 2", time: "9:45 – 10:45" },
             { id: "P3", label: "Period 3", time: "11:00 – 12:00" },
-            { id: "P4", label: "Period 4", time: "12:00 – 1:00" },
-            { id: "P5", label: "Period 5", time: "2:00 – 3:00" },
+            { id: "P4", label: "Period 4", time: "12:00 – 13:00" },
+            { id: "P5", label: "Period 5", time: "14:00 – 15:00" },
           ],
         },
         { headers: { "Cache-Control": "private, no-store" } },
@@ -78,11 +79,15 @@ export async function POST(request: NextRequest) {
     if (!profile)
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (!profile.is_active || profile.isImpersonating || !profile.institution_id || profile.role !== ROLES.INSTITUTION_ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
-    const body = await request.json()
+    const parsed = periodSettings.safeParse(await request.json().catch(()=>null))
+    if (!parsed.success) return NextResponse.json({
+      error:"Use numbered, non-overlapping periods within the campus day.",
+    },{status:400})
+    const body = parsed.data
     const {
       start_time,
       end_time,
@@ -107,9 +112,13 @@ export async function POST(request: NextRequest) {
       )
       .select()
 
-    if (error) throw error
-
-    return NextResponse.json(data?.[0] || {})
+    if (error?.code==="23503") return NextResponse.json({
+      error:"A scheduled class still uses this period. Update that class first.",
+    },{status:409})
+    if (error?.code==="42501") return NextResponse.json({error:"Forbidden"},{status:403})
+    if (error?.code==="22023") return NextResponse.json({error:"Check period settings."},{status:400})
+    if (error || !data?.length) throw error ?? new Error("Missing saved configuration")
+    return NextResponse.json(data[0])
   } catch (error: unknown) {
     console.error("Timetable settings save error:", error)
     return NextResponse.json(

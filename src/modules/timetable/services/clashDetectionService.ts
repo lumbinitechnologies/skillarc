@@ -1,5 +1,6 @@
 import { supabase } from "@/lib/supabase"
-import { TimetableClash, ClashType } from "../types/timetable.types"
+import type { TimetableClash } from "../types/timetable.types"
+import { activeScheduleRows } from "../active-schedule-rows"
 
 type Relation<T> = T | T[] | null
 type ClashSlotRow = {
@@ -29,66 +30,19 @@ export const clashDetectionService = {
    */
   async scanInstitutionClashes(
     institutionId: string,
-    weekId?: string | null
+    weekId: string | null,
+    multiWeek: boolean,
   ): Promise<TimetableClash[]> {
-    try {
-      let query = supabase
-        .from("timetable_slots")
-        .select(`
-          id,
-          day,
-          period,
-          subject_id,
-          faculty_id,
-          section_id,
-          room,
-          delivery_mode,
-          week_id,
-          faculty:faculty_id(id, name, email),
-          sections:section_id(id, name, semester),
-          subjects:subject_id(id, name, code)
-        `)
-        .eq("institution_id", institutionId)
-
-      if (weekId) {
-        query = query.or(`week_id.eq.${weekId},week_id.is.null`)
-      }
-
-      let rawSlots: ClashSlotRow[] = []
-      const { data, error } = await query
-
-      if (error) {
-        console.warn("scanInstitutionClashes: retrying with base schema fallback:", error.message)
-        let fallbackQuery = supabase
-          .from("timetable_slots")
-          .select(`
-            id,
-            day,
-            period,
-            subject_id,
-            faculty_id,
-            section_id,
-            week_id,
-            faculty:faculty_id(id, name, email),
-            sections:section_id(id, name, semester),
-            subjects:subject_id(id, name, code)
-          `)
-          .eq("institution_id", institutionId)
-
-        if (weekId) {
-          fallbackQuery = fallbackQuery.or(`week_id.eq.${weekId},week_id.is.null`)
-        }
-
-        const fallbackResult = await fallbackQuery
-        rawSlots = (fallbackResult.data ?? [])
-      } else {
-        rawSlots = (data ?? [])
-      }
-
-      if (!rawSlots || rawSlots.length === 0) {
-        return []
-      }
-
+    const [result,calendar] = await Promise.all([
+      supabase.from("timetable_slots").select(`
+        id,day,period,subject_id,faculty_id,section_id,room,delivery_mode,week_id,
+        faculty:users!faculty_id(id,name),sections:section_id(id,name,semester),subjects:subject_id(id,name,code)
+      `).eq("institution_id", institutionId),
+      multiWeek ? supabase.from("timetable_weeks").select("id,section_id,start_date,end_date")
+        .eq("institution_id",institutionId) : {data:[],error:null}
+    ])
+    if (result.error || calendar.error) throw new Error("Unable to inspect visible bookings.")
+    const rawSlots = activeScheduleRows<ClashSlotRow>(result.data,calendar.data,weekId)
       const slots = rawSlots.map((s) => {
         const faculty = relationOne(s.faculty)
         const section = relationOne(s.sections)
@@ -174,7 +128,7 @@ export const clashDetectionService = {
         const roomBuckets = new Map<string, typeof slots>()
         for (const slot of bucket) {
           if (!slot.room || slot.delivery_mode === "ONLINE") continue
-          const normalizedRoom = slot.room.toLowerCase()
+          const normalizedRoom = slot.room.toLowerCase().replace(/\s+/g," ")
           if (!roomBuckets.has(normalizedRoom)) {
             roomBuckets.set(normalizedRoom, [])
           }
@@ -232,164 +186,6 @@ export const clashDetectionService = {
         }
       }
 
-      return clashes
-    } catch (err) {
-      console.error("Clash detection scan exception:", err)
-      return []
-    }
-  },
-
-  /**
-   * Pre-validation check before saving a slot in the builder dialog.
-   */
-  async checkCandidateSlotClash({
-    institutionId,
-    sectionId,
-    day,
-    period,
-    facultyId,
-    room,
-    deliveryMode,
-    weekId,
-    excludeSlotId,
-  }: {
-    institutionId: string
-    sectionId: string
-    day: string
-    period: number
-    facultyId?: string | null
-    room?: string | null
-    deliveryMode?: string | null
-    weekId?: string | null
-    excludeSlotId?: string | null
-  }): Promise<{ hasClash: boolean; warnings: string[]; clashes: TimetableClash[] }> {
-    const warnings: string[] = []
-    const clashes: TimetableClash[] = []
-
-    try {
-      let query = supabase
-        .from("timetable_slots")
-        .select(`
-          id,
-          day,
-          period,
-          subject_id,
-          faculty_id,
-          section_id,
-          room,
-          delivery_mode,
-          week_id,
-          faculty:faculty_id(id, name),
-          sections:section_id(id, name),
-          subjects:subject_id(id, name, code)
-        `)
-        .eq("institution_id", institutionId)
-        .eq("day", day)
-        .eq("period", period)
-
-      if (weekId) {
-        query = query.or(`week_id.eq.${weekId},week_id.is.null`)
-      }
-
-      if (excludeSlotId) {
-        query = query.neq("id", excludeSlotId)
-      }
-
-      let existingSlots: ClashSlotRow[] = []
-      const { data, error } = await query
-
-      if (error) {
-        let fallbackQuery = supabase
-          .from("timetable_slots")
-          .select(`
-            id,
-            day,
-            period,
-            subject_id,
-            faculty_id,
-            section_id,
-            week_id,
-            faculty:faculty_id(id, name),
-            sections:section_id(id, name),
-            subjects:subject_id(id, name, code)
-          `)
-          .eq("institution_id", institutionId)
-          .eq("day", day)
-          .eq("period", period)
-
-        if (weekId) {
-          fallbackQuery = fallbackQuery.or(`week_id.eq.${weekId},week_id.is.null`)
-        }
-
-        const fallbackRes = await fallbackQuery
-        existingSlots = (fallbackRes.data ?? [])
-      } else {
-        existingSlots = (data ?? [])
-      }
-
-      if (!existingSlots || existingSlots.length === 0) {
-        return { hasClash: false, warnings: [], clashes: [] }
-      }
-
-      for (const slot of existingSlots) {
-        // Skip current slot in current section if it's the same record
-        if (slot.section_id === sectionId && (!excludeSlotId || slot.id === excludeSlotId)) {
-          continue
-        }
-
-        // Trainer conflict check across all sections
-        if (facultyId && slot.faculty_id && slot.faculty_id === facultyId) {
-          const facultyName = relationOne(slot.faculty)?.name || "This trainer"
-          const sectionName = relationOne(slot.sections)?.name
-          const secName = sectionName ? `Section ${sectionName}` : "another section"
-          const subCode = relationOne(slot.subjects)?.code || "another unit"
-          const msg = `⚠️ Trainer Clash: ${facultyName} is already teaching ${subCode} in ${secName} on ${day}, Period ${period}.`
-          warnings.push(msg)
-          clashes.push({
-            id: `candidate-clash-trainer-${slot.id}`,
-            type: "TRAINER_DOUBLE_BOOKED",
-            severity: "CRITICAL",
-            title: `Trainer Clash: ${facultyName}`,
-            description: msg,
-            day,
-            period,
-            faculty_id: facultyId,
-            faculty_name: facultyName,
-            conflictingSlots: [{ id: slot.id, day: slot.day ?? day, period: slot.period ?? period, section_id: slot.section_id ?? undefined, section_name: sectionName ?? undefined, subject_code: subCode, faculty_name: facultyName, room: slot.room ?? null, week_id: slot.week_id }],
-          })
-        }
-
-        // Room conflict check across all sections
-        if (room && room.trim() && deliveryMode !== "ONLINE" && slot.delivery_mode !== "ONLINE" && slot.room) {
-          if (String(slot.room).trim().toLowerCase() === room.trim().toLowerCase()) {
-            const sectionName = relationOne(slot.sections)?.name
-            const secName = sectionName ? `Section ${sectionName}` : "another section"
-            const subCode = relationOne(slot.subjects)?.code || "another unit"
-            const msg = `⚠️ Room Clash: "${room.trim()}" is already booked for ${subCode} in ${secName} on ${day}, Period ${period}.`
-            warnings.push(msg)
-            clashes.push({
-              id: `candidate-clash-room-${slot.id}`,
-              type: "ROOM_OVERLAP",
-              severity: "CRITICAL",
-              title: `Room Overlap: ${room.trim()}`,
-              description: msg,
-              day,
-              period,
-              room: room.trim(),
-              conflictingSlots: [{ id: slot.id, day: slot.day ?? day, period: slot.period ?? period, section_id: slot.section_id ?? undefined, section_name: sectionName ?? undefined, subject_code: subCode, room: slot.room ?? null, week_id: slot.week_id }],
-            })
-          }
-        }
-      }
-
-      return {
-        hasClash: warnings.length > 0,
-        warnings,
-        clashes,
-      }
-    } catch (err) {
-      console.error("Candidate slot check error:", err)
-      return { hasClash: false, warnings: [], clashes: [] }
-    }
+    return clashes
   },
 }

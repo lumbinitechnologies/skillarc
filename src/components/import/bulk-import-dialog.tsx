@@ -91,7 +91,8 @@ Anita Patel,anita.patel@sample.invalid,+919876543221,diya.patel@sample.invalid,R
     hints: [
       "Mandatory (*): day, period, section_name, subject_code (or subject_name)",
       "Recommended: department_name, program_name, semester (to uniquely identify the section)",
-      "Optional: faculty_email (or faculty_name), room",
+      "Optional: faculty_email (or faculty_name), room. Add week_number when the section uses published weeks.",
+      "Enter complete names. Resolve conflicting classes in the builder before retrying.",
     ],
     sampleCsv: `day,period,section_name,subject_code,faculty_email,semester,department_name,program_name,room
 Monday,1,Section A,IT201,iskalasailajatest5@sample.invalid,1,Information Technology,B.Tech IT,Lab 101
@@ -251,7 +252,7 @@ export function BulkImportDialog({ open, onOpenChange, entity, institutionId, on
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="max-h-[90dvh] overflow-y-auto break-words sm:max-w-lg">
         <DialogHeader>
           <DialogTitle>{meta.title}</DialogTitle>
           <DialogDescription>{meta.description}</DialogDescription>
@@ -278,11 +279,11 @@ export function BulkImportDialog({ open, onOpenChange, entity, institutionId, on
             </Button>
           </div>
 
-          <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center transition hover:border-indigo-400 hover:bg-indigo-50/50">
+          <label className="focus-within:ring-2 focus-within:ring-indigo-600 flex cursor-pointer flex-col items-center justify-center rounded-xl border border-dashed border-slate-300 bg-white px-4 py-8 text-center transition hover:border-indigo-400 hover:bg-indigo-50/50">
             <FileText className="mb-2 h-6 w-6 text-slate-400" />
             <span className="text-sm font-medium text-slate-700">Choose CSV file</span>
             <span className="mt-1 text-xs text-slate-500">{fileName || "No file selected"}</span>
-            <input type="file" accept=".csv,text/csv" className="hidden" onChange={handleFileChange} />
+            <input type="file" aria-label="Choose CSV file" accept=".csv,text/csv" className="sr-only" onChange={handleFileChange} />
           </label>
 
           <div className="space-y-2">

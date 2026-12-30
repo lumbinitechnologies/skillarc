@@ -1,9 +1,8 @@
 "use client"
 
-import { useState } from "react"
 import { useDroppable } from "@dnd-kit/core"
 import { useTimetable } from "../context/timetable-context"
-import { Video, MapPin, AlertTriangle, ExternalLink } from "lucide-react"
+import { Video, MapPin, AlertTriangle } from "lucide-react"
 
 const COLORS: Record<string, { bg: string; border: string; text: string; sub: string }> = {
   DAA:       { bg: "#dbeafe", border: "#bfdbfe", text: "#1e3a5f", sub: "#3b82f6" },
@@ -25,10 +24,9 @@ const COLORS: Record<string, { bg: string; border: string; text: string; sub: st
 
 const DEFAULT = { bg: "#f8fafc", border: "#e2e8f0", text: "#0f172a", sub: "#64748b" }
 
-export default function TimetableCell({ day, period }: { day: string; period: string }) {
+export default function TimetableCell({ day, period, onEdit }: { day: string; period: string; onEdit:(day:string,period:string)=>void }) {
   const { setNodeRef, isOver } = useDroppable({ id: `${day}-${period}` })
-  const { slots, clearSlot, clashes = [] } = useTimetable()
-  const [hovered, setHovered] = useState(false)
+  const { slots, clashes = [] } = useTimetable()
 
   const periodNum = Number(String(period).replace(/[^0-9]/g, ""))
   const assigned = slots.find((s) => {
@@ -47,25 +45,8 @@ export default function TimetableCell({ day, period }: { day: string; period: st
     const clashPeriod = typeof clash.period === "number" ? clash.period : Number(String(clash.period).replace("P", ""))
     if (clashPeriod !== periodNum) return false
 
-    const matchesId = Boolean(assigned?.id && clash.conflictingSlots.some((cs) => cs.id === assigned.id))
-    const matchesTrainer = Boolean(assigned?.faculty_id && clash.faculty_id && assigned.faculty_id === clash.faculty_id)
-    const matchesRoom = Boolean(
-      assigned?.room &&
-      clash.room &&
-      assigned.delivery_mode !== "ONLINE" &&
-      assigned.room.trim().toLowerCase() === clash.room.trim().toLowerCase()
-    )
-    const matchesCode = Boolean(
-      assignedSubject?.code &&
-      clash.conflictingSlots.some((cs) => cs.subject_code === assignedSubject.code)
-    )
-
-    return matchesId || matchesTrainer || matchesRoom || matchesCode
+    return Boolean(assigned?.id && clash.conflictingSlots.some((cs) => cs.id === assigned.id))
   })
-
-  async function handleClear() {
-    await clearSlot(day, period)
-  }
 
   const isOnline = assigned?.delivery_mode === "ONLINE"
   const isHybrid = assigned?.delivery_mode === "HYBRID"
@@ -88,8 +69,6 @@ export default function TimetableCell({ day, period }: { day: string; period: st
   return (
     <div
       ref={setNodeRef}
-      onMouseEnter={() => setHovered(true)}
-      onMouseLeave={() => setHovered(false)}
       style={{
         width: "100%",
         minHeight: 88,
@@ -219,43 +198,15 @@ export default function TimetableCell({ day, period }: { day: string; period: st
             )}
           </div>
 
-          {hovered && (
-            <button
-              onClick={handleClear}
-              title="Remove Slot"
-              style={{
-                position: "absolute",
-                top: 4,
-                right: 4,
-                width: 18,
-                height: 18,
-                borderRadius: "50%",
-                backgroundColor: "#ef4444",
-                border: "none",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                color: "#fff",
-                fontSize: 10,
-                fontWeight: "bold",
-                boxShadow: "0 2px 4px rgba(239, 68, 68, 0.3)",
-                zIndex: 10,
-              }}
-            >
-              ×
-            </button>
-          )}
         </div>
       ) : (
-        <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center" }}>
-          {isOver && (
-            <span style={{ fontSize: 10, fontWeight: 700, color: "#E57D37" }}>
-              Drop Subject
-            </span>
-          )}
+        <div aria-hidden="true" className="flex h-full items-center justify-center text-xs text-slate-500">
+          {isOver ? "Drop subject" : "+ Add"}
         </div>
       )}
+      <button type="button" onClick={event=>{ event.currentTarget.focus();onEdit(day,period) }}
+        aria-label={(assigned ? "Edit " : "Add ")+day+" "+period}
+        className="absolute inset-0 cursor-pointer rounded-xl hover:ring-2 hover:ring-inset hover:ring-indigo-400 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-indigo-700" />
     </div>
   )
 }

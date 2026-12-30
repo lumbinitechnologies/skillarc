@@ -4,7 +4,7 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
 // Calendar events are server-only. Read only the timetable fields for the
 // authorized session campus. Never accept a browser-supplied institution.
-export async function campusCalendar(actor: DashboardSession) {
+export async function campusCalendar(actor: Pick<DashboardSession, "is_active" | "isImpersonating" | "institution_id" | "organization_id">) {
   if (!actor.is_active || actor.isImpersonating || !actor.institution_id || !actor.organization_id)
     return { events: [], campusName: "", timeZone: null, unavailable: true }
   const db = createSupabaseAdminClient()

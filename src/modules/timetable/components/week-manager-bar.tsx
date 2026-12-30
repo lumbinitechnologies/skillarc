@@ -6,7 +6,6 @@ import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { useState } from "react"
 import { useTimetable } from "../context/timetable-context"
 import { timetableService } from "../services/timetableService"
-import { TimetableWeek } from "../types/timetable.types"
 
 const font = "'Plus Jakarta Sans', 'Inter', sans-serif"
 
@@ -65,9 +64,9 @@ export default function WeekManagerBar() {
       const lastWeek = weeks[weeks.length - 1]
       const lastEnd = new Date(lastWeek.end_date)
       const nextStart = new Date(lastEnd)
-      nextStart.setDate(lastEnd.getDate() + 2) // Next Monday
+      nextStart.setUTCDate(lastEnd.getUTCDate() + (8 - lastEnd.getUTCDay()) % 7 + (lastEnd.getUTCDay()===1 ? 7 : 0))
       const nextEnd = new Date(nextStart)
-      nextEnd.setDate(nextStart.getDate() + 5) // Mon-Sat
+      nextEnd.setUTCDate(nextStart.getUTCDate() + 5) // Mon-Sat
 
       setNewStartDate(nextStart.toISOString().split("T")[0])
       setNewEndDate(nextEnd.toISOString().split("T")[0])
@@ -75,7 +74,7 @@ export default function WeekManagerBar() {
       const today = new Date()
       setNewStartDate(today.toISOString().split("T")[0])
       const weekEnd = new Date(today)
-      weekEnd.setDate(today.getDate() + 5)
+      weekEnd.setUTCDate(today.getUTCDate() + 5)
       setNewEndDate(weekEnd.toISOString().split("T")[0])
     }
 
@@ -141,7 +140,7 @@ export default function WeekManagerBar() {
 
     try {
       setIsSaving(true)
-      const updated = await timetableService.updateWeek(selectedWeek.id, {
+      const updated = await timetableService.updateWeek(selectedWeek, {
         startDate: editStartDate,
         endDate: editEndDate,
       })
@@ -163,7 +162,7 @@ export default function WeekManagerBar() {
 
     try {
       setIsSaving(true)
-      await timetableService.deleteWeek(selectedWeek.id)
+      await timetableService.deleteWeek(selectedWeek, slots)
       await reloadWeeks()
     } catch (err: unknown) {
       alert("Failed to delete week: " + readErrorMessage(err))
@@ -178,14 +177,8 @@ export default function WeekManagerBar() {
     try {
       setIsSaving(true)
       const sourceId = copySourceWeekId === "template" ? null : copySourceWeekId
-      await timetableService.copyWeekSchedule({
-        institutionId,
-        sectionId,
-        semester: Number(semester),
-        sourceWeekId: sourceId,
-        targetWeekId: selectedWeek.id,
-      })
-
+      if (slots.length && !confirm("Replace all classes in this week with the selected schedule?")) return
+      await timetableService.copyWeekSchedule(sourceId,selectedWeek.id,slots)
       await reloadSlots()
       setShowCopyModal(false)
     } catch (err: unknown) {
@@ -408,6 +401,7 @@ export default function WeekManagerBar() {
               return (
                 <button
                   key={w.id}
+                  aria-pressed={isSelected}
                   type="button"
                   onClick={() => {
                     setSelectedWeek(w)
