@@ -83,6 +83,27 @@ async function pages(path, token) {
   }
 }
 
+export async function resolveReadyPull(event, repository, token, paused, get = request) {
+  if (paused?.toLowerCase() === "true") return null;
+  const run = event.workflow_run;
+  if (run && (run.event !== "pull_request" || run.conclusion !== "success" ||
+      run.display_title !== "Ready for policy evaluation" || run.pull_requests?.length !== 1)) return null;
+  const source = run ? run.pull_requests[0] : event.pull_request;
+  if (!source || source.draft || !Number.isSafeInteger(source.number) || source.number < 1) return null;
+
+  // A notification is only a lookup key. Never trust its title, files, issue
+  // reference, or approval data as evidence for a successful status.
+  const pr = await get(`/repos/${repository}/pulls/${source.number}`, token);
+  if (pr.state !== "open" || pr.draft !== false || pr.number !== source.number ||
+      !["main", "staging"].includes(pr.base?.ref) ||
+      pr.base.repo?.full_name !== repository ||
+      !/^[0-9a-f]{40}$/.test(pr.head?.sha) ||
+      pr.head.sha !== source.head?.sha ||
+      (run && run.head_sha !== pr.head.sha) ||
+      (!run && source.base?.ref !== pr.base.ref)) return null;
+  return pr;
+}
+
 async function main() {
   const token = process.env.GITHUB_TOKEN;
   const repository = process.env.GITHUB_REPOSITORY;
@@ -90,8 +111,11 @@ async function main() {
   if (!token || !repository || !eventPath)
     throw new Error("Missing GitHub Actions context");
   const event = JSON.parse(readFileSync(eventPath, "utf8"));
-  const pr = event.pull_request;
-  if (!pr) throw new Error("Review event has no pull request");
+  const pr = await resolveReadyPull(event, repository, token, process.env.REVIEW_POLICY_PAUSED);
+  if (!pr) {
+    console.log("No current ready pull request to evaluate");
+    return;
+  }
   const base = `/repos/${repository}`;
   let errors;
   try {
@@ -117,6 +141,11 @@ async function main() {
     });
   } catch (error) {
     errors = [String(error)];
+  }
+  const current = await resolveReadyPull(event, repository, token, process.env.REVIEW_POLICY_PAUSED);
+  if (!current || current.body !== pr.body || current.base.ref !== pr.base.ref) {
+    console.log("Pull request changed during evaluation");
+    return;
   }
   const state = errors.length ? "failure" : "success";
   const description = errors.length

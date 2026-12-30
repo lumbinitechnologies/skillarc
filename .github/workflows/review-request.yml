@@ -1,0 +1,17 @@
+name: Ready PR notification
+run-name: ${{ !github.event.pull_request.draft && vars.REVIEW_POLICY_PAUSED != 'true' && 'Ready for policy evaluation' || 'No policy evaluation' }}
+
+# No checkout, artifacts, secrets or write access in a PR-controlled workflow.
+on:
+  pull_request:
+    branches: [main, staging]
+    types: [opened, reopened, ready_for_review, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  notify:
+    if: ${{ !github.event.pull_request.draft && vars.REVIEW_POLICY_PAUSED != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Requesting evaluation by the trusted workflow"
