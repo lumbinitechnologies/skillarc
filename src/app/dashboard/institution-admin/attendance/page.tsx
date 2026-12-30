@@ -1,3 +1,5 @@
+import { actorHasFeature } from "@/lib/institution-feature"
+import { attendanceClock } from "@/modules/attendance/clock"
 import { measureServer } from "@/lib/perf"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { redirect } from "next/navigation"
@@ -13,7 +15,7 @@ export default async function AttendancePage() {
 
 
   if (!context) redirect("/auth/login")
-  if (context.role !== ROLES.INSTITUTION_ADMIN) redirect("/dashboard")
+  if (!context.is_active || context.isImpersonating || context.role !== ROLES.INSTITUTION_ADMIN) redirect("/dashboard")
   if (!context.institution_id) redirect("/dashboard")
 
   const institutionId = context.institution_id
@@ -25,7 +27,9 @@ export default async function AttendancePage() {
     sectionsRes,
     subjectsRes,
     departmentsRes,
-    statsRes,
+    allStats,
+    clock,
+    showAdvisories,
   ] = await measureServer("app.dashboard.institution-admin.attendance.data", () => Promise.all([
     supabase
       .from("programs")
@@ -47,7 +51,9 @@ export default async function AttendancePage() {
       .select("id, name")
       .eq("institution_id", institutionId)
       .order("name"),
-    getInstitutionAllAttendanceAnalyticsAction(institutionId),
+    getInstitutionAllAttendanceAnalyticsAction(),
+    attendanceClock(institutionId),
+    actorHasFeature(context, "interventions"),
   ]))
 
 
@@ -56,11 +62,11 @@ export default async function AttendancePage() {
   const sections = sectionsRes.data ?? []
   const subjects = subjectsRes.data ?? []
   const departments = departmentsRes.data ?? []
-  const allStats = statsRes.success ? statsRes.stats || [] : []
 
   return (
     <AttendanceClient
-      institutionId={institutionId}
+      clock={clock}
+      showAdvisories={showAdvisories}
       programs={programs}
       sections={sections}
       subjects={subjects}

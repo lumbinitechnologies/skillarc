@@ -1,29 +1,19 @@
 "use client"
 
-import type { AcademicOption, AttendanceStudent, LeaveApplication, AttendanceSessionStats } from "@/lib/academic-content-types"
-
-
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-
-import { useState, useEffect, useMemo } from "react"
-import { Printer, Calendar, Clock, Award, ShieldAlert, CheckCircle, BookOpen, Save, TrendingUp, BarChart3, PieChart, AlertCircle, Activity, LayoutGrid, ListTodo, FileText, AlertTriangle } from "lucide-react"
+import type { AcademicOption, AttendanceSessionStats } from "@/lib/academic-content-types"
+import { RegisterNotice, useAttendanceRegister, useCampusToday } from "@/modules/attendance/register"
+import { studentAttendanceRate } from "@/modules/attendance/student-rate"
+import { useState, useMemo } from "react"
+import { Printer, Clock, ShieldAlert, CheckCircle, BookOpen, Save, TrendingUp, AlertCircle, Activity, ListTodo, FileText } from "lucide-react"
 import AttendanceFilters from "@/modules/attendance/components/AttendanceFilters"
 import AttendanceTable from "@/modules/attendance/components/AttendanceTable"
 import AttendancePrintModal from "@/modules/attendance/components/AttendancePrintModal"
-import AttendanceWarningModal from "@/modules/attendance/components/AttendanceWarningModal"
 import { Button } from "@/components/ui/button"
-import {
-  getAdminAttendanceAction,
-  getAdminAttendanceAnalyticsAction,
-  saveAdminAttendanceAction,
-  getStudentCumulativeAttendanceAction,
-  saveWarningLetterAction,
-} from "../../faculty/attendance/actions"
-import { useToast } from "@/components/ui/use-toast"
 import { useTerms } from "@/lib/org-type-context"
 
 interface Props {
-  institutionId: string
+  clock: {zone: string | null, today: string}
+  showAdvisories: boolean
   programs: AcademicOption[]
   sections: AcademicOption[]
   subjects: AcademicOption[]
@@ -32,14 +22,14 @@ interface Props {
 }
 
 export default function AttendanceClient({
-  institutionId,
+  clock,
+  showAdvisories,
   programs,
   sections,
   subjects,
   departments,
   allStats,
 }: Props) {
-  const { toast } = useToast()
   const t = useTerms()
   
   const [activeView, setActiveView] = useState<"sheets" | "analytics">("analytics")
@@ -50,28 +40,12 @@ export default function AttendanceClient({
   const [selectedSection, setSelectedSection] = useState("")
   const [selectedSubject, setSelectedSubject] = useState("")
   const [selectedPeriod, setSelectedPeriod] = useState("")
-  const [selectedDate, setSelectedDate] = useState(() =>
-    new Date().toISOString().slice(0, 10)
-  )
-
-  const [attendance, setAttendance] = useState<Record<string, string>>({})
-  const [notes, setNotes] = useState<Record<string, string>>({})
-  const [sessionNotes, setSessionNotes] = useState("")
-  const [studentCumulativeRates, setStudentCumulativeRates] = useState<Record<string, { rate: number; total: number; missed: number }>>({})
-  const [warningModalStudent, setWarningModalStudent] = useState<React.ComponentProps<typeof AttendanceWarningModal>["student"]>(null)
-  const [markedBy, setMarkedBy] = useState<string | null>(null)
+  const today = useCampusToday(clock)
+  const [selectedDate, setSelectedDate] = useState(clock.today)
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
-  const [isSaving, setIsSaving] = useState(false)
-  
-  const [analytics, setAnalytics] = useState<{
-    totalSessions: number
-    averageAttendanceRate: number
-    presentRecordsCount: number
-    absentRecordsCount: number
-    lateRecordsCount: number
-  } | null>(null)
-
-  const [filteredStudents,setDatedStudents] = useState<AttendanceStudent[]>([])
+  const register = useAttendanceRegister(selectedSection, selectedSubject, selectedDate, Number(selectedPeriod) || null)
+  const { attendance, notes, sessionNotes, studentCumulativeRates, markedBy, isSaving,
+    setSessionNotes, handleStatusChange, handleNoteChange, roster: filteredStudents } = register
 
   // --- Analytics View States & Filters ---
   const [analDept, setAnalDept] = useState("")
@@ -89,7 +63,7 @@ export default function AttendanceClient({
       const program = programs.find(p => p.id === section?.program_id)
       const department = departments.find(d => d.id === program?.department_id)
       
-      const dateObj = new Date(stat.attendance_date)
+      const dateObj = new Date(stat.attendance_date + "T12:00:00")
       const month = dateObj.toLocaleDateString("en-IN", { month: "long" })
       const year = dateObj.getFullYear()
       
@@ -101,7 +75,7 @@ export default function AttendanceClient({
       const week = Math.ceil((dayOfYear + startOfYear.getDay() + 1) / 7)
       
       const rate = stat.total_count > 0 
-        ? Math.round(((stat.present_count + stat.late_count) / stat.total_count) * 100) 
+        ? studentAttendanceRate(stat.total_count - stat.absent_count, stat.total_count)
         : 0
 
       return {
@@ -138,7 +112,7 @@ export default function AttendanceClient({
     const totalCount = filteredStats.reduce((sum, s) => sum + s.total_count, 0)
     
     const attendanceRate = totalCount > 0 
-      ? Math.round(((totalPresent + totalLate) / totalCount) * 100) 
+      ? studentAttendanceRate(totalCount-totalAbsent, totalCount)
       : 0
       
     const onTimeRate = (totalPresent + totalLate) > 0 
@@ -160,10 +134,10 @@ export default function AttendanceClient({
   const deptAverages = useMemo(() => {
     return departments.map(d => {
       const deptStats = parsedStats.filter(s => s.department_id === d.id)
-      const present = deptStats.reduce((sum, s) => sum + s.present_count, 0)
+      const present = deptStats.reduce((sum, s) => sum + s.present_count + s.approved_count, 0)
       const late = deptStats.reduce((sum, s) => sum + s.late_count, 0)
       const total = deptStats.reduce((sum, s) => sum + s.total_count, 0)
-      const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0
+      const rate = total > 0 ? studentAttendanceRate(present + late, total) : 0
       return { id: d.id, name: d.name, rate, count: deptStats.length }
     }).filter(d => d.count > 0).sort((a, b) => b.rate - a.rate)
   }, [parsedStats, departments])
@@ -172,10 +146,10 @@ export default function AttendanceClient({
   const semesterAverages = useMemo(() => {
     return [1, 2, 3, 4, 5, 6, 7, 8].map(sem => {
       const semStats = filteredStats.filter(s => s.semester === sem)
-      const present = semStats.reduce((sum, s) => sum + s.present_count, 0)
+      const present = semStats.reduce((sum, s) => sum + s.present_count + s.approved_count, 0)
       const late = semStats.reduce((sum, s) => sum + s.late_count, 0)
       const total = semStats.reduce((sum, s) => sum + s.total_count, 0)
-      const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0
+      const rate = total > 0 ? studentAttendanceRate(present + late, total) : 0
       return { semester: sem, rate, count: semStats.length }
     }).filter(s => s.count > 0)
   }, [filteredStats])
@@ -185,10 +159,10 @@ export default function AttendanceClient({
     const months = Array.from(new Set(filteredStats.map(s => s.month)))
     return months.map(m => {
       const mStats = filteredStats.filter(s => s.month === m)
-      const present = mStats.reduce((sum, s) => sum + s.present_count, 0)
+      const present = mStats.reduce((sum, s) => sum + s.present_count + s.approved_count, 0)
       const late = mStats.reduce((sum, s) => sum + s.late_count, 0)
       const total = mStats.reduce((sum, s) => sum + s.total_count, 0)
-      const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0
+      const rate = total > 0 ? studentAttendanceRate(present + late, total) : 0
       return { month: m, rate, count: mStats.length }
     })
   }, [filteredStats])
@@ -199,33 +173,26 @@ export default function AttendanceClient({
     return days.map(d => {
       // Find sessions on this weekday
       const dayStats = filteredStats.filter(s => {
-        const dateObj = new Date(s.attendance_date)
+        const dateObj = new Date(s.attendance_date + "T12:00:00")
         const dayName = dateObj.toLocaleDateString("en-US", { weekday: "long" })
         return dayName === d
       })
-      const present = dayStats.reduce((sum, s) => sum + s.present_count, 0)
+      const present = dayStats.reduce((sum, s) => sum + s.present_count + s.approved_count, 0)
       const late = dayStats.reduce((sum, s) => sum + s.late_count, 0)
       const total = dayStats.reduce((sum, s) => sum + s.total_count, 0)
-      const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0
+      const rate = total > 0 ? studentAttendanceRate(present + late, total) : 0
       return { day: d, rate, count: dayStats.length }
     }).filter(d => d.count > 0)
   }, [filteredStats])
 
-  // Students at risk (< 75% attendance)
-  // Let's compute average attendance rate for each student in the system based on session stats
-  // For a student, find all sessions they belong to based on their section_id,
-  // and check how many they were marked present/absent/late.
-  // Wait, to calculate student-specific rates, we need student-specific records,
-  // but we can query them or build a simple mock analysis using student section averages!
-  // To make it fully functional and accurate, we can calculate attendance rates per section,
-  // and list the sections currently below 75% attendance! This is extremely accurate and fully dynamic!
+  // Section-level averages are separate from individual staff advisories.
   const lowAttendanceSections = useMemo(() => {
     return sections.map(sec => {
-      const secStats = parsedStats.filter(s => s.section_id === sec.id)
-      const present = secStats.reduce((sum, s) => sum + s.present_count, 0)
+      const secStats = filteredStats.filter(s => s.section_id === sec.id)
+      const present = secStats.reduce((sum, s) => sum + s.present_count + s.approved_count, 0)
       const late = secStats.reduce((sum, s) => sum + s.late_count, 0)
       const total = secStats.reduce((sum, s) => sum + s.total_count, 0)
-      const rate = total > 0 ? Math.round(((present + late) / total) * 100) : 0
+      const rate = total > 0 ? studentAttendanceRate(present + late, total) : 0
       const prog = programs.find(p => p.id === sec.program_id)
       return {
         id: sec.id,
@@ -235,176 +202,16 @@ export default function AttendanceClient({
         rate,
         count: secStats.length,
       }
-    }).filter(s => s.count > 0 && s.rate < 75).sort((a, b) => a.rate - b.rate)
-  }, [parsedStats, sections, programs])
+    }).filter(s => s.count > 0 && s.rate < 80).sort((a, b) => a.rate - b.rate)
+  }, [filteredStats, sections, programs])
 
-  // --- Attendance loader for sheets ---
-  useEffect(() => {
-    let active = true
-    async function loadAttendance() {
-      setDatedStudents([])
-      if (!selectedSubject || !selectedSection || !selectedPeriod || !selectedDate) {
-        setAttendance({})
-        setNotes({})
-        setSessionNotes("")
-        setMarkedBy(null)
-        return
-      }
-
-      try {
-        const res = await getAdminAttendanceAction({
-          subjectId: selectedSubject,
-          sectionId: selectedSection,
-          attendanceDate: selectedDate,
-          period: Number(selectedPeriod),
-        })
-
-        if (!active) return
-        setDatedStudents(res.success ? res.roster ?? [] : [])
-        if (res.success && res.exists) {
-          setAttendance(res.records || {})
-          setNotes(res.notes || {})
-          setSessionNotes(res.sessionNotes || "")
-          setMarkedBy(res.facultyName || "Unknown Faculty")
-        } else {
-          setAttendance({})
-          setNotes({})
-          setSessionNotes("")
-          setMarkedBy(null)
-        }
-      } catch (err) {
-        console.error("Error loading attendance records:", err)
-      }
-    }
-
-    void loadAttendance()
-    return () => { active = false }
-  }, [selectedSubject, selectedSection, selectedPeriod, selectedDate])
-
-  // Compute cumulative student attendance rates when section or program changes
-  useEffect(() => {
-    async function loadCumulativeRates() {
-      if (!selectedSection && !institutionId) return
-      try {
-        const res = await getStudentCumulativeAttendanceAction({
-          sectionId: selectedSection || undefined,
-          institutionId,
-        })
-        if (res.success) {
-          setStudentCumulativeRates(res.rates || {})
-        }
-      } catch (err) {
-        console.error("Error loading cumulative attendance:", err)
-      }
-    }
-
-    loadCumulativeRates()
-  }, [selectedSection, institutionId])
-
-  // Fetch subject-section analytics for sheets view
-  useEffect(() => {
-    async function loadAnalytics() {
-      if (!selectedSubject || !selectedSection) {
-        setAnalytics(null)
-        return
-      }
-
-      try {
-        const res = await getAdminAttendanceAnalyticsAction({
-          subjectId: selectedSubject,
-          sectionId: selectedSection,
-        })
-
-        if (res.success && res.totalSessions !== undefined) {
-          setAnalytics({
-            totalSessions: res.totalSessions,
-            averageAttendanceRate: res.averageAttendanceRate || 0,
-            presentRecordsCount: res.presentRecordsCount || 0,
-            absentRecordsCount: res.absentRecordsCount || 0,
-            lateRecordsCount: res.lateRecordsCount || 0,
-          })
-        }
-      } catch (err) {
-        console.error("Error loading attendance analytics:", err)
-      }
-    }
-
-    loadAnalytics()
-  }, [selectedSubject, selectedSection])
-
-  const handleStatusChange = (studentId: string, status: string) => {
-    setAttendance((prev) => ({
-      ...prev,
-      [studentId]: status,
-    }))
-  }
-
-  const handleNoteChange = (studentId: string, note: string) => {
-    setNotes((prev) => ({
-      ...prev,
-      [studentId]: note,
-    }))
-  }
-
-  const handleSaveAttendance = async () => {
-    if (!selectedSubject || !selectedSection || !selectedPeriod || !selectedDate) {
-      toast({
-        title: "Missing Selections",
-        description: "Please select all filters (subject, section, period, and date) before saving.",
-        variant: "destructive"
-      })
-      return
-    }
-
-    setIsSaving(true)
-    try {
-      const res = await saveAdminAttendanceAction({
-        subjectId: selectedSubject,
-        sectionId: selectedSection,
-        attendanceDate: selectedDate,
-        period: Number(selectedPeriod),
-        records: attendance,
-        notes,
-        sessionNotes,
-      })
-
-      if (res.success) {
-        toast({
-          title: "Attendance Saved",
-          description: "Attendance records and session notes have been saved.",
-        })
-        
-        // Refresh analytics
-        const anaRes = await getAdminAttendanceAnalyticsAction({
-          subjectId: selectedSubject,
-          sectionId: selectedSection,
-        })
-        if (anaRes.success && anaRes.totalSessions !== undefined) {
-          setAnalytics({
-            totalSessions: anaRes.totalSessions,
-            averageAttendanceRate: anaRes.averageAttendanceRate || 0,
-            presentRecordsCount: anaRes.presentRecordsCount || 0,
-            absentRecordsCount: anaRes.absentRecordsCount || 0,
-            lateRecordsCount: anaRes.lateRecordsCount || 0,
-          })
-        }
-      } else {
-        toast({
-          title: "Error Saving",
-          description: res.error || "Failed to save attendance records.",
-          variant: "destructive"
-        })
-      }
-    } catch (err: unknown) {
-      toast({
-        title: "Server Error",
-        description: readErrorMessage(err) || "An unexpected error occurred.",
-        variant: "destructive"
-      })
-    } finally {
-      setIsSaving(false)
-    }
-  }
+  const analytics = useMemo(() => {
+    if (!selectedSection || !selectedSubject) return null
+    const sessions = allStats.filter(s => s.subject_id === selectedSubject && s.section_id === selectedSection)
+    const total = sessions.reduce((sum, s) => sum+s.total_count, 0)
+    const missed = sessions.reduce((sum, s) => sum+s.absent_count, 0)
+    return { totalSessions: sessions.length, averageAttendanceRate: studentAttendanceRate(total-missed, total) }
+  }, [allStats, selectedSection, selectedSubject])
 
   const presentCount = filteredStudents.filter((s) => attendance[s.id] === "Present").length
   const absentCount = filteredStudents.filter((s) => attendance[s.id] === "Absent").length
@@ -479,6 +286,7 @@ export default function AttendanceClient({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">{t.department}</label>
                 <select
+                  aria-label="Filter by department"
                   value={analDept}
                   onChange={e => {
                     setAnalDept(e.target.value)
@@ -496,6 +304,7 @@ export default function AttendanceClient({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Program</label>
                 <select
+                  aria-label="Filter by program"
                   value={analProg}
                   onChange={e => setAnalProg(e.target.value)}
                   disabled={!analDept}
@@ -511,6 +320,7 @@ export default function AttendanceClient({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Semester</label>
                 <select
+                  aria-label="Filter by semester"
                   value={analSem}
                   onChange={e => setAnalSem(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-semibold border border-slate-100 rounded-xl bg-slate-50/50 outline-none hover:border-slate-200 focus:border-[#6C63FF] transition"
@@ -525,6 +335,7 @@ export default function AttendanceClient({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Section</label>
                 <select
+                  aria-label="Filter by section"
                   value={analSec}
                   onChange={e => setAnalSec(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-semibold border border-slate-100 rounded-xl bg-slate-50/50 outline-none hover:border-slate-200 focus:border-[#6C63FF] transition"
@@ -539,6 +350,7 @@ export default function AttendanceClient({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Subject</label>
                 <select
+                  aria-label="Filter by subject"
                   value={analSub}
                   onChange={e => setAnalSub(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-semibold border border-slate-100 rounded-xl bg-slate-50/50 outline-none hover:border-slate-200 focus:border-[#6C63FF] transition"
@@ -553,6 +365,7 @@ export default function AttendanceClient({
               <div>
                 <label className="text-[9px] font-bold text-slate-400 uppercase tracking-wider block mb-1">Period</label>
                 <select
+                  aria-label="Filter by period"
                   value={analPeriod}
                   onChange={e => setAnalPeriod(e.target.value)}
                   className="w-full px-3 py-2 text-xs font-semibold border border-slate-100 rounded-xl bg-slate-50/50 outline-none hover:border-slate-200 focus:border-[#6C63FF] transition"
@@ -601,16 +414,16 @@ export default function AttendanceClient({
               </div>
             </div>
 
-            <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm flex items-center justify-between">
+            {showAdvisories && <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm flex items-center justify-between">
               <div>
                 <p className="text-[10px] text-slate-400 font-bold uppercase tracking-wider">At-Risk Sections</p>
                 <h3 className="text-3xl font-black text-[#FFB020] mt-1 font-['Space_Grotesk']">{lowAttendanceSections.length}</h3>
-                <p className="text-[10px] text-slate-400 mt-1">Sections below 75% attendance</p>
+                <p className="text-[10px] text-slate-400 mt-1">Sections below 80% attendance</p>
               </div>
               <div className="w-14 h-14 rounded-2xl bg-[#FFB020]/10 flex items-center justify-center text-[#FFB020]">
                 <ShieldAlert size={24} />
               </div>
-            </div>
+            </div>}
           </div>
 
           {/* Graphed Segment Comparison */}
@@ -725,20 +538,20 @@ export default function AttendanceClient({
               </div>
             </div>
 
-            {/* Danger Zone: Low Attendance sections list */}
+            {showAdvisories && (
             <div className="bg-white border border-slate-100 rounded-3xl p-6 shadow-sm space-y-4 col-span-1">
               <div className="flex items-center gap-2 text-rose-600">
                 <AlertCircle size={16} />
                 <h3 className="text-sm font-bold uppercase tracking-wider font-['Plus_Jakarta_Sans']">Roster Risk Alert</h3>
               </div>
-              <p className="text-[11px] text-slate-400 font-medium">Sections displaying critical participation trends under 75% attendance rate.</p>
+              <p className="text-[11px] text-slate-400 font-medium">Review sections below the 80% staff advisory threshold.</p>
               
               <div className="space-y-3 pt-2 max-h-60 overflow-y-auto">
                 {lowAttendanceSections.length === 0 ? (
                   <div className="text-center py-10 bg-emerald-50/20 border border-emerald-100/50 rounded-2xl p-4 flex flex-col items-center gap-1">
                     <CheckCircle className="text-emerald-500 w-6 h-6" />
                     <p className="text-xs font-bold text-slate-700">All Sections Stable</p>
-                    <p className="text-[10px] text-slate-400">All class participation rates are above 75%.</p>
+                    <p className="text-[10px] text-slate-400">No sections below 80% for these filters.</p>
                   </div>
                 ) : (
                   lowAttendanceSections.map(s => (
@@ -749,14 +562,14 @@ export default function AttendanceClient({
                       </div>
                       <div className="text-right">
                         <span className="text-xs font-black text-rose-600 font-['Space_Grotesk']">{s.rate}%</span>
-                        <p className="text-[9px] text-rose-500 font-bold mt-0.5">Critical</p>
+                        <p className="text-[9px] text-rose-500 font-bold mt-0.5">Review</p>
                       </div>
                     </div>
                   ))
                 )}
               </div>
             </div>
-
+            )}
           </div>
 
         </div>
@@ -781,6 +594,7 @@ export default function AttendanceClient({
               setSelectedSemester={setSelectedSemester}
               setSelectedSection={setSelectedSection}
               setSelectedSubject={setSelectedSubject}
+              maxDate={today}
               setSelectedPeriod={setSelectedPeriod}
               setSelectedDate={setSelectedDate}
             />
@@ -788,20 +602,16 @@ export default function AttendanceClient({
 
           {/* Center - Students List */}
           <div className="col-span-1 md:col-span-6 space-y-4">
+            <RegisterNotice register={register} />
+            <fieldset disabled={!register.enabled || selectedDate > today} className="min-w-0" aria-label="Attendance records">
             <AttendanceTable
               students={filteredStudents}
               attendance={attendance}
               notes={notes}
+              showAdvisories={register.showAdvisories}
               studentAttendanceRates={studentCumulativeRates}
               onStatusChange={handleStatusChange}
               onNoteChange={handleNoteChange}
-              onIssueWarning={(stu) =>
-                setWarningModalStudent({
-                  ...stu,
-                  program_name: programs.find((p) => p.id === selectedProgram)?.name || "Enrolled Course",
-                  section_name: sections.find((s) => s.id === selectedSection)?.name || "Section",
-                })
-              }
               onPrint={() => setIsPrintModalOpen(true)}
             />
 
@@ -809,8 +619,8 @@ export default function AttendanceClient({
             {selectedSubject && selectedSection && selectedPeriod && selectedDate && (
               <div className="flex justify-end pt-2">
                 <Button
-                  onClick={handleSaveAttendance}
-                  disabled={isSaving}
+                  onClick={register.save}
+                  disabled={!register.canSave || selectedDate > today}
                   className="rounded-2xl bg-[#6C63FF] hover:bg-[#5b52e0] text-white font-bold text-xs px-6 py-3 shadow-md transition-all flex items-center gap-2"
                 >
                   <Save size={16} />
@@ -818,6 +628,7 @@ export default function AttendanceClient({
                 </Button>
               </div>
             )}
+            </fieldset>
           </div>
 
           {/* Right Panel - Session Summary & Analytics */}
@@ -879,6 +690,7 @@ export default function AttendanceClient({
                 </h2>
               </div>
               <textarea
+                aria-label="Class session notes" maxLength={4000} disabled={!register.enabled || selectedDate > today}
                 value={sessionNotes}
                 onChange={(e) => setSessionNotes(e.target.value)}
                 placeholder="Log overall class notes, lab instructions, or special circumstances for this period..."
@@ -938,23 +750,6 @@ export default function AttendanceClient({
         trainerName={markedBy || "Institution Admin"}
       />
 
-      {/* Attendance Warning Notice Modal */}
-      <AttendanceWarningModal
-        isOpen={Boolean(warningModalStudent)}
-        onClose={() => setWarningModalStudent(null)}
-        student={warningModalStudent}
-        onIssued={async (payload) => {
-          const result = await saveWarningLetterAction({
-            ...payload,
-            institutionId,
-          })
-          if (!result.success) throw new Error(result.error || "Could not save notice")
-          toast({
-            title: "Warning Notice Logged",
-            description: "Official compliance warning notice recorded.",
-          })
-        }}
-      />
     </div>
   )
 }

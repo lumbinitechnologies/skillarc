@@ -14,6 +14,22 @@ export const ALL_ORG_FEATURES = [
   "direct_onboarding",
 ] as const
 
+const dashboardFeatures: Record<string, (typeof ALL_ORG_FEATURES)[number]> = {
+  Admissions: "admissions_workflow",
+  "Billing Desk": "billing",
+  "Fees & Billing": "billing",
+  Placements: "placements",
+  "Report Card": "report_cards",
+  Grades: "report_cards",
+  "Intake Cohorts": "intake_cohorts",
+  Interventions: "interventions",
+}
+
+export function canShowDashboardItem(name: string, features?: readonly string[]) {
+  const feature = dashboardFeatures[name]
+  return !feature || features?.includes(feature) === true
+}
+
 export function normalizeOrganizationFeatures(features: unknown): string[] {
   if (!Array.isArray(features)) return []
   return features.filter((feature): feature is string => typeof feature === "string")

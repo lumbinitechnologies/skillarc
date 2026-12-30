@@ -1,5 +1,6 @@
 "use client"
 
+import { canShowDashboardItem } from "@/lib/organization-features"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
 import { useRef } from "react"
@@ -201,29 +202,7 @@ export default function Sidebar({ profile: initialProfile }: { profile: Dashboar
     })
   }
 
-  let menu: MenuItem[] = baseItems.filter((item) => {
-    const enabledFeatures = profile?.features
-    if (!enabledFeatures) return true
-    if (item.name === "Admissions") {
-      return enabledFeatures.includes("admissions_workflow")
-    }
-    if (item.name === "Billing Desk" || item.name === "Fees & Billing") {
-      return enabledFeatures.includes("billing")
-    }
-    if (item.name === "Placements") {
-      return enabledFeatures.includes("placements")
-    }
-    if (item.name === "Report Card" || item.name === "Grades") {
-      return enabledFeatures.includes("report_cards")
-    }
-    if (item.name === "Intake Cohorts") {
-      return enabledFeatures.includes("intake_cohorts")
-    }
-    if (item.name === "Interventions") {
-      return enabledFeatures.includes("interventions")
-    }
-    return true
-  })
+  let menu: MenuItem[] = baseItems.filter(item => canShowDashboardItem(item.name, profile?.features))
 
   // Dynamic injection of Timetable Builder for HOD, Program Head, or Builder faculty
   if (profile && (profile.is_timetable_builder || profile.role === ROLES.HOD || profile.role === ROLES.PROGRAM_HEAD)) {

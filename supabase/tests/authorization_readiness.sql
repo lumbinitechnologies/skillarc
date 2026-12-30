@@ -2,7 +2,7 @@ BEGIN;
 CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
 SET search_path = public, extensions;
 
-SELECT plan(56);
+SELECT plan(58);
 
 SELECT is((SELECT count(*)::integer
   FROM pg_class AS relation
@@ -68,6 +68,7 @@ INSERT INTO public.subjects (id, institution_id, name, code, program_id) VALUES
   ('94000000-0000-4000-8000-000000000034', '94000000-0000-4000-8000-000000000011', 'Synthetic course A', 'SYN-A', '94000000-0000-4000-8000-000000000030'),
   ('94000000-0000-4000-8000-000000000042', '94000000-0000-4000-8000-000000000011', 'Unrelated course in same program', 'SYN-A2', '94000000-0000-4000-8000-000000000030'),
   ('94000000-0000-4000-8000-000000000035', '94000000-0000-4000-8000-000000000012', 'Synthetic course B', 'SYN-B', '94000000-0000-4000-8000-000000000031');
+UPDATE public.subjects SET semester=1 WHERE id='94000000-0000-4000-8000-000000000034';
 INSERT INTO public.faculty_subjects (id, institution_id, faculty_id, subject_id, section_id) VALUES
   ('94000000-0000-4000-8000-000000000036', '94000000-0000-4000-8000-000000000011', '94000000-0000-4000-8000-000000000024', '94000000-0000-4000-8000-000000000034', '94000000-0000-4000-8000-000000000032');
 INSERT INTO public.assignments (id, subject_id, faculty_id, title, type, section_ids, questions, test_cases) VALUES
@@ -149,12 +150,21 @@ SELECT is((SELECT count(*)::integer FROM public.assignments WHERE id = '94000000
 SELECT lives_ok($sql$INSERT INTO public.assignments (subject_id, faculty_id, title, type, section_ids)
   VALUES ('94000000-0000-4000-8000-000000000034', '94000000-0000-4000-8000-000000000024', 'Faculty assignment', 'Assignment', ARRAY['94000000-0000-4000-8000-000000000032'::uuid])$sql$,
   'assigned faculty can create a course assignment');
-SELECT lives_ok($sql$INSERT INTO public.attendance_sessions (subject_id, faculty_id, section_id, attendance_date, period)
-  VALUES ('94000000-0000-4000-8000-000000000034', '94000000-0000-4000-8000-000000000024', '94000000-0000-4000-8000-000000000032', CURRENT_DATE, 2)$sql$,
+-- The authorized faculty writes a session and its mark as one operation.
+SELECT lives_ok($sql$SELECT public.save_attendance_register(
+  '94000000-0000-4000-8000-000000000032','94000000-0000-4000-8000-000000000034',
+  CURRENT_DATE,2,NULL,0,NULL,NULL,
+  '[{"student_id":"94000000-0000-4000-8000-000000000022","status":"PRESENT"}]'::jsonb)$sql$,
   'assigned faculty can create an attendance session');
-SELECT lives_ok($sql$INSERT INTO public.attendance_records (session_id, student_id, status)
-  VALUES ('94000000-0000-4000-8000-000000000040', '94000000-0000-4000-8000-000000000022', 'PRESENT')$sql$,
+SELECT is((SELECT count(*)::int FROM public.attendance_records r JOIN public.attendance_sessions s ON r.session_id=s.id
+  WHERE r.student_id='94000000-0000-4000-8000-000000000022' AND s.period=2 AND r.status='PRESENT'),1,
   'faculty can mark a student in the session roster');
+SELECT throws_ok($sql$INSERT INTO public.attendance_sessions (subject_id, faculty_id, section_id, attendance_date, period)
+  VALUES ('94000000-0000-4000-8000-000000000034', '94000000-0000-4000-8000-000000000024', '94000000-0000-4000-8000-000000000032', CURRENT_DATE, 3)$sql$,
+  '42501', NULL, 'assigned faculty cannot create a session outside the register');
+SELECT throws_ok($sql$INSERT INTO public.attendance_records (session_id, student_id, status)
+  VALUES ('94000000-0000-4000-8000-000000000040', '94000000-0000-4000-8000-000000000022', 'PRESENT')$sql$,
+  '42501', NULL, 'assigned faculty cannot bypass the audit and revision checks');
 SELECT lives_ok($sql$INSERT INTO public.grade_columns (subject_id, created_by, title)
   VALUES ('94000000-0000-4000-8000-000000000034', '94000000-0000-4000-8000-000000000024', 'Faculty grade')$sql$,
   'assigned faculty can create a grade column');

@@ -26,6 +26,21 @@ const users = async (browser, names) => {
   }
 };
 
+// The presence of even a closed intake switches public admission from
+// direct application to mandatory cohort selection. Detach only these
+// test-owned cohorts at teardown so the no-intake journey stays independent.
+const cohorts = new Set();
+test.afterEach(async () => {
+  if (!cohorts.size) return;
+  const db = fixtures();
+  const keys = [...cohorts];
+  await rows(db.from('enrolments').update({intake_id:null}).in('intake_id',keys));
+  await rows(db.from('students').update({intake_id:null}).in('intake_id',keys));
+  const deleted = await rows(db.from('intakes').delete().in('id',keys).select('id'));
+  expect(deleted.map(row=>row.id).sort()).toEqual(keys.sort());
+  cohorts.clear();
+});
+
 // Each case gets a distinct identity and section on this disposable stack.
 // No test changes the shared main enrolment or reuses another case's history.
 async function placement(name, n, formal = true) {
@@ -46,6 +61,7 @@ async function placement(name, n, formal = true) {
   if (formal) {
     await add('intakes',{ id:id(n+2),institution_id:campus,name:'Transfer cohort ' + n,capacity:1,
       admissions_open:false,start_date:day(-30),end_date:day(90) });
+    cohorts.add(id(n+2));
     await rows(db.from('students').update({ intake_id:id(n+2) }).eq('id',student));
     await add('enrolments',{ id:enrolment,...base,intake_id:id(n+2),student_id:student,section_id:section,
       trainer_id:process.env.WEB_FACULTY,status:'ACTIVE',started_at:day(-30),ended_at:day(90) });

@@ -2,6 +2,7 @@ import type { AcademicStudent } from "@/lib/academic-content-types"
 import { redirect } from "next/navigation"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { ROLES } from "@/constants/roles"
+import { attendanceClock } from "@/modules/attendance/clock"
 import { FacultySubjectDetailClient } from "./faculty-subject-detail-client"
 import { getProjectsBySubjectAction } from "@/app/actions/project-groups"
 import { getSubjectAnnouncementsAction } from "@/app/actions/announcements"
@@ -30,10 +31,13 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
   const supabase = await createSupabaseServerClient()
   const profile = context
 
-  const [subjectResult, slotsResult, announcementItems] = await Promise.all([
+  const [subjectResult, slotsResult, announcementItems, clock, assignmentsForActor] = await Promise.all([
     supabase.from("subjects").select("id, name, code").eq("id", subjectId).single(),
     supabase.from("timetable_slots").select("section_id, semester").eq("faculty_id", context.id).eq("subject_id", subjectId),
     getSubjectAnnouncementsAction(subjectId),
+    attendanceClock(context.institution_id),
+    supabase.from("faculty_subjects").select("section_id")
+      .eq("faculty_id", context.id).eq("subject_id", subjectId),
   ])
   const subject = subjectResult.data
 
@@ -54,7 +58,12 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
   // 2. Fetch Sections taught by this faculty for this subject
   const slots = slotsResult.data
 
-  const sectionIds = Array.from(new Set((slots ?? []).map((s) => s.section_id).filter(Boolean))) as string[]
+  const teaching = assignmentsForActor.data ?? []
+  // A class may have an assigned teacher before timetable slots are created.
+  const assigned = teaching.map(row => row.section_id).filter(Boolean)
+  const scheduled = (slots ?? []).map(row => row.section_id).filter(Boolean)
+  const sectionIds = Array.from(new Set(teaching.some(row => !row.section_id)
+    ? [...assigned, ...scheduled] : assigned)) as string[]
 
   // Fetch sections details
   const { data: sections = [] } = sectionIds.length
@@ -125,8 +134,6 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
     }
   }
 
-  const { data: teaching } = await supabase.from("faculty_subjects").select("section_id")
-    .eq("faculty_id", context.id).eq("subject_id", subjectId)
   const classroomSections = (sections ?? []).filter(section =>
     teaching?.some(row => !row.section_id || row.section_id === section.id))
   // 6. Fetch Meetings for this subject
@@ -145,6 +152,7 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
 
   return (
     <FacultySubjectDetailClient
+      clock={clock}
       facultyId={context.id}
       facultyName={profile.name}
       institutionId={profile.institution_id ?? ""}

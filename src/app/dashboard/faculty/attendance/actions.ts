@@ -1,700 +1,165 @@
 "use server"
 
+import { revalidatePath } from "next/cache"
 import { getAttendancePeriods } from "./period-picker-action"
 import { getCurrentUserContext } from "@/lib/user-context"
-import { relationOne, type AttendanceStudent } from "@/lib/academic-content-types"
-
-
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-
-import { revalidatePath } from "next/cache"
-import { academicTimeContext } from "@/lib/academic-time-zone"
+import type { AttendanceStudent, AttendanceSessionStats } from "@/lib/academic-content-types"
+import { studentAttendanceRate } from "@/modules/attendance/student-rate"
 import { isCalendarDate } from "@/modules/mobile/student/academic-time"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
-interface SaveAttendancePayload {
-  subjectId: string
+interface Selection {
   sectionId: string
+  subjectId: string
   attendanceDate: string
-  period: number
+  period: number | null
+}
+
+interface Register {
+  roster: AttendanceStudent[]
+  sessionId: string | null
+  revision: number
+  sessionNotes: string
+  facultyName: string | null
+  canEdit: boolean
+  advisories: boolean
   records: Record<string, string>
-  notes?: Record<string, string>
-  sessionNotes?: string
+  notes: Record<string, string>
+  rates: Record<string, { rate: number, total: number, missed: number }>
 }
 
-function formatStatus(status: string) {
-  switch (status?.toUpperCase()) {
-    case "PRESENT":
-      return "Present"
-    case "ABSENT":
-      return "Absent"
-    case "LATE":
-      return "Late"
-    case "APPROVED_ABSENCE":
-    case "APPROVED ABSENCE":
-    case "EXCUSED":
-      return "Approved Absence"
-    default:
-      return status ?? ""
-  }
-}
-
-function normalizeStatus(status: string) {
-  switch (status?.toUpperCase()) {
-    case "PRESENT":
-      return "PRESENT"
-    case "ABSENT":
-      return "ABSENT"
-    case "LATE":
-      return "LATE"
-    case "APPROVED ABSENCE":
-    case "APPROVED_ABSENCE":
-    case "EXCUSED":
-      return "APPROVED_ABSENCE"
-    default:
-      return "PRESENT"
-  }
-}
-
-interface RegisterRead {
-  success: boolean
-  error?: string
-  exists?: boolean
-  roster?: AttendanceStudent[]
-  records?: Record<string, string>
-  notes?: Record<string, string>
-  sessionId?: string
-  sessionNotes?: string
-  isLoggedByOther?: boolean
-  facultyName?: string
-  loggedByFacultyName?: string
-  loggedByFacultyEmail?: string
-  loggedSubjectName?: string
-  loggedSubjectCode?: string
-  loggedSubjectId?: string
-  loggedByFacultyId?: string
-  canEdit?: boolean
-}
-
-type Selection = Pick<SaveAttendancePayload, "sectionId" | "subjectId" | "attendanceDate" | "period">
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+const statuses = new Map([
+  ["PRESENT", "Present"],
+  ["ABSENT", "Absent"],
+  ["LATE", "Late"],
+  ["APPROVED_ABSENCE", "Approved Absence"],
+  ["EXCUSED", "Approved Absence"],
+])
+const allowed = ["FACULTY", "HOD", "PROGRAM_HEAD", "INSTITUTION_ADMIN"]
 
-async function register(input: Omit<Selection, "period"> & { period: number | null }, admin: boolean): Promise<RegisterRead> {
+async function staff() {
   const actor = await getCurrentUserContext()
   if (!actor?.is_active || actor.isImpersonating || !actor.institution_id ||
-    !(admin ? actor.role === "INSTITUTION_ADMIN" : ["FACULTY","HOD","PROGRAM_HEAD"].includes(actor.role))) {
-    return { success:false, error:"Access denied." }
-  }
-  const { sectionId, subjectId, attendanceDate, period } = input
-  if (!uuid.test(sectionId) || !uuid.test(subjectId) || (period !== null && (!Number.isSafeInteger(period) || period < 1)) ||
-      typeof attendanceDate !== "string" || !isCalendarDate(attendanceDate))
-    return { success:false, error:"Choose a class, subject, period and date." }
+    !actor.organization_id || !allowed.includes(actor.role)) return null
+  return actor
+}
 
-  const db = createSupabaseAdminClient()
-  const { data, error } = await db.rpc("attendance_roster", {
-    p_actor:actor.id, p_section:sectionId, p_subject:subjectId, p_date:attendanceDate,
-  })
-  if (error || !Array.isArray(data)) return { success:false, error:"The roster is unavailable for this selection." }
-  const roster: AttendanceStudent[] = data
-  if (period === null) return { success: true, roster }
-  const { data: session, error: issue } = await db.from("attendance_sessions")
-    .select("id,subject_id,faculty_id,session_notes,faculty:faculty_id(name)")
-    .eq("section_id",sectionId).eq("attendance_date",attendanceDate).eq("period",period).maybeSingle()
-  if (issue) return { success:false, error:"Check the session before making changes." }
-  if (!session) return { success:true, roster, exists:false, records:{}, notes:{}, sessionNotes:"" }
-  if (session.subject_id !== subjectId)
-    return { success:false, error:"Another subject already occupies this period." }
-  const { data: marks, error: failure } = await db.from("attendance_records").select("student_id,status,notes")
-    .eq("session_id",session.id)
-  if (failure || !marks) return { success:false, error:"Marks could not be loaded." }
-  const allowed = new Set(roster.map(s => s.id))
-  const records: Record<string,string> = {}
-  const notes: Record<string,string> = {}
-  for (const mark of marks) {
-    if (!allowed.has(mark.student_id) || mark.status === "NOT_MARKED") continue
-    if (mark.student_id in records) return { success:false, error:"Duplicate marks require review." }
-    records[mark.student_id] = formatStatus(mark.status)
-    if (mark.notes) notes[mark.student_id] = mark.notes
-  }
-  const facultyName = relationOne(session.faculty)?.name || "Another staff member"
-  return { success:true, exists:true, roster, records, notes, sessionId:session.id, sessionNotes:session.session_notes ?? "",
-    facultyName, loggedByFacultyName:facultyName, loggedByFacultyId:session.faculty_id,
-    loggedSubjectId:subjectId, isLoggedByOther:!admin && session.faculty_id !== actor.id }
+function validSelection(input: Selection) {
+  return !!input && uuid.test(input.sectionId) && uuid.test(input.subjectId)
+    && typeof input.attendanceDate === "string" && isCalendarDate(input.attendanceDate)
+    && (input.period === null || (Number.isSafeInteger(input.period) && input.period >= 1))
 }
 
 export async function getRegisterSetupAction(sectionId: string, subjectId: string, attendanceDate: string) {
   const [result, preview] = await Promise.all([
     getAttendancePeriods(sectionId, subjectId, attendanceDate),
-    register({ sectionId, subjectId, attendanceDate, period: null }, false),
+    readRegisterAction({ sectionId, subjectId, attendanceDate, period: null }),
   ])
   if ("error" in result) return { result, roster: [] }
-  if (!preview.success) return { result: { error: preview.error ?? "Unable to load the register." }, roster: [] }
-  return { result, roster: preview.roster ?? [] }
+  if ("error" in preview) return { result: { error: preview.error }, roster: [] }
+  return { result, roster: preview.roster }
 }
 
-export async function getExistingAttendanceAction(input: Selection) {
-  return register(input,false)
-}
-
-export async function getAdminAttendanceAction(input: Selection) {
-  return register(input,true)
-}
-
-export async function saveAttendanceAction({
-  subjectId,
-  sectionId,
-  attendanceDate,
-  period,
-  records,
-  notes = {},
-  sessionNotes = "",
-}: SaveAttendancePayload) {
-  const supabase = await createSupabaseServerClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { success: false, error: "Please sign in again to save attendance." }
-  }
-
-  const { data: profile } = await supabase
-    .from("users")
-    .select("id, role, institution_id, organization_id")
-    .eq("id", user.id)
-    .single()
-
-  if (!profile || !["FACULTY", "HOD", "PROGRAM_HEAD", "TEACHER", "SUPER_ADMIN", "INSTITUTION_ADMIN"].includes(profile.role)) {
-    return { success: false, error: "Only authorized faculty users can save attendance." }
-  }
-
-  if (!Number.isSafeInteger(period) || period < 1 || typeof attendanceDate !== "string" || !isCalendarDate(attendanceDate)) {
-    return { success: false, error: "Please select a valid date and period before saving." }
-  }
-  const normalizedPeriod = period
-
-  const institution = profile.institution_id && profile.organization_id
-    ? await supabase.from("institutions").select("academic_time_zone")
-      .eq("id", profile.institution_id).eq("organization_id", profile.organization_id).maybeSingle()
-    : null
-  if (institution?.error) {
-    return { success: false, error: "The institution date could not be verified. Try again." }
-  }
-  const now = new Date()
-  const todayIso = academicTimeContext(institution?.data?.academic_time_zone, now).today
-    ?? now.toISOString().slice(0, 10)
-  if (attendanceDate > todayIso) {
-    return { success: false, error: "Attendance cannot be logged for future dates. Please select today or an earlier date." }
-  }
-
-  // Look for any existing session for this (section_id, attendance_date, period)
-  const { data: existingSession, error: sessionLookupError } = await supabase
-    .from("attendance_sessions")
-    .select("id, faculty_id, subject_id")
-    .eq("section_id", sectionId)
-    .eq("attendance_date", attendanceDate)
-    .eq("period", normalizedPeriod)
-    .maybeSingle()
-
-  if (sessionLookupError) {
-    return { success: false, error: sessionLookupError.message }
-  }
-
-  let sessionId = existingSession?.id
-
-  if (!sessionId) {
-    // Attempt with session_notes
-    let insertResult = await supabase
-      .from("attendance_sessions")
-      .insert({
-        subject_id: subjectId,
-        faculty_id: user.id,
-        section_id: sectionId,
-        attendance_date: attendanceDate,
-        period: normalizedPeriod,
-        session_notes: sessionNotes || null,
-      })
-      .select("id")
-      .single()
-
-    if (insertResult.error) {
-      // Fallback without session_notes if column not yet applied
-      insertResult = await supabase
-        .from("attendance_sessions")
-        .insert({
-          subject_id: subjectId,
-          faculty_id: user.id,
-          section_id: sectionId,
-          attendance_date: attendanceDate,
-          period: normalizedPeriod,
-        })
-        .select("id")
-        .single()
-    }
-
-    if (insertResult.error || !insertResult.data?.id) {
-      return { success: false, error: insertResult.error?.message ?? "Failed to create attendance session." }
-    }
-
-    sessionId = insertResult.data.id
-  } else {
-    // Update existing session attributes (supports overwriting)
-    try {
-      await supabase
-        .from("attendance_sessions")
-        .update({
-          faculty_id: user.id,
-          subject_id: subjectId,
-          session_notes: sessionNotes || null,
-        })
-        .eq("id", sessionId)
-    } catch {
-      try {
-        await supabase
-          .from("attendance_sessions")
-          .update({
-            faculty_id: user.id,
-            subject_id: subjectId,
-          })
-          .eq("id", sessionId)
-      } catch {
-        // ignore if fails
-      }
-    }
-  }
-
-  const { error: deleteError } = await supabase
-    .from("attendance_records")
-    .delete()
-    .eq("session_id", sessionId)
-
-  if (deleteError) {
-    return { success: false, error: deleteError.message }
-  }
-
-  // Tier 1: Insert with status and notes
-  const fullAttendanceRows = Object.entries(records).map(([studentId, status]) => ({
-    session_id: sessionId,
-    student_id: studentId,
-    status: normalizeStatus(status),
-    notes: notes[studentId] || null,
-  }))
-
-  const { error: insertError } = await supabase
-    .from("attendance_records")
-    .insert(fullAttendanceRows)
-
-  if (insertError) {
-    // Tier 2 Fallback: Insert without notes column
-    const fallbackRows = Object.entries(records).map(([studentId, status]) => ({
-      session_id: sessionId,
-      student_id: studentId,
-      status: normalizeStatus(status),
-    }))
-
-    const { error: fallbackErr } = await supabase
-      .from("attendance_records")
-      .insert(fallbackRows)
-
-    if (fallbackErr) {
-      return { success: false, error: fallbackErr.message }
-    }
-  }
-
-  revalidatePath("/dashboard/faculty/attendance")
-
-  return { success: true }
-}
-
-export async function getAdminAttendanceAnalyticsAction({
-  subjectId,
-  sectionId,
-}: {
-  subjectId: string
-  sectionId: string
-}) {
-  const adminClient = createSupabaseAdminClient()
-  const supabase = await createSupabaseServerClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { success: false, error: "Please sign in again." }
-  }
-
-  // 1. Fetch all sessions for this section & subject
-  const { data: sessions, error: sessionsErr } = await adminClient
-    .from("attendance_sessions")
-    .select("id")
-    .eq("subject_id", subjectId)
-    .eq("section_id", sectionId)
-
-  if (sessionsErr || !sessions) {
-    return { success: false, error: sessionsErr?.message || "Failed to fetch sessions" }
-  }
-
-  const sessionIds = sessions.map(s => s.id)
-  if (sessionIds.length === 0) {
-    return {
-      success: true,
-      totalSessions: 0,
-      averageAttendanceRate: 0,
-      presentRecordsCount: 0,
-      absentRecordsCount: 0,
-      lateRecordsCount: 0,
-      approvedAbsenceRecordsCount: 0,
-    }
-  }
-
-  // 2. Fetch all records for these sessions
-  const { data: records, error: recordsErr } = await adminClient
-    .from("attendance_records")
-    .select("status")
-    .in("session_id", sessionIds)
-
-  if (recordsErr || !records) {
-    return { success: false, error: recordsErr?.message || "Failed to fetch records" }
-  }
-
-  const present = records.filter(r => r.status === "PRESENT").length
-  const absent = records.filter(r => r.status === "ABSENT").length
-  const late = records.filter(r => r.status === "LATE").length
-  const approved = records.filter(r => r.status === "APPROVED_ABSENCE" || r.status === "EXCUSED").length
-  const total = records.length
-
-  const averageAttendanceRate = total > 0 ? Math.round(((present + late + approved) / total) * 100) : 0
-
-  return {
-    success: true,
-    totalSessions: sessionIds.length,
-    averageAttendanceRate,
-    presentRecordsCount: present,
-    absentRecordsCount: absent,
-    lateRecordsCount: late,
-    approvedAbsenceRecordsCount: approved,
-  }
-}
-
-export async function saveAdminAttendanceAction({
-  subjectId,
-  sectionId,
-  attendanceDate,
-  period,
-  records,
-  notes = {},
-  sessionNotes = "",
-}: SaveAttendancePayload) {
-  const adminClient = createSupabaseAdminClient()
-  const supabase = await createSupabaseServerClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { success: false, error: "Please sign in again to save attendance." }
-  }
-
-  // Verify the user is an institution admin
-  const { data: profile } = await adminClient
-    .from("users")
-    .select("role")
-    .eq("id", user.id)
-    .single()
-
-  if (profile?.role !== "INSTITUTION_ADMIN") {
-    return { success: false, error: "Access denied." }
-  }
-
-  const todayIso = new Date().toISOString().slice(0, 10)
-  if (attendanceDate > todayIso) {
-    return { success: false, error: "Attendance cannot be logged for future dates. Please select today or an earlier date." }
-  }
-
-  const normalizedPeriod = Number.parseInt(String(period), 10)
-  if (Number.isNaN(normalizedPeriod)) {
-    return { success: false, error: "Please select a valid period before saving." }
-  }
-
-  // Query or create session
-  const { data: existingSession, error: sessionLookupError } = await adminClient
-    .from("attendance_sessions")
-    .select("id")
-    .eq("subject_id", subjectId)
-    .eq("section_id", sectionId)
-    .eq("attendance_date", attendanceDate)
-    .eq("period", normalizedPeriod)
-    .maybeSingle()
-
-  if (sessionLookupError) {
-    return { success: false, error: sessionLookupError.message }
-  }
-
-  let sessionId = existingSession?.id
-
-  if (!sessionId) {
-    let insertResult = await adminClient
-      .from("attendance_sessions")
-      .insert({
-        subject_id: subjectId,
-        faculty_id: user.id,
-        section_id: sectionId,
-        attendance_date: attendanceDate,
-        period: normalizedPeriod,
-        session_notes: sessionNotes || null,
-      })
-      .select("id")
-      .single()
-
-    if (insertResult.error) {
-      insertResult = await adminClient
-        .from("attendance_sessions")
-        .insert({
-          subject_id: subjectId,
-          faculty_id: user.id,
-          section_id: sectionId,
-          attendance_date: attendanceDate,
-          period: normalizedPeriod,
-        })
-        .select("id")
-        .single()
-    }
-
-    if (insertResult.error || !insertResult.data?.id) {
-      return { success: false, error: insertResult.error?.message ?? "Failed to create attendance session." }
-    }
-
-    sessionId = insertResult.data.id
-  } else if (sessionNotes) {
-    try {
-      await adminClient
-        .from("attendance_sessions")
-        .update({ session_notes: sessionNotes })
-        .eq("id", sessionId)
-    } catch {
-      // Ignore if column not present yet
-    }
-  }
-
-  // Delete previous records for the session
-  const { error: deleteError } = await adminClient
-    .from("attendance_records")
-    .delete()
-    .eq("session_id", sessionId)
-
-  if (deleteError) {
-    return { success: false, error: deleteError.message }
-  }
-
-  const fullAttendanceRows = Object.entries(records).map(([studentId, status]) => ({
-    session_id: sessionId,
-    student_id: studentId,
-    status: normalizeStatus(status),
-    notes: notes[studentId] || null,
-  }))
-
-  const { error: insertError } = await adminClient
-    .from("attendance_records")
-    .insert(fullAttendanceRows)
-
-  if (insertError) {
-    const fallbackRows = Object.entries(records).map(([studentId, status]) => ({
-      session_id: sessionId,
-      student_id: studentId,
-      status: normalizeStatus(status),
-    }))
-
-    const { error: fallbackErr } = await adminClient
-      .from("attendance_records")
-      .insert(fallbackRows)
-
-    if (fallbackErr) {
-      return { success: false, error: fallbackErr.message }
-    }
-  }
-
-  revalidatePath("/dashboard/institution-admin/attendance")
-
-  return { success: true }
-}
-
-// ── Cumulative Student Attendance Calculation (For At-Risk < 80% Detection) ──
-export async function getStudentCumulativeAttendanceAction({
-  sectionId,
-  institutionId,
-}: {
-  sectionId?: string
-  institutionId: string
-}) {
-  const adminClient = createSupabaseAdminClient()
-
-  try {
-    let sessionQuery = adminClient
-      .from("attendance_sessions")
-      .select(`
-        id,
-        section_id,
-        attendance_records (
-          student_id,
-          status
-        )
-      `)
-
-    if (sectionId) {
-      sessionQuery = sessionQuery.eq("section_id", sectionId)
-    }
-
-    const { data: sessions, error } = await sessionQuery
-    if (error || !sessions) {
-      return { success: false, rates: {} }
-    }
-
-    const studentCounts: Record<string, { present: number; late: number; approved: number; absent: number; total: number }> = {}
-
-    for (const session of sessions) {
-      const records = (session.attendance_records as Array<{ student_id: string; status: string }>) || []
-      for (const rec of records) {
-        if (!studentCounts[rec.student_id]) {
-          studentCounts[rec.student_id] = { present: 0, late: 0, approved: 0, absent: 0, total: 0 }
-        }
-        studentCounts[rec.student_id].total += 1
-        const s = rec.status?.toUpperCase()
-        if (s === "PRESENT") studentCounts[rec.student_id].present += 1
-        else if (s === "LATE") studentCounts[rec.student_id].late += 1
-        else if (s === "APPROVED_ABSENCE" || s === "EXCUSED") studentCounts[rec.student_id].approved += 1
-        else if (s === "ABSENT") studentCounts[rec.student_id].absent += 1
-      }
-    }
-
-    const rates: Record<string, { rate: number; total: number; missed: number }> = {}
-    for (const [studentId, counts] of Object.entries(studentCounts)) {
-      const attended = counts.present + counts.late + counts.approved
-      const rate = counts.total > 0 ? Math.round((attended / counts.total) * 100) : 100
-      rates[studentId] = {
-        rate,
-        total: counts.total,
-        missed: counts.absent,
-      }
-    }
-
-    return { success: true, rates }
-  } catch (err: unknown) {
-    console.error("Failed to compute cumulative attendance:", err)
-    return { success: false, rates: {} }
-  }
-}
-
-// ── Save Attendance Warning Notice Letter ──
-export async function saveWarningLetterAction({
-  institutionId,
-  studentId,
-  warningLevel,
-  attendancePercentage,
-  totalSessions,
-  missedSessions,
-  interventionDate,
-  renderedHtml,
-  notes,
-}: {
-  institutionId: string
-  studentId: string
-  warningLevel: string
-  attendancePercentage: number
-  totalSessions: number
-  missedSessions: number
-  interventionDate: string
-  renderedHtml: string
-  notes?: string
-}) {
-  const adminClient = createSupabaseAdminClient()
-
-  try {
-    const { data, error } = await adminClient
-      .from("attendance_warning_letters")
-      .insert({
-        institution_id: institutionId,
-        student_id: studentId,
-        warning_level: warningLevel,
-        attendance_percentage: attendancePercentage,
-        total_sessions: totalSessions,
-        missed_sessions: missedSessions,
-        intervention_date: interventionDate || null,
-        rendered_letter_html: renderedHtml,
-        notes: notes || null,
-      })
-      .select()
-      .single()
-
-    if (error) throw error
-
-    return { success: true, warning: data }
-  } catch (err: unknown) {
-    console.error("Failed to save warning letter:", err)
-    return { success: false, error: readErrorMessage(err) }
-  }
-}
-
-export async function getInstitutionAllAttendanceAnalyticsAction(institutionId: string) {
-  const adminClient = createSupabaseAdminClient()
-
-  // 1. Fetch all section IDs of the institution
-  const { data: sections, error: sectionsErr } = await adminClient
-    .from("sections")
-    .select("id")
-    .eq("institution_id", institutionId)
-
-  if (sectionsErr || !sections) {
-    return { success: false, error: sectionsErr?.message || "Failed to fetch sections" }
-  }
-
-  const sectionIds = sections.map(s => s.id)
-  if (sectionIds.length === 0) {
-    return { success: true, stats: [] }
-  }
-
-  // 2. Fetch all sessions with their attendance records status
-  const { data: sessions, error: sessionsErr } = await adminClient
-    .from("attendance_sessions")
-    .select(`
-      id,
-      subject_id,
-      section_id,
-      attendance_date,
-      period,
-      attendance_records (
-        status
-      )
-    `)
-    .in("section_id", sectionIds)
-
-  if (sessionsErr || !sessions) {
-    return { success: false, error: sessionsErr?.message || "Failed to fetch attendance sessions" }
-  }
-
-  // 3. Map into aggregated format
-  const stats = sessions.map((s) => {
-    const records = (s.attendance_records as Array<{ status: string }>) || []
-    const present = records.filter(r => r.status === "PRESENT").length
-    const absent = records.filter(r => r.status === "ABSENT").length
-    const late = records.filter(r => r.status === "LATE").length
-    const approved = records.filter(r => r.status === "APPROVED_ABSENCE" || r.status === "EXCUSED").length
-    const total = records.length
-    return {
-      session_id: s.id,
-      subject_id: s.subject_id,
-      section_id: s.section_id,
-      attendance_date: s.attendance_date,
-      period: s.period,
-      present_count: present,
-      absent_count: absent,
-      late_count: late,
-      approved_count: approved,
-      total_count: total,
-    }
+export async function readRegisterAction(input: Selection): Promise<Register | {error:string}> {
+  const actor = await staff()
+  if (!actor || !validSelection(input)) return { error: "Choose a valid class, subject and date." }
+  const { data, error } = await createSupabaseAdminClient().rpc("attendance_sheet", {
+    p_actor: actor.id, p_section: input.sectionId, p_subject: input.subjectId,
+    p_date: input.attendanceDate, p_period: input.period,
   })
+  if (error || !Array.isArray(data?.roster)) {
+    if (error?.code === "23505") return { error: "Another subject already occupies this period." }
+    if (error?.code === "23514") return { error: "Multiple sessions require administrator review." }
+    if (error?.code === "42501") return { error: "You do not have access to this register." }
+    return { error: "Attendance could not be loaded. Try again." }
+  }
+  const records: Register["records"] = {}
+  const notes: Register["notes"] = {}
+  const rates: Register["rates"] = {}
+  for (const mark of data.marks ?? []) {
+    const status = statuses.get(mark.status)
+    if (!status || mark.student_id in records) return { error: "Check duplicate or unrecognized marks before editing." }
+    records[mark.student_id] = status
+    if (mark.notes) notes[mark.student_id] = mark.notes
+  }
+  for (const student of data.roster) {
+    const counts = data.counts?.[student.id]
+    if (counts) rates[student.id] = { ...counts, rate: studentAttendanceRate(counts.total-counts.missed, counts.total) }
+  }
+  return {
+    records, notes, rates, advisories: data.advisories === true, roster: data.roster, facultyName: data.facultyName ?? null,
+    sessionId: data.sessionId ?? null, revision: data.revision ?? 0,
+    sessionNotes: data.sessionNotes ?? "", canEdit: data.canEdit === true,
+  }
+}
 
-  return { success: true, stats }
+type SaveInput = Selection & Pick<Register, "records" | "notes" | "sessionId" | "revision" | "sessionNotes"> & { reason: string }
+
+export async function saveAttendanceAction(input: SaveInput) {
+  const actor = await staff()
+  if (!actor) return { error: "You no longer have access to this register." }
+  if (!validSelection(input) || input.period === null ||
+      !Number.isSafeInteger(input.revision) || input.revision < 0 ||
+      !(input.sessionId === null || uuid.test(input.sessionId)) ||
+      typeof input.reason !== "string" || typeof input.sessionNotes !== "string" ||
+      !input.records || typeof input.records !== "object" || !input.notes || typeof input.notes !== "object")
+    return { error: "Check the selection and try again." }
+  if (input.sessionId && !input.reason.trim()) return { error: "Explain the correction before saving." }
+
+  const records = []
+  for (const [id, value] of Object.entries(input.records)) {
+    const status = [...statuses].find(([,label]) => label === value)?.[0]
+    const notes = input.notes[id] ?? ""
+    if (!uuid.test(id) || !status || typeof notes !== "string") return { error: "Check each attendance mark." }
+    records.push({ student_id: id, status, notes })
+  }
+  if (!records.length) return { error: "Select at least one student status before saving." }
+  const db = await createSupabaseServerClient()
+  const { error } = await db.rpc("save_attendance_register", {
+    p_section: input.sectionId, p_subject: input.subjectId, p_date: input.attendanceDate, p_period: input.period,
+    p_session: input.sessionId, p_revision: input.revision, p_reason: input.reason.trim(),
+    p_notes: input.sessionNotes, p_records: records,
+  })
+  if (error) {
+    switch (error.code) {
+      case "40001":
+      case "23514":
+        return { error: "The register changed. Reload it before saving.", stale: true }
+      case "42501": return { error: "You no longer have access to edit this register.", stale: true }
+      case "22008": return { error: "Attendance cannot be recorded for future dates." }
+      case "P0002": return { error: "No attendance details have changed." }
+      default: return { error: "Unable to save. Review your selection, marks and notes." }
+    }
+  }
+  revalidatePath("/dashboard/faculty/attendance")
+  revalidatePath("/dashboard/institution-admin/attendance")
+  revalidatePath("/dashboard/institution-admin/warnings")
+  revalidatePath("/dashboard/student/attendance")
+  revalidatePath("/dashboard/parent/attendance")
+  return { saved: true }
+}
+
+async function campusSummary(advisories: boolean) {
+  const actor = await staff()
+  if (actor?.role !== "INSTITUTION_ADMIN") throw new Error("Campus administrator access required.")
+  const { data, error } = await createSupabaseAdminClient().rpc("campus_attendance_summary", {
+    p_actor: actor.id, p_advisories: advisories,
+  })
+  if (error?.code === "42501" && advisories) return null
+  if (error || !Array.isArray(data)) throw new Error("Campus attendance could not be loaded.")
+  return data
+}
+
+export async function getInstitutionAllAttendanceAnalyticsAction(): Promise<AttendanceSessionStats[]> {
+  return (await campusSummary(false)) ?? []
+}
+
+export async function getAttendanceAdvisories(): Promise<Array<{
+  name: string, id: string, registration_number: string | null, attended: number, total: number,
+}> | null> {
+  return campusSummary(true)
 }
 
 export async function reviewLeaveApplicationAction({

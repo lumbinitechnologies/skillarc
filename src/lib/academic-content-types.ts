@@ -153,6 +153,7 @@ export interface AttendanceSessionStats {
   attendance_date: string
   period: string
   total_count: number
+  approved_count: number
   present_count: number
   absent_count: number
   late_count: number

@@ -88,11 +88,7 @@ import {
 import { detectAIContent } from "@/lib/ai-detector"
 import { supabase } from "@/lib/supabase"
 import { getPrivateStorageHref, makePrivateStorageReference } from "@/lib/private-storage"
-import {
-  getExistingAttendanceAction,
-  saveAttendanceAction
-} from "@/app/dashboard/faculty/attendance/actions"
-import AttendanceOverwriteModal from "@/modules/attendance/components/AttendanceOverwriteModal"
+import { RegisterNotice, useAttendanceRegister, useCampusToday } from "@/modules/attendance/register"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
 type FacultyTab = "assignments" | "modules" | "syllabus" | "evaluation" | "grades" | "students" | "meetings" | "attendance" | "announcements"
@@ -105,6 +101,7 @@ function normalizeWorksheetType(value: string): FacultyWorksheetType {
 type FacultyWorksheetType = "Assignment" | "Quiz" | "Coding Assignment" | "Material" | "Syllabus"
 
 interface FacultySubjectDetailClientProps {
+  clock: {zone: string | null, today: string}
   facultyId: string
   facultyName: string
   institutionId: string
@@ -130,6 +127,7 @@ interface FacultySubjectDetailClientProps {
 }
 
 export function FacultySubjectDetailClient({
+  clock,
   facultyId,
   facultyName,
   institutionId,
@@ -237,23 +235,14 @@ export function FacultySubjectDetailClient({
   const [selectedSection, setSelectedSection] = useState(sections[0]?.id || "")
   const [selectedGradeSection, setSelectedGradeSection] = useState(sections[0]?.id || "")
   const [studentPanelTab, setStudentPanelTab] = useState<"students" | "project_groups">("students")
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [selectedDate, setSelectedDate] = useState(clock.today)
   const [selectedPeriod, setSelectedPeriod] = useState("")
-  const [attendance, setAttendance] = useState<Record<string, string>>({})
-  const [isSaving, setIsSaving] = useState(false)
+  const todayIso = useCampusToday(clock)
+  const isFutureAttendanceDate = selectedDate > todayIso
+  const register = useAttendanceRegister(selectedSection, subject.id, selectedDate, Number(selectedPeriod) || null)
+  const { attendance, setAttendance, handleStatusChange, roster: filteredStudents, isSaving } = register
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
   const [isGradePrintModalOpen, setIsGradePrintModalOpen] = useState(false)
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
-  const [attendanceConflict, setAttendanceConflict] = useState<{
-    isConflict: boolean
-    loggedByFacultyName: string
-    loggedByFacultyEmail?: string
-    loggedSubjectName?: string
-    loggedSubjectCode?: string
-    loggedSessionNotes?: string
-  } | null>(null)
-  const [isAttendanceOverwriteModalOpen, setIsAttendanceOverwriteModalOpen] = useState(false)
-
   const [assignmentGradeColumns, setAssignmentGradeColumns] = useState<Array<{ id: string; label: string; max_score: number; weight: number }>>([])
   const [customGradeColumns, setCustomGradeColumns] = useState<Array<{ id: string; label: string; max_score: number; weight: number }>>(
     (gradeColumns ?? []).map((column) => ({
@@ -445,8 +434,6 @@ export function FacultySubjectDetailClient({
   }
 
 
-  const [filteredStudents, setDatedStudents] = useState<AcademicStudent[]>([])
-
   const markedCount = Object.keys(attendance).length
   const totalStudents = filteredStudents.length
   const completionPercent = totalStudents ? Math.round((markedCount / totalStudents) * 100) : 0
@@ -454,122 +441,12 @@ export function FacultySubjectDetailClient({
   const absentCount = Object.values(attendance).filter((value) => value === "Absent").length
   const lateCount = Object.values(attendance).filter((value) => value === "Late").length
 
-  useEffect(() => {
-    let isActive = true
-
-    async function loadExistingSession() {
-      setDatedStudents([])
-      if (!selectedSection || !selectedDate || !selectedPeriod) {
-        if (isActive) {
-          setAttendance({})
-          setSessionNotice(null)
-          setAttendanceConflict(null)
-        }
-        return
-      }
-
-      const periodValue = parseInt(selectedPeriod, 10)
-      if (isNaN(periodValue)) return
-
-      const result = await getExistingAttendanceAction({
-        subjectId: subject.id,
-        sectionId: selectedSection,
-        attendanceDate: selectedDate,
-        period: periodValue,
-      })
-
-      if (!isActive) return
-      setDatedStudents(result.success ? result.roster ?? [] : [])
-
-      if (result.success && result.exists) {
-        setAttendance(result.records ?? {})
-        if (result.isLoggedByOther) {
-          setAttendanceConflict({
-            isConflict: true,
-            loggedByFacultyName: result.loggedByFacultyName || "Another Faculty",
-            loggedByFacultyEmail: result.loggedByFacultyEmail || "",
-            loggedSubjectName: result.loggedSubjectName || "",
-            loggedSubjectCode: result.loggedSubjectCode || "",
-            loggedSessionNotes: result.sessionNotes || "",
-          })
-          setSessionNotice(
-            `Attendance for this slot was originally recorded by ${result.loggedByFacultyName || "another faculty member"}${result.loggedSubjectCode ? ` (${result.loggedSubjectCode})` : ""}. Any changes will prompt an overwrite confirmation.`
-          )
-        } else {
-          setAttendanceConflict(null)
-          setSessionNotice("Existing attendance found for this session. You can edit and save it again.")
-        }
-      } else {
-        setAttendance({})
-        setSessionNotice(null)
-        setAttendanceConflict(null)
-      }
-    }
-
-    loadExistingSession()
-
-    return () => {
-      isActive = false
-    }
-  }, [selectedDate, selectedPeriod, selectedSection, subject.id])
-
-  const handleStatusChange = (studentId: string, status: string) => {
-    setAttendance((prev) => ({
-      ...prev,
-      [studentId]: status,
-    }))
-  }
-
   const handleMarkAllPresent = () => {
     const newAttendance: Record<string, string> = {}
     filteredStudents.forEach((student) => {
       newAttendance[student.id] = "Present"
     })
     setAttendance(newAttendance)
-  }
-
-  const attendanceNow = useCurrentTime()
-  const todayIso = attendanceNow ? new Date(attendanceNow).toISOString().slice(0, 10) : ""
-  const isFutureAttendanceDate = selectedDate > todayIso
-
-  const executeAttendanceSave = async () => {
-    setIsSaving(true)
-    const periodValue = parseInt(selectedPeriod, 10)
-    const result = await saveAttendanceAction({
-      subjectId: subject.id,
-      sectionId: selectedSection,
-      attendanceDate: selectedDate,
-      period: periodValue,
-      records: attendance,
-    })
-    setIsSaving(false)
-    setIsAttendanceOverwriteModalOpen(false)
-    if (result.success) {
-      setAttendanceConflict(null)
-      triggerToast("Attendance saved successfully!", "success")
-      setSessionNotice("Attendance records saved successfully.")
-    } else {
-      triggerToast(result.error || "Failed to save attendance.", "warning")
-    }
-  }
-
-  const handleSaveAttendance = async () => {
-    if (!selectedSection || !selectedDate || !selectedPeriod) {
-      triggerToast("Please set section, date, and period.", "warning")
-      return
-    }
-
-    if (selectedDate > todayIso) {
-      triggerToast("Attendance cannot be logged for future dates. Please select today or an earlier date.", "warning")
-      return
-    }
-
-    if (attendanceConflict?.isConflict) {
-      setIsAttendanceOverwriteModalOpen(true)
-      return
-    }
-
-    await executeAttendanceSave()
   }
 
   const [resetInputs2, setResetInputs2] = useState<readonly unknown[] | null>(null)
@@ -3042,45 +2919,7 @@ export function FacultySubjectDetailClient({
               </div>
             )}
 
-            {/* Conflict Warning Banner */}
-            {attendanceConflict?.isConflict && !isFutureAttendanceDate && (
-              <div className="rounded-3xl border border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/60 to-amber-50 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in duration-200">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
-                    <AlertTriangle size={20} />
-                  </div>
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 bg-amber-200/70 border border-amber-300 px-2 py-0.5 rounded-full">
-                        Slot Conflict Detected
-                      </span>
-                      <span className="text-xs font-bold text-slate-800">
-                        Recorded by <strong className="text-indigo-700">{attendanceConflict.loggedByFacultyName}</strong>
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Attendance for this slot was originally logged for{" "}
-                      <strong className="text-slate-800">{attendanceConflict.loggedSubjectName || attendanceConflict.loggedSubjectCode || "Subject"}</strong>.
-                      Saving will prompt you to confirm overwriting.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAttendanceOverwriteModalOpen(true)}
-                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-extrabold shadow-sm transition shrink-0"
-                >
-                  Review Overwrite
-                </button>
-              </div>
-            )}
-
-            {sessionNotice && !isFutureAttendanceDate && !attendanceConflict?.isConflict && (
-              <div className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 text-xs font-semibold text-indigo-700 flex items-center gap-2">
-                <AlertCircle size={16} />
-                {sessionNotice}
-              </div>
-            )}
+            <RegisterNotice register={register} />
 
             <div className="bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
               {/* Header with Title, stats and inline filter dropdowns */}
@@ -3100,6 +2939,7 @@ export function FacultySubjectDetailClient({
                   {/* Section Select */}
                   <div>
                     <select
+                      aria-label="Attendance section"
                       value={selectedSection}
                       onChange={(e) => {
                         setSelectedSection(e.target.value)
@@ -3118,6 +2958,7 @@ export function FacultySubjectDetailClient({
                   {/* Date Input with MAX today */}
                   <div>
                     <input
+                      aria-label="Class date"
                       type="date"
                       value={selectedDate}
                       max={todayIso}
@@ -3129,10 +2970,12 @@ export function FacultySubjectDetailClient({
                   {/* Period Select */}
                   <div>
                     <select
+                      aria-label="Attendance period"
                       value={selectedPeriod}
                       onChange={(e) => setSelectedPeriod(e.target.value)}
                       className="border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 bg-white outline-none cursor-pointer shadow-2xs"
                     >
+                      <option value="">Select period</option>
                       {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
                         <option key={p} value={String(p)}>
                           Period {p}
@@ -3143,6 +2986,7 @@ export function FacultySubjectDetailClient({
                 </div>
               </div>
 
+              <fieldset disabled={!register.enabled || isFutureAttendanceDate} aria-label="Course register" className="min-w-0">
               {/* Quick Actions Row */}
               {filteredStudents.length > 0 && (
                 <div className="px-6 py-3 bg-slate-50/30 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -3218,6 +3062,7 @@ export function FacultySubjectDetailClient({
                                 <button
                                   key={s.value}
                                   type="button"
+                                  aria-pressed={currentStatus === s.value}
                                   onClick={() => handleStatusChange(student.id, s.value)}
                                   className={`rounded-xl px-3 py-1.5 text-xs font-extrabold transition-all border ${
                                     currentStatus === s.value
@@ -3258,8 +3103,8 @@ export function FacultySubjectDetailClient({
                   </button>
 
                   <button
-                    onClick={handleSaveAttendance}
-                    disabled={isSaving || isFutureAttendanceDate}
+                    onClick={register.save}
+                    disabled={!register.canSave || isFutureAttendanceDate}
                     className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={14} />}
@@ -3267,6 +3112,7 @@ export function FacultySubjectDetailClient({
                   </button>
                 </div>
               )}
+              </fieldset>
             </div>
           </div>
         )}
@@ -3283,26 +3129,9 @@ export function FacultySubjectDetailClient({
           date={selectedDate}
           students={filteredStudents}
           attendance={attendance}
-          notes={{}}
-          sessionNotes=""
+          notes={register.notes}
+          sessionNotes={register.sessionNotes}
           trainerName="Faculty Trainer"
-        />
-
-        {/* Attendance Conflict / Overwrite Modal */}
-        <AttendanceOverwriteModal
-          isOpen={isAttendanceOverwriteModalOpen}
-          onClose={() => setIsAttendanceOverwriteModalOpen(false)}
-          onConfirmOverwrite={executeAttendanceSave}
-          isSaving={isSaving}
-          sectionName={sections.find((s) => s.id === selectedSection)?.name || "Section"}
-          periodName={selectedPeriod ? `Period ${selectedPeriod}` : "Period 1"}
-          date={selectedDate}
-          loggedByFacultyName={attendanceConflict?.loggedByFacultyName || "Another Faculty"}
-          loggedByFacultyEmail={attendanceConflict?.loggedByFacultyEmail}
-          loggedSubjectName={attendanceConflict?.loggedSubjectName || subject.name}
-          loggedSubjectCode={attendanceConflict?.loggedSubjectCode || subject.code}
-          loggedSessionNotes={attendanceConflict?.loggedSessionNotes}
-          currentFacultyName={facultyName}
         />
 
         {/* Printable Marksheet Modal for Faculty Gradebook */}

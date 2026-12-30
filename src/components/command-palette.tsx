@@ -1,6 +1,8 @@
 "use client"
 
 import { useState, useEffect, useRef, useCallback, useSyncExternalStore } from "react"
+import { useDashboardSession } from "@/components/dashboard-session-provider"
+import { canShowDashboardItem } from "@/lib/organization-features"
 import { useRouter } from "next/navigation"
 import { AnimatePresence, motion } from "framer-motion"
 import {
@@ -158,7 +160,8 @@ export default function CommandPalette({ role }: { role: string }) {
   }, [open])
 
   // Filter navigation items
-  const navItems = roleNavItems[role] ?? roleNavItems[ROLES.STUDENT] ?? []
+  const session = useDashboardSession()
+  const navItems = (roleNavItems[role] ?? []).filter(item => canShowDashboardItem(item.name, session?.features))
   const lowerQ = query.toLowerCase()
   const filteredNav = query.length > 0
     ? navItems.filter(item =>

@@ -77,6 +77,7 @@ export default function AttendanceFilters({
           <GraduationCap size={13} className="text-[#6C63FF]" /> Program
         </label>
         <select
+          aria-label="Program"
           value={selectedProgram}
           onChange={(e) => setSelectedProgram(e.target.value)}
           className="w-full rounded-2xl border border-slate-200 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none transition hover:border-slate-300 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 shadow-2xs"
@@ -96,6 +97,7 @@ export default function AttendanceFilters({
           <Layers size={13} className="text-[#6C63FF]" /> Semester
         </label>
         <select
+          aria-label="Semester"
           value={selectedSemester}
           onChange={(e) => setSelectedSemester(e.target.value)}
           className="w-full rounded-2xl border border-slate-200 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none transition hover:border-slate-300 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 shadow-2xs"
@@ -115,6 +117,7 @@ export default function AttendanceFilters({
           <Users size={13} className="text-[#6C63FF]" /> Section
         </label>
         <select
+          aria-label="Section"
           value={selectedSection}
           onChange={(e) => setSelectedSection(e.target.value)}
           className="w-full rounded-2xl border border-slate-200 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none transition hover:border-slate-300 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 shadow-2xs"
@@ -134,6 +137,7 @@ export default function AttendanceFilters({
           <BookOpen size={13} className="text-[#6C63FF]" /> Subject
         </label>
         <select
+          aria-label="Subject"
           value={selectedSubject}
           onChange={(e) => setSelectedSubject(e.target.value)}
           className="w-full rounded-2xl border border-slate-200 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none transition hover:border-slate-300 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 shadow-2xs truncate"
@@ -153,6 +157,7 @@ export default function AttendanceFilters({
           <Clock3 size={13} className="text-[#6C63FF]" /> Period
         </label>
         <select
+          aria-label="Period"
           value={selectedPeriod}
           onChange={(e) => setSelectedPeriod(e.target.value)}
           className="w-full rounded-2xl border border-slate-200 bg-white/90 px-3 py-2.5 text-xs font-semibold text-slate-800 outline-none transition hover:border-slate-300 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 shadow-2xs"
@@ -173,6 +178,7 @@ export default function AttendanceFilters({
         </label>
         <input
           type="date"
+          aria-label="Class date"
           value={selectedDate}
           max={maxDate ?? (currentTime ? new Date(currentTime).toISOString().slice(0, 10) : undefined)}
           onChange={(e) => setSelectedDate(e.target.value)}

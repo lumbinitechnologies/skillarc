@@ -1,5 +1,13 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['register-other-admin','INSTITUTION_ADMIN'],
+  ['register-course','STUDENT'],
+  ['register-teacher','FACULTY'],
+  ['register-colleague','FACULTY'],
+  ['register-learner','STUDENT'],
+  ['register-family','PARENT'],
+  ['register-child','STUDENT'],
+  ['register-target','STUDENT'],
   ['placement-guard', 'STUDENT'],
   ['placement-race', 'STUDENT'],
   ['placement-direct', 'STUDENT'],
