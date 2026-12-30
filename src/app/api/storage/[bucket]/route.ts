@@ -189,7 +189,14 @@ async function canReadAssignmentFile(
     return false
   }
   if (studentOwnerId && !submissionRows.some((submission) => submission.student_id === studentOwnerId)) {
-    return false
+    for (const reference of references) {
+      const { data, error } = await session.rpc("submitted_file_versions",{p_reference:reference})
+      if (error) throw error
+      for (const row of data ?? []) {
+        if (row.student_id === studentOwnerId) submissionRows.push(row)
+      }
+    }
+    if (!submissionRows.length) return false
   }
   if (actor.role === "STUDENT" && studentOwnerId && actor.id !== studentOwnerId) return false
   if (studentOwnerId) assignments.clear()

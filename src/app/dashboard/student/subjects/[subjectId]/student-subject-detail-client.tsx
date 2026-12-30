@@ -79,8 +79,8 @@ export function StudentSubjectDetailClient({
   attendanceSummary,
   projectGroups,
   subjectAnnouncements,
-  gradeColumns = EMPTY_DEFAULT_OPTIONS,
-  gradeEntries = EMPTY_DEFAULT_OPTIONS,
+  gradeColumns: columns = EMPTY_DEFAULT_OPTIONS,
+  gradeEntries: entries = EMPTY_DEFAULT_OPTIONS,
 }: StudentSubjectDetailClientProps) {
   const now = useCurrentTime()
   const [activeTab, setActiveTab] = useState<"assignments" | "modules" | "syllabus" | "grades" | "meetings" | "stream" | "people" | "attendance" | "groups">("assignments")
@@ -163,6 +163,24 @@ export function StudentSubjectDetailClient({
   const moduleItems = assignments.filter(item => item.type === "Material")
   const syllabusItems = assignments.filter(item => item.type === "Syllabus")
 
+  const {gradeColumns,gradeEntries} = React.useMemo(()=>{
+    const gradeEntries = entries.filter(row=>row.student_id===studentId && row.score!=null)
+    const gradeColumns = columns.filter(col=>gradeEntries.some(row=>row.column_id===col.id))
+    for(const sub of submissions) {
+      if (sub.status!=="graded" || sub.grade==null || sub.student_id!==studentId) continue
+      const assignment = assignments.find(item=>item.id===sub.assignment_id)
+      if (!assignment || !assignment.max_score) continue
+      const id = "assignment/" + assignment.id
+      gradeColumns.push({
+        id, subject_id:assignment.subject_id, created_by:assignment.faculty_id,
+        title:assignment.title, type:assignment.type, max_score:assignment.max_score,
+        weight:0, display_order:gradeColumns.length, is_active:true,
+      })
+      gradeEntries.push({column_id:id,student_id:studentId,score:sub.grade,feedback:sub.feedback})
+    }
+    return {gradeColumns,gradeEntries}
+  },[columns,entries,submissions,assignments,studentId])
+
   const gradeValueMap = React.useMemo(() => {
     const map: Record<string, string | null> = {}
     ;(gradeEntries || []).forEach((entry) => {
@@ -176,12 +194,12 @@ export function StudentSubjectDetailClient({
   const gradeSummary = React.useMemo(() => {
     const validColumns = (gradeColumns || []).filter((column) => Number(column.max_score || 0) > 0)
     const graded = validColumns.filter((column) => gradeValueMap[column.id] != null && gradeValueMap[column.id] !== "")
-    const totalScore = validColumns.reduce((sum, column) => {
+    const totalScore = graded.reduce((sum, column) => {
       const value = Number(gradeValueMap[column.id] ?? 0)
       if (!Number.isFinite(value)) return sum
       return sum + Math.min(value, Number(column.max_score || 0))
     }, 0)
-    const totalMax = validColumns.reduce((sum, column) => sum + Number(column.max_score || 0), 0)
+    const totalMax = graded.reduce((sum, column) => sum + Number(column.max_score || 0), 0)
     const pct = totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 0
 
     return {
@@ -512,13 +530,13 @@ export function StudentSubjectDetailClient({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Grade Book</p>
-                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.average}%</h3>
-                <p className="text-[11px] text-slate-500 mt-1">Average across custom evaluation columns</p>
+                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.gradedCount ? gradeSummary.average+"%" : "—"}</h3>
+                <p className="text-[11px] text-slate-500 mt-1">Points earned across published results</p>
               </div>
               <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Graded</p>
-                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.gradedCount}/{gradeSummary.totalColumns}</h3>
-                <p className="text-[11px] text-slate-500 mt-1">Columns with marks recorded</p>
+                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.gradedCount}</h3>
+                <p className="text-[11px] text-slate-500 mt-1">Published results</p>
               </div>
               <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Course</p>
@@ -530,8 +548,8 @@ export function StudentSubjectDetailClient({
             {gradeColumns.length === 0 ? (
               <div className="text-center py-20 bg-white border border-slate-100 rounded-3xl">
                 <ClipboardList className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                <p className="text-slate-900 font-bold text-sm">No grade columns yet</p>
-                <p className="text-slate-400 text-xs mt-1 max-w-sm mx-auto">Your instructor has not created assessment columns for this subject yet.</p>
+                <p className="text-slate-900 font-bold text-sm">No published results yet</p>
+                <p className="text-slate-400 text-xs mt-1 max-w-sm mx-auto">Your marks will appear here after your instructor publishes them.</p>
               </div>
             ) : (
               <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden">
@@ -548,7 +566,7 @@ export function StudentSubjectDetailClient({
                       <Printer size={13} className="text-[#6C63FF]" /> Print Statement of Marks
                     </button>
                     <span className="text-[10px] font-bold bg-indigo-50 border border-indigo-100/50 text-[#6C63FF] px-2.5 py-1 rounded-full font-['Space_Grotesk']">
-                      {gradeColumns.length} Columns
+                      {gradeColumns.length} results
                     </span>
                   </div>
                 </div>
@@ -577,7 +595,7 @@ export function StudentSubjectDetailClient({
                             <td className="px-6 py-4 text-xs font-bold text-slate-800">{column.title}</td>
                             <td className="px-6 py-4 text-[11px] text-slate-500 uppercase tracking-wider">{column.type || "Custom"}</td>
                             <td className="px-6 py-4 text-[11px] text-slate-600 font-semibold">{maxScore}</td>
-                            <td className="px-6 py-4 text-[11px] text-slate-600 font-semibold">{Number(column.weight ?? 0)}%</td>
+                            <td className="px-6 py-4 text-[11px] text-slate-600 font-semibold">{column.id.startsWith("assignment/") ? "—" : Number(column.weight ?? 0)+"%"}</td>
                             <td className="px-6 py-4">
                               {numericScore == null ? (
                                 <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full">Not graded</span>
@@ -999,7 +1017,6 @@ export function StudentSubjectDetailClient({
         subjectName={subject.name}
         subjectCode={subject.code}
         instructorName={facultyName}
-        academicTerm="Academic Session 2026"
         gradeColumns={gradeColumns}
         gradeValueMap={gradeValueMap}
         gradeEntries={gradeEntries}

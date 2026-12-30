@@ -12,11 +12,12 @@ test('student-report-card grades and assignment scores', async ({ page, login })
 test('parent-results linked child marks', async ({ page, login }) => {
   await login('guardian', '/dashboard/parent/grades');
   const subject = page.getByRole('button', { name: /SYN101/ });
-  await expect(subject).toContainText('1 assignment graded');
+  await expect(subject).toContainText('2 published results');
   await subject.click();
   await expect(page.getByText(/Regular practice/)).toBeVisible();
   await expect(page.getByText(/Reviewed example/)).toBeVisible();
-  await expect(page.getByText('85/100', { exact: true })).toBeVisible();
+  await expect(page.getByText('[Synthetic v1] Practice result', { exact: true })).toBeVisible();
+  await expect(page.getByText('85/100', { exact: true })).toHaveCount(2);
 });
 
 test('PAR-05 unlinked guardian cannot read results', async ({ page, login }) => {

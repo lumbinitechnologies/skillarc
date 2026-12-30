@@ -61,14 +61,12 @@ import {
   createAssignmentAction,
   updateAssignmentAction,
   deleteAssignmentAction,
-  gradeSubmissionAction,
   runPlagiarismScanAction
 } from "@/app/actions/assignments"
 import {
   createGradeColumnAction,
   deleteGradeColumnAction,
   updateGradeColumnAction,
-  upsertGradeEntryAction,
 } from "@/app/actions/gradebook"
 import { buildGradeValueMap } from "@/lib/gradebook"
 import {
@@ -90,6 +88,11 @@ import { supabase } from "@/lib/supabase"
 import { getPrivateStorageHref } from "@/lib/private-storage"
 import { uploadCourseFile } from "@/lib/course-upload"
 import { RegisterNotice, useAttendanceRegister, useCampusToday } from "@/modules/attendance/register"
+
+import { publishedProgress } from "@/lib/gradebook"
+import { GradeCell, Publication, WorkHistory } from "@/modules/gradebook/Publication"
+import { assessment, indexResults, type ResultChange, type ResultEvent } from "@/modules/gradebook/results"
+import { saveResults } from "@/app/actions/results"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
 type FacultyTab = "assignments" | "modules" | "syllabus" | "evaluation" | "grades" | "students" | "meetings" | "attendance" | "announcements"
@@ -125,6 +128,7 @@ interface FacultySubjectDetailClientProps {
   projects: CourseProject[]
   gradeColumns?: GradebookColumn[]
   gradeEntries?: GradebookEntry[]
+  resultEvents: ResultEvent[]
 }
 
 export function FacultySubjectDetailClient({
@@ -144,6 +148,7 @@ export function FacultySubjectDetailClient({
   projects,
   gradeColumns = EMPTY_DEFAULT_OPTIONS,
   gradeEntries = EMPTY_DEFAULT_OPTIONS,
+  resultEvents,
 }: FacultySubjectDetailClientProps) {
   const [activeTab, setActiveTab] = useState<FacultyTab>("assignments")
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -253,7 +258,16 @@ export function FacultySubjectDetailClient({
       weight: Number(column.weight ?? 0),
     }))
   )
-  const [gradeValues, setGradeValues] = useState<Record<string, Record<string, string>>>(() => buildGradeValueMap(gradeEntries || []))
+  // Published snapshots come from the same records as student views. Keep
+  // the instructor's revision history out of totals, printouts and CSV.
+  const gradeValues = React.useMemo(() => buildGradeValueMap(gradeEntries), [gradeEntries])
+  const resultIndex = React.useMemo(() => indexResults(resultEvents), [resultEvents])
+  const columnState = (target_id:string, student_id:string) =>
+    assessment(resultIndex, {kind:"column",target_id,student_id})
+  const submissionState = (sub:AcademicSubmission) =>
+    assessment(resultIndex, {kind:"submission",target_id:sub.id,student_id:sub.student_id}, sub.revision ?? 1)
+  const hasMarks = (columnId:string) => gradeEntries.some(row => row.column_id === columnId)
+    || resultEvents.some(row => row.kind === "column" && row.target_id === columnId)
   const [gradeWeightMode, setGradeWeightMode] = useState<"percentage" | "marks">("percentage")
 
   const [previousSource0, setPreviousSource0] = React.useState<readonly unknown[] | null>(null)
@@ -283,7 +297,7 @@ export function FacultySubjectDetailClient({
     const map: Record<string, Record<string, number | null>> = {}
     submissions.forEach((sub) => {
       if (!map[sub.student_id]) map[sub.student_id] = {}
-      map[sub.student_id][sub.assignment_id] = sub.grade
+      map[sub.student_id][sub.assignment_id] = sub.status === "graded" ? sub.grade : null
     })
     return map
   }, [submissions])
@@ -318,29 +332,6 @@ export function FacultySubjectDetailClient({
       triggerToast("Grade column added.", "success")
     } else {
       triggerToast(result.error || "Failed to add column.", "warning")
-    }
-  }
-
-  const handleGradeValueChange = async (studentId: string, colId: string, value: string) => {
-    setGradeValues((prev) => ({
-      ...prev,
-      [studentId]: {
-        ...prev[studentId],
-        [colId]: value,
-      },
-    }))
-
-    const result = await upsertGradeEntryAction({
-      column_id: colId,
-      student_id: studentId,
-      score: value,
-      feedback: null,
-      graded_by: facultyId,
-      subject_id: subject.id,
-    })
-
-    if (!result.success) {
-      triggerToast(result.error || "Failed to save grade.", "warning")
     }
   }
 
@@ -387,42 +378,22 @@ export function FacultySubjectDetailClient({
     }
 
     setCustomGradeColumns((prev) => prev.filter((col) => col.id !== colId))
-    setGradeValues((prev) => {
-      const updated: Record<string, Record<string, string>> = {}
-      Object.entries(prev).forEach(([studentId, grades]) => {
-        const filteredGrades: Record<string, string> = {}
-        Object.entries(grades).forEach(([gradeColId, value]) => {
-          if (gradeColId !== colId) {
-            filteredGrades[gradeColId] = value
-          }
-        })
-        updated[studentId] = filteredGrades
-      })
-      return updated
-    })
   }
 
   const getAssignmentGradeForStudent = (studentId: string, assignmentId: string) => {
     return assignmentGradesByStudent[studentId]?.[assignmentId] ?? null
   }
 
-  const computeStudentTotal = (studentId: string) => {
-    const assignmentSum = assignmentGradeColumns.reduce((sum, col) => {
-      const grade = getAssignmentGradeForStudent(studentId, col.id)
-      if (!Number.isFinite(Number(grade)) || col.max_score <= 0) return sum
-      return sum + (Number(grade) / col.max_score) * col.weight
-    }, 0)
-
-    const customSum = customGradeColumns.reduce((sum, col) => {
-      const value = Number(gradeValues[studentId]?.[col.id])
-      if (!Number.isFinite(value)) return sum
-      if (gradeWeightMode === "marks") {
-        return sum + Math.min(value, col.weight)
-      }
-      return sum + (value * col.weight) / 100
-    }, 0)
-
-    return Number((assignmentSum + customSum).toFixed(1))
+  const studentProgress = (studentId:string) => {
+    const progress = publishedProgress([
+      ...assignmentGradeColumns.map(col=>({...col,score:getAssignmentGradeForStudent(studentId,col.id)})),
+      ...customGradeColumns.map(col=>({...col,score:gradeValues[studentId]?.[col.id]})),
+    ])
+    if (progress.percentage == null) return "—"
+    return <>
+      {gradeWeightMode === "marks" ? progress.points+"/"+progress.possible : progress.percentage+"%"}
+      {progress.preview!=null && <small className="block text-slate-500">Weight preview · {progress.preview}</small>}
+    </>
   }
 
   const [resetInputs1, setResetInputs1] = useState<readonly unknown[] | null>(null)
@@ -564,7 +535,10 @@ export function FacultySubjectDetailClient({
 
   const getSubmissionStats = (assignmentId: string) => {
     const subs = submissions.filter(s => s.assignment_id === assignmentId)
-    const graded = subs.filter(s => s.status === "graded").length
+    const graded = subs.filter(s => {
+      const state = submissionState(s)
+      return state.draft || (!state.latest && s.status === "graded")
+    }).length
     return { total: subs.length, graded, pending: subs.length - graded }
   }
 
@@ -622,8 +596,11 @@ export function FacultySubjectDetailClient({
       .filter(s => s.assignment_id === assignmentId)
       .map(s => {
         const student = studentMap.get(s.student_id)
+        const state = submissionState(s)
         return {
           ...s,
+          assessment:state,
+          reviewed:!!state.draft || (!state.latest && s.status === "graded"),
           studentName: student?.name || "Unknown Student",
           studentProfileImageUrl: student?.profile_image_url || null,
           rollNo: student?.email?.split("@")[0].toUpperCase() || "N/A",
@@ -671,7 +648,7 @@ export function FacultySubjectDetailClient({
         `"${st.name || ""}"`,
         `"${st.sectionName || ""}"`,
         `"not_submitted"`,
-        `"0"`,
+        `""`,
         `"${selectedGradingAssignment.max_score || 100}"`,
         `""`,
         `"No submission"`
@@ -687,8 +664,12 @@ export function FacultySubjectDetailClient({
     document.body.removeChild(link)
   }
 
-  const pendingGrading = activeGradingSubmissions.filter(s => s.status === "pending")
-  const gradedGrading = activeGradingSubmissions.filter(s => s.status === "graded")
+  const pendingGrading = activeGradingSubmissions.filter(s => !s.reviewed)
+  const gradedGrading = activeGradingSubmissions.filter(s => s.reviewed)
+  const publishable = gradedGrading.filter(s => s.assessment.canPublish)
+  const columnDrafts = gradebookStudents.flatMap(student => customGradeColumns
+    .map(column => columnState(column.id,student.id))
+    .filter(state => state.canPublish))
   const activeQueueList = activeQueueTab === "pending" ? pendingGrading : gradedGrading
   const currentSub = activeQueueList[currentEvalIdx] || null
   const aiResultText = currentSub
@@ -707,75 +688,53 @@ export function FacultySubjectDetailClient({
   const aiResult = currentSub ? detectAIContent(aiResultText) : null
 
   const [resetInputs3, setResetInputs3] = useState<readonly unknown[] | null>(null)
-  const nextResetInputs3 = [currentSub?.id, activeQueueTab]
+  const nextResetInputs3 = [currentSub?.id, currentSub?.revision, currentSub?.assessment.latest?.sequence, activeQueueTab]
   if (resetInputs3 === null || nextResetInputs3.some((value, index) => !Object.is(value, resetInputs3[index]))) {
     setResetInputs3(nextResetInputs3)
 
-    if (currentSub) {
-      if (currentSub.status === "graded") {
-        setScoreInput(currentSub.grade != null ? String(currentSub.grade) : "")
-        setFeedbackInput(currentSub.feedback || "")
-      } else {
-        setScoreInput("")
-        setFeedbackInput("")
-      }
-    } else {
-      setScoreInput("")
-      setFeedbackInput("")
-    }
-
+    const editable = currentSub?.assessment.draft
+    const score = editable ? editable.score : currentSub?.reviewed ? currentSub.grade : null
+    setScoreInput(score != null ? String(score) : "")
+    setFeedbackInput((editable ? editable.feedback : currentSub?.reviewed ? currentSub.feedback : null) ?? "")
   }
 
-  const handleSaveGrade = async () => {
-    if (!currentSub || !scoreInput) return
+  const persistResults = async (changes:ResultChange[]):Promise<boolean> => {
+    if (isSavingGrade || !changes.length) return false
     setIsSavingGrade(true)
     try {
-      const score = Number(scoreInput)
-      if (isNaN(score) || score < 0 || score > (selectedGradingAssignment?.max_score || 100)) {
-        setToast({
-          message: `Please enter a valid score between 0 and ${selectedGradingAssignment?.max_score || 100}.`,
-          type: "warning"
-        })
-        setIsSavingGrade(false)
-        return
+      const result = await saveResults(changes)
+      if (!result.ok) {
+        triggerToast(result.error, "warning")
+        return false
       }
-
-      const res = await gradeSubmissionAction(
-        currentSub.id,
-        score,
-        feedbackInput,
-        subject.id
-      )
-
-      if (res.success) {
-        setLocalSubmissions((prev) =>
-          prev.map((s) =>
-            s.id === currentSub.id
-              ? { ...s, grade: score, feedback: feedbackInput, status: "graded" }
-              : s
-          )
-        )
-        setToast({ message: "Grade saved successfully!", type: "success" })
-
-        // Adjust index if we graded the last pending item
-        if (activeQueueTab === "pending") {
-          const remainingPendingCount = pendingGrading.length - 1
-          if (remainingPendingCount === 0) {
-            setCurrentEvalIdx(0)
-          } else if (currentEvalIdx >= remainingPendingCount) {
-            setCurrentEvalIdx(remainingPendingCount - 1)
-          }
-        }
-      } else {
-        setToast({ message: `Error saving grade: ${res.error || "Unknown error"}`, type: "warning" })
-      }
-    } catch (err: unknown) {
-      console.error("Save grade error:", err)
-      setToast({ message: `Failed to save grade: ${readErrorMessage(err) || "Unknown error"}`, type: "warning" })
+      const action = changes[0].action
+      triggerToast(action === "draft" ? "Draft saved. Only assigned faculty can review it."
+        : action === "publish" ? "Results published." : "Result unpublished.")
+      return true
+    } catch {
+      triggerToast("Could not confirm the change. Reload before trying again.", "warning")
+      return false
     } finally {
       setIsSavingGrade(false)
     }
   }
+
+  const handleSaveGrade = async () => {
+    if (!currentSub) return
+    const score = Number(scoreInput)
+    const max = selectedGradingAssignment?.max_score ?? 100
+    if (!scoreInput.trim() || !Number.isFinite(score) || score < 0 || score > max) {
+      triggerToast("Please enter a valid score between 0 and " + max + ".", "warning")
+      return
+    }
+    const saved = await persistResults([{...currentSub.assessment.change("draft"),score,feedback:feedbackInput}])
+    if (saved && activeQueueTab === "pending" && currentEvalIdx >= pendingGrading.length - 1) {
+      setCurrentEvalIdx(Math.max(0, pendingGrading.length - 2))
+    }
+  }
+  const editedGrade = currentSub?.assessment.draft
+  const unsavedGrade = !!editedGrade && (scoreInput !== String(editedGrade.score)
+    || feedbackInput !== (editedGrade.feedback ?? ""))
 
   // --- PROJECT GROUP ALLOCATION CONFIGURATION & UTILS ---
   const POPULAR_ROLES = [
@@ -1438,6 +1397,13 @@ export function FacultySubjectDetailClient({
                       <ArrowLeft size={14} /> Back to List
                     </button>
                     <div className="flex items-center gap-2">
+                      {publishable.length > 1 && (
+                        <button type="button" className="text-xs font-bold text-indigo-800 underline"
+                          disabled={isSavingGrade || unsavedGrade}
+                          onClick={() => persistResults(publishable.map(s => s.assessment.change("publish")))}>
+                          Publish {publishable.length} drafts
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleExportResultsCSV}
@@ -1505,9 +1471,9 @@ export function FacultySubjectDetailClient({
                               {sub.rollNo} • Section {sub.sectionName}
                             </div>
                           </div>
-                          {sub.status === "graded" && (
+                          {sub.reviewed && (
                             <span className="text-[10px] font-extrabold text-green-700 bg-green-100 px-2 py-0.5 rounded-full">
-                              {sub.grade}/{selectedGradingAssignment.max_score}
+                              {sub.assessment.canPublish && "Draft · "}{sub.assessment.draft?.score ?? sub.grade}/{selectedGradingAssignment.max_score}
                             </span>
                           )}
                         </div>
@@ -1550,13 +1516,14 @@ export function FacultySubjectDetailClient({
                         </div>
                         {currentSub.status === "graded" && (
                           <span className="bg-green-100 text-green-800 text-xs font-bold px-3 py-1.5 rounded-xl border border-green-200">
-                            Score: {currentSub.grade}/{selectedGradingAssignment.max_score}
+                            Published score: {currentSub.grade}/{selectedGradingAssignment.max_score}
                           </span>
                         )}
                       </div>
 
                       {/* Playground / File Viewer / Quiz answers */}
                       <div className="flex-grow p-6 overflow-y-auto flex flex-col gap-6">
+                        <WorkHistory key={currentSub.id} submissionId={currentSub.id}/>
                         {/* Coding Solution */}
                         {selectedGradingAssignment.type === "Coding Assignment" && (
                           <div className="flex-grow flex flex-col border border-slate-200 rounded-2xl overflow-hidden min-h-[300px]">
@@ -1901,6 +1868,9 @@ export function FacultySubjectDetailClient({
                         )}
                       </div>
 
+                      <div className="max-h-40 overflow-auto px-6">
+                        <Publication state={currentSub.assessment} save={persistResults} busy={isSavingGrade} dirty={unsavedGrade}/>
+                      </div>
                       {/* Grading Input Form */}
                       <div className="p-6 border-t border-slate-200 bg-slate-50 flex items-end gap-4 flex-shrink-0">
                         <div className="w-28">
@@ -1912,6 +1882,8 @@ export function FacultySubjectDetailClient({
                               max={selectedGradingAssignment.max_score}
                               value={scoreInput}
                               onChange={e => setScoreInput(e.target.value)}
+                              disabled={isSavingGrade}
+                              aria-label="Score"
                               placeholder="Score"
                               className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-3 py-2 text-sm font-extrabold text-slate-800"
                             />
@@ -1924,6 +1896,8 @@ export function FacultySubjectDetailClient({
                             type="text"
                             value={feedbackInput}
                             onChange={e => setFeedbackInput(e.target.value)}
+                            disabled={isSavingGrade}
+                            aria-label="Faculty feedback"
                             placeholder="Add evaluation remarks for the student..."
                             className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-3 py-2 text-sm text-slate-700"
                           />
@@ -1933,7 +1907,7 @@ export function FacultySubjectDetailClient({
                           disabled={isSavingGrade || !scoreInput}
                           className="px-5 py-2.5 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
                         >
-                          {isSavingGrade ? "Saving..." : "Save Grade"}
+                          {isSavingGrade ? "Saving..." : "Save draft"}
                         </button>
                       </div>
                     </div>
@@ -1959,7 +1933,13 @@ export function FacultySubjectDetailClient({
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">Gradebook</h3>
-                  <p className="text-xs text-slate-500 mt-1">All students in the selected section are fixed rows. Add columns to track grade components, exams, or skill checks.</p>
+                  <p className="text-xs text-slate-500 mt-1">Save private drafts, then publish reviewed scores. Totals and printouts use published points only. Assignment weights are a local preview.</p>
+                  {columnDrafts.length > 1 && (
+                    <button type="button" className="mt-2 text-sm font-semibold text-indigo-800 underline"
+                      disabled={isSavingGrade} onClick={()=>persistResults(columnDrafts.map(s=>s.change("publish")))}>
+                      Publish {columnDrafts.length} saved column drafts for this section
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
                   <div>
@@ -1977,7 +1957,7 @@ export function FacultySubjectDetailClient({
                     </select>
                   </div>
                   <div className="flex flex-col items-start gap-1">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Weight unit</label>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Display unit</label>
                     <select
                       value={gradeWeightMode}
                       onChange={(e) => setGradeWeightMode(e.target.value as "percentage" | "marks")}
@@ -2048,6 +2028,7 @@ export function FacultySubjectDetailClient({
                                 min={0}
                                 max={gradeWeightMode === "percentage" ? 100 : undefined}
                                 value={col.weight}
+                                disabled={hasMarks(col.id)}
                                 onChange={(e) => handleGradeColumnWeightChange(col.id, Number(e.target.value))}
                                 className="w-20 bg-white border border-slate-200 rounded-2xl px-2 py-1 text-[10px] font-semibold text-slate-900 focus:border-indigo-400 focus:outline-none"
                               />
@@ -2055,6 +2036,7 @@ export function FacultySubjectDetailClient({
                             </div>
                             <button
                               type="button"
+                              disabled={hasMarks(col.id) || isSavingGrade}
                               onClick={() => handleRemoveGradeColumn(col.id)}
                               className="self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition"
                               aria-label={`Remove ${col.label} column`}
@@ -2067,7 +2049,7 @@ export function FacultySubjectDetailClient({
                     ))}
                     <th className="px-4 py-3 border-b border-slate-200">
                       <div className="space-y-2">
-                        <span className="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Total {gradeWeightMode === "marks" ? "marks" : "%"}</span>
+                        <span className="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Published {gradeWeightMode === "marks" ? "points" : "%"}</span>
                       </div>
                     </th>
                   </tr>
@@ -2090,16 +2072,13 @@ export function FacultySubjectDetailClient({
                         ))}
                         {customGradeColumns.map((col) => (
                           <td key={col.id} className="px-4 py-3">
-                            <input
-                              type="text"
-                              value={gradeValues[student.id]?.[col.id] || ""}
-                              onChange={(e) => handleGradeValueChange(student.id, col.id, e.target.value)}
-                              className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-2 py-2 text-[11px] text-slate-700 focus:border-indigo-400 focus:outline-none"
-                            />
+                            <GradeCell key={columnState(col.id,student.id).latest?.sequence ?? 0}
+                              label={col.label} maximum={col.max_score} current={gradeValues[student.id]?.[col.id]}
+                              state={columnState(col.id,student.id)} busy={isSavingGrade} save={persistResults}/>
                           </td>
                         ))}
                         <td className="px-4 py-3 font-semibold text-slate-800">
-                          {computeStudentTotal(student.id)}
+                          {studentProgress(student.id)}
                         </td>
                       </tr>
                     ))
@@ -3157,7 +3136,6 @@ export function FacultySubjectDetailClient({
           subjectCode={subject.code}
           sectionName={sections.find((s) => s.id === selectedGradeSection)?.name || "Default"}
           facultyName={facultyName}
-          academicTerm="Academic Session 2026"
           gradeWeightMode={gradeWeightMode}
           assignmentColumns={assignmentGradeColumns}
           customColumns={customGradeColumns}

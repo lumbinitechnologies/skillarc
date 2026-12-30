@@ -38,6 +38,7 @@ export interface AcademicStudent {
   skill?: number
 }
 export interface AcademicSubmission {
+  revision?: number
   id: string
   assignment_id: string
   student_id: string

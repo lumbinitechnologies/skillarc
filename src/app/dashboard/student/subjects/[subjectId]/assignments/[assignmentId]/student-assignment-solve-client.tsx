@@ -4,7 +4,6 @@ import { errorMessage as readErrorMessage } from "@/lib/error-message"
 
 import React, { useState, useEffect, useRef } from "react"
 import Link from "next/link"
-import { useRouter } from "next/navigation"
 import {
   ArrowLeft,
   Play,
@@ -48,6 +47,8 @@ type AssignmentForClient = Omit<TableRow<"assignments">, "questions" | "test_cas
   test_cases: null
 }
 type SubmissionForClient = Omit<TableRow<"submissions">, "quiz_answers"> & {
+  revision?: number
+  published_revision?: number | null
   quiz_answers: number[] | null
 }
 type AssignmentKind = "Assignment" | "Quiz" | "Coding Assignment" | "Material" | "Syllabus"
@@ -114,7 +115,6 @@ export function StudentAssignmentSolveClient({
   assignment,
   initialSubmission,
 }: StudentAssignmentSolveClientProps) {
-  const router = useRouter()
   const [submission, setSubmission] = useState<SubmissionForClient | null>(initialSubmission)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null)
@@ -128,6 +128,9 @@ export function StudentAssignmentSolveClient({
     }
   }, [])
 
+  // A native form submission during hydration would navigate away before
+  // our action can persist the response. Wait for the first deadline check.
+  const preparing = currentTimeMs === null
   // A deadline is actionable only when it carries an explicit UTC offset.
   // Timezone-less legacy values are shown as unavailable and never treated as overdue.
   const deadlineInstant = parseExplicitInstant(assignment.due_date)
@@ -461,6 +464,7 @@ export function StudentAssignmentSolveClient({
 
     setIsSubmitting(true)
     const res = await submitAssignmentAction({
+      revision: submission?.revision ?? 0,
       assignment_id: assignment.id,
       student_id: studentId,
       file_url: null,
@@ -479,10 +483,12 @@ export function StudentAssignmentSolveClient({
         quiz_answers: answersToSubmit,
         code_content: null,
         language: null,
+        published_revision: res.publishedRevision,
+        revision: res.revision,
         grade: res.grade ?? null,
-        feedback: null,
-        status: res.status ?? "submitted",
-        submitted_at: new Date().toISOString(),
+        feedback: res.feedback ?? null,
+        status: res.status ?? "pending",
+        submitted_at: res.submittedAt ?? new Date().toISOString(),
       }
       setSubmission(newSub)
       setQuizTimeLeft(null)
@@ -498,11 +504,10 @@ export function StudentAssignmentSolveClient({
       }
 
       if (isAuto) {
-        showToast("Time is up! Your quiz has been submitted and graded.", "info")
+        showToast("Time is up. Quiz submitted for review.", "info")
       } else {
-        showToast(`Quiz submitted successfully. Score: ${res.grade ?? "Pending"}/${assignment.max_score || "—"}.`, "success")
+        showToast("Quiz submitted for review.", "success")
       }
-      router.refresh()
     } else {
       showToast("Error submitting quiz: " + res.error, "error")
     }
@@ -546,12 +551,13 @@ export function StudentAssignmentSolveClient({
     }
 
     if (!fileUrl.trim() && !textAnswer.trim()) {
-      showToast("Please provide a text response or attach a file URL.", "warning")
+      showToast("Please provide a text response or upload an attachment.", "warning")
       return
     }
 
     setIsSubmitting(true)
     const res = await submitAssignmentAction({
+      revision: submission?.revision ?? 0,
       assignment_id: assignment.id,
       student_id: studentId,
       file_url: fileUrl.trim() || null,
@@ -570,15 +576,16 @@ export function StudentAssignmentSolveClient({
         quiz_answers: null,
         code_content: textAnswer.trim() || null,
         language: "text",
-        grade: null,
-        feedback: null,
-        status: "pending",
-        submitted_at: new Date().toISOString(),
+        published_revision: res.publishedRevision,
+        revision: res.revision,
+        grade: res.grade ?? null,
+        feedback: res.feedback ?? null,
+        status: res.status ?? "pending",
+        submitted_at: res.submittedAt ?? new Date().toISOString(),
       }
       setSubmission(newSub)
       setIsResubmitting(false)
       showToast("✨ Assignment submitted successfully!", "success")
-      router.refresh()
     } else {
       showToast("Error submitting: " + res.error, "error")
     }
@@ -602,6 +609,7 @@ export function StudentAssignmentSolveClient({
 
     setIsSubmitting(true)
     const res = await submitAssignmentAction({
+      revision: submission?.revision ?? 0,
       assignment_id: assignment.id,
       student_id: studentId,
       file_url: null,
@@ -625,14 +633,15 @@ export function StudentAssignmentSolveClient({
       quiz_answers: null,
       code_content: code,
       language: lang,
-      grade: null,
-      feedback: null,
-      status: "pending",
-      submitted_at: new Date().toISOString(),
+      published_revision: res.publishedRevision,
+      revision: res.revision,
+      grade: res.grade ?? null,
+      feedback: res.feedback ?? null,
+      status: res.status ?? "pending",
+      submitted_at: res.submittedAt ?? new Date().toISOString(),
     })
     setIsResubmitting(false)
     showToast("Code submitted for instructor review. Automated execution is unavailable.", "success")
-    router.refresh()
   }
 
   const handleSubmitCode = async () => {
@@ -1083,7 +1092,7 @@ export function StudentAssignmentSolveClient({
               <button
                 type="button"
                 onClick={handleStartQuiz}
-                disabled={isPastDueDate}
+                disabled={preparing || isPastDueDate}
                 className="w-full sm:w-auto px-8 py-3.5 bg-gradient-to-r from-[#6C63FF] via-indigo-600 to-[#8B5CF6] hover:opacity-95 text-white font-extrabold rounded-2xl text-xs shadow-lg shadow-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0"
               >
                 {isPastDueDate ? (
@@ -1189,7 +1198,8 @@ export function StudentAssignmentSolveClient({
               <div className="bg-emerald-50 border border-emerald-200 rounded-3xl p-6 shadow-sm space-y-3">
                 <div className="flex items-center gap-2 text-emerald-800 font-bold text-sm">
                   <Award size={18} />
-                  <span>Evaluation Grade</span>
+                  <span>{submission.published_revision && submission.published_revision !== submission.revision
+                    ? "Published for version " + submission.published_revision : "Evaluation Grade"}</span>
                 </div>
                 <div className="text-3xl font-extrabold text-emerald-950 font-mono">
                   {submission.grade} <span className="text-sm font-normal text-emerald-600">/ {assignment.max_score}</span>
@@ -1248,6 +1258,7 @@ export function StudentAssignmentSolveClient({
                     type="button"
                     onClick={() => {
                       setIsResubmitting(true)
+                      setTextAnswer(submission.code_content ?? "")
                       if (submission.code_content) {
                         setCode(submission.code_content)
                       }
@@ -1284,10 +1295,10 @@ export function StudentAssignmentSolveClient({
                   <div className="space-y-4">
                     <div className="bg-emerald-50 border border-emerald-200 p-6 rounded-3xl text-center space-y-1.5">
                       <CheckCircle2 className="w-10 h-10 text-emerald-500 mx-auto mb-1" />
-                      <h4 className="font-bold text-emerald-900 text-sm">Quiz Evaluation Completed</h4>
-                      <div className="text-2xl font-black text-emerald-950 font-['Space_Grotesk']">
+                      <h4 className="font-bold text-emerald-900 text-sm">{submission.status === "graded" ? "Quiz Evaluation Completed" : "Awaiting publication"}</h4>
+                      {submission.status === "graded" && <div className="text-2xl font-black text-emerald-950 font-['Space_Grotesk']">
                         {submission.grade} <span className="text-sm font-semibold text-emerald-600">/ {assignment.max_score || 100} Marks</span>
-                      </div>
+                      </div>}
                       <p className="text-xs text-emerald-700 font-medium font-['Space_Grotesk']">
                         {assignment.questions?.length || 0} questions submitted
                       </p>
@@ -1336,7 +1347,7 @@ export function StudentAssignmentSolveClient({
                                   updated[qi] = oi
                                   setQuizAnswers(updated)
                                 }}
-                                disabled={isPastDueDate}
+                                disabled={preparing || isPastDueDate}
                                 className={`w-full text-left px-4 py-3 text-xs font-bold rounded-xl border flex items-center justify-between transition-all disabled:opacity-50 ${
                                   isSelected
                                     ? "bg-indigo-50 border-indigo-300 text-indigo-700 shadow-sm"
@@ -1356,7 +1367,7 @@ export function StudentAssignmentSolveClient({
 
                     <button
                       onClick={handleManualSubmitQuiz}
-                      disabled={isSubmitting || isPastDueDate}
+                      disabled={preparing || isSubmitting || isPastDueDate}
                       className="w-full py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-95 disabled:opacity-50 text-white font-extrabold rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-200 transition-all cursor-pointer"
                     >
                       {isSubmitting ? (
@@ -1411,7 +1422,7 @@ export function StudentAssignmentSolveClient({
                           setLang(l.id)
                           setCode(LANG_TEMPLATES[l.id] || "")
                         }}
-                        disabled={isPastDueDate}
+                        disabled={preparing || isPastDueDate}
                         className={`px-2.5 py-1 text-[10px] font-bold rounded-lg border transition-all disabled:opacity-50 cursor-pointer ${
                           lang === l.id
                             ? "bg-slate-800 border-slate-800 text-white shadow-sm"
@@ -1429,7 +1440,7 @@ export function StudentAssignmentSolveClient({
                   <textarea
                     value={code}
                     onChange={e => setCode(e.target.value)}
-                    disabled={isPastDueDate}
+                    disabled={preparing || isPastDueDate}
                     placeholder="Write your code solution here..."
                     spellCheck={false}
                     className="flex-1 bg-slate-900 text-green-400 p-4 font-mono text-xs leading-relaxed resize-none focus:outline-none disabled:opacity-75"
@@ -1439,7 +1450,7 @@ export function StudentAssignmentSolveClient({
                     <button
                       type="button"
                       onClick={() => setCode(LANG_TEMPLATES[lang] || "")}
-                      disabled={isPastDueDate}
+                      disabled={preparing || isPastDueDate}
                       className="text-[10px] font-bold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
                       title="Reset code template"
                     >
@@ -1458,7 +1469,7 @@ export function StudentAssignmentSolveClient({
                       <button
                         type="button"
                         onClick={handleSubmitCode}
-                        disabled={isSubmitting || isPastDueDate}
+                        disabled={preparing || isSubmitting || isPastDueDate}
                         className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 disabled:opacity-50 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
                       >
                         {isSubmitting ? (
@@ -1520,7 +1531,7 @@ export function StudentAssignmentSolveClient({
               </div>
             ) : (
               // Standard Upload Assignment Form
-              <form onSubmit={handleUploadSubmit} className="space-y-6">
+              <form aria-busy={preparing || isSubmitting || isUploadingFile} onSubmit={handleUploadSubmit} className="space-y-6">
                 <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                   <h2 className="font-extrabold text-slate-800 text-base">Submit Solution</h2>
                   <span className="text-xs font-extrabold text-slate-600 font-['Space_Grotesk'] bg-slate-100 border border-slate-200 px-2.5 py-1 rounded-xl flex items-center gap-1">
@@ -1528,12 +1539,12 @@ export function StudentAssignmentSolveClient({
                   </span>
                 </div>
                 <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Text Response / Remarks</label>
-                  <textarea
+                  <label htmlFor="work-text" className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Text Response / Remarks</label>
+                  <textarea id="work-text"
                     rows={4}
                     value={textAnswer}
                     onChange={e => setTextAnswer(e.target.value)}
-                    disabled={isPastDueDate}
+                    disabled={preparing || isPastDueDate}
                     placeholder={isPastDueDate ? "Submissions closed: Deadline passed." : "Type your answer here..."}
                     className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl p-4 text-xs text-slate-800 disabled:opacity-50 disabled:bg-slate-50"
                   />
@@ -1564,7 +1575,7 @@ export function StudentAssignmentSolveClient({
                     <input
                       ref={fileInputRef}
                       type="file"
-                      disabled={isPastDueDate || isUploadingFile}
+                      disabled={preparing || isPastDueDate || isUploadingFile}
                       aria-label="Attach your answer"
                       className="sr-only"
                       onClick={event => event.stopPropagation()}
@@ -1600,20 +1611,9 @@ export function StudentAssignmentSolveClient({
                   )}
                 </div>
 
-                <div>
-                  <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Or Paste Attachment URL (e.g. Google Drive, GitHub)</label>
-                  <input
-                    type="url"
-                    value={fileUrl}
-                    onChange={e => setFileUrl(e.target.value)}
-                    disabled={isPastDueDate}
-                    placeholder={isPastDueDate ? "Submissions closed" : "https://docs.google.com/document/d/... or github.com/..."}
-                    className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-4 py-2.5 text-xs text-slate-800 disabled:opacity-50 disabled:bg-slate-50"
-                  />
-                </div>
                 <button
                   type="submit"
-                  disabled={isSubmitting || isUploadingFile || isPastDueDate}
+                  disabled={preparing || isSubmitting || isUploadingFile || isPastDueDate}
                   className="w-full py-3.5 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-extrabold rounded-2xl text-xs flex items-center justify-center gap-2 shadow-md transition-all cursor-pointer"
                 >
                   {isSubmitting ? (

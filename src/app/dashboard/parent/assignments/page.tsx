@@ -1,17 +1,19 @@
 import { getParentContext } from "@/lib/parent-context"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 import ParentAssignmentsClient from "./assignments-client"
 
 export const dynamic = "force-dynamic"
 
 export default async function ParentAssignmentsPage() {
-  const { profile, children: students, admin } = await getParentContext()
+  const { profile, children: students } = await getParentContext()
+  const session = await createSupabaseServerClient()
 
   const studentIds = students.map((c) => c.id)
   const sectionIds = [...new Set(students.map((c) => c.sectionId).filter(Boolean))] as string[]
 
   const [assignmentsRes, submissionsRes] = await Promise.all([
     sectionIds.length
-      ? admin
+      ? session
           .from("assignments")
           .select(`
             id, title, description, due_date, max_score, subject_id, section_ids,
@@ -22,7 +24,7 @@ export default async function ParentAssignmentsPage() {
       : Promise.resolve({ data: [] }),
 
     studentIds.length
-      ? admin
+      ? session
           .from("submissions")
           .select("assignment_id, student_id, status, grade, feedback, submitted_at")
           .in("student_id", studentIds)
@@ -55,8 +57,8 @@ export default async function ParentAssignmentsPage() {
         submitted: !!submission,
         submittedAt: submission?.submitted_at ?? null,
         status: submission?.status ?? "NOT_SUBMITTED",
-        grade: submission?.grade ?? null,
-        feedback: submission?.feedback ?? null,
+        grade: submission?.status === "graded" ? submission.grade : null,
+        feedback: submission?.status === "graded" ? submission.feedback : null,
         overdue: !submission && a.due_date && new Date(a.due_date) < new Date(),
       }
     })

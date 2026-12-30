@@ -32,7 +32,7 @@ export async function createGradeColumnAction(data: {
 
   const payload = {
     subject_id: data.subject_id,
-    created_by: data.created_by || (await supabase.auth.getUser()).data.user?.id,
+    created_by: (await supabase.auth.getUser()).data.user?.id,
     title: data.title.trim(),
     type: data.type || "custom",
     max_score: Number(data.max_score ?? 100),
@@ -93,6 +93,7 @@ export async function updateGradeColumnAction(data: {
     .update(payload)
     .eq("id", data.id)
     .eq("subject_id", data.subject_id)
+    .select("id").single()
 
   if (error) {
     if (isMissingTableError(error)) {
@@ -109,26 +110,16 @@ export async function updateGradeColumnAction(data: {
 export async function deleteGradeColumnAction(subject_id: string, column_id: string) {
   const supabase = await createSupabaseServerClient()
 
-  const { error: entryError } = await supabase
-    .from("grade_entries")
-    .delete()
-    .eq("column_id", column_id)
-
-  if (entryError) {
-    if (isMissingTableError(entryError)) {
-      return { success: false, error: "Gradebook tables have not been created in the database yet." }
-    }
-    console.error("Error deleting grade entries for column:", entryError)
-    return { success: false, error: entryError.message }
-  }
-
+  // Never erase results to make the column deletable.
   const { error } = await supabase
     .from("grade_columns")
     .delete()
     .eq("id", column_id)
     .eq("subject_id", subject_id)
+    .select("id").single()
 
   if (error) {
+    if (error.code === "23503") return {success:false,error:"This column has results and must be retained."}
     if (isMissingTableError(error)) {
       return { success: false, error: "Gradebook tables have not been created in the database yet." }
     }
@@ -137,79 +128,6 @@ export async function deleteGradeColumnAction(subject_id: string, column_id: str
   }
 
   revalidatePath(`/dashboard/faculty/subjects/${subject_id}`)
-  return { success: true }
-}
-
-export async function upsertGradeEntryAction(data: {
-  column_id: string
-  student_id: string
-  score: number | string | null
-  feedback?: string | null
-  graded_by?: string
-  subject_id?: string
-}) {
-  const supabase = await createSupabaseServerClient()
-
-  const scoreValue = data.score === "" || data.score == null ? null : Number(data.score)
-
-  const payload = {
-    column_id: data.column_id,
-    student_id: data.student_id,
-    score: scoreValue,
-    feedback: data.feedback ?? null,
-    graded_by: data.graded_by || (await supabase.auth.getUser()).data.user?.id,
-    graded_at: new Date().toISOString(),
-  }
-
-  if (!payload.graded_by) {
-    return { success: false, error: "User session is required." }
-  }
-
-  const { data: existing, error: fetchError } = await supabase
-    .from("grade_entries")
-    .select("id")
-    .eq("column_id", data.column_id)
-    .eq("student_id", data.student_id)
-    .maybeSingle()
-
-  if (fetchError) {
-    if (isMissingTableError(fetchError)) {
-      return { success: false, error: "Gradebook tables have not been created in the database yet." }
-    }
-    console.error("Error looking up grade entry:", fetchError)
-    return { success: false, error: fetchError.message }
-  }
-
-  let result
-  if (existing?.id) {
-    result = await supabase
-      .from("grade_entries")
-      .update({
-        score: scoreValue,
-        feedback: payload.feedback,
-        graded_by: payload.graded_by,
-        graded_at: payload.graded_at,
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", existing.id)
-  } else {
-    result = await supabase.from("grade_entries").insert({ ...payload, updated_at: new Date().toISOString() })
-  }
-
-  if (result.error) {
-    if (isMissingTableError(result.error)) {
-      return { success: false, error: "Gradebook tables have not been created in the database yet." }
-    }
-    console.error("Error saving grade entry:", result.error)
-    return { success: false, error: result.error.message }
-  }
-
-  if (data.subject_id) {
-    revalidatePath(`/dashboard/faculty/subjects/${data.subject_id}`)
-    revalidatePath(`/dashboard/student/subjects/${data.subject_id}`)
-    revalidatePath(`/dashboard/student/report-card`)
-  }
-
   return { success: true }
 }
 

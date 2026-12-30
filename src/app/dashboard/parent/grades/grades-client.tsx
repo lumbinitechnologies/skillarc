@@ -31,7 +31,7 @@ interface ChildWithGrades {
   semester: number | null
   records: GradeRecord[]
   subjectSummaries: SubjectSummary[]
-  cgpa: string | null
+  average: string | null
 }
 
 const container = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.07 } } }
@@ -84,7 +84,7 @@ export default function ParentGradesClient({
         icon={<Award className="h-5 w-5" />}
         eyebrow="Parent Portal"
         title="Grades & Report"
-        subtitle="View grades and performance across all subjects."
+        subtitle="Published results across subjects. Grade bands are estimates for tracking progress."
         actions={
           students.length > 1 ? (
             <select
@@ -114,12 +114,12 @@ export default function ParentGradesClient({
                 <p className="text-sm font-bold text-slate-900">{child.name}</p>
                 <p className="text-[11px] text-slate-400">{child.relationship} · {child.programName} · Sem {child.semester ?? "—"}</p>
               </div>
-              {child.cgpa && (
+              {child.average && (
                 <div className="flex items-center gap-2 rounded-xl bg-[var(--primary)]/8 border border-[var(--primary)]/15 px-4 py-2">
                   <TrendingUp className="h-4 w-4 text-[var(--primary)]" />
                   <div>
                     <p className="text-[10px] font-black uppercase tracking-wider text-[var(--primary)]">Avg Score</p>
-                    <p className="text-lg font-black text-slate-900 font-['Space_Grotesk'] leading-none">{child.cgpa}%</p>
+                    <p className="text-lg font-black text-slate-900 font-['Space_Grotesk'] leading-none">{child.average}%</p>
                   </div>
                 </div>
               )}
@@ -148,7 +148,7 @@ export default function ParentGradesClient({
                             <div className="flex items-center justify-between gap-3">
                               <div>
                                 <p className="text-sm font-bold text-slate-900">{sub.name}</p>
-                                <p className="text-[11px] text-slate-400 mt-0.5">{sub.code} · {sub.grades.length} assignment{sub.grades.length !== 1 ? "s" : ""} graded</p>
+                                <p className="text-[11px] text-slate-400 mt-0.5">{sub.code} · {sub.grades.length} published result{sub.grades.length !== 1 ? "s" : ""}</p>
                               </div>
                               <div className="flex items-center gap-3 shrink-0">
                                 {sub.avg !== null && (

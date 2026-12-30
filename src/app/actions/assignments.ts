@@ -13,18 +13,6 @@ import { canManageAcademicSubject, getActiveActorProfile, getManagedAssignment }
 import { parsePrivateStoragePath } from "@/lib/private-storage"
 import { assignmentDeadline, parseExplicitInstant } from "@/lib/assignment-deadline"
 
-function parseCorrectAnswers(value: unknown): Array<{ answer: number }> | null {
-  if (!Array.isArray(value)) return null
-  const answers: Array<{ answer: number }> = []
-  for (const item of value) {
-    if (!item || typeof item !== "object" || Array.isArray(item)) return null
-    const answer = (item as Record<string, unknown>).answer
-    if (typeof answer !== "number" || !Number.isInteger(answer)) return null
-    answers.push({ answer })
-  }
-  return answers
-}
-
 export async function createAssignmentAction(data: {
   subject_id: string
   faculty_id: string
@@ -224,100 +212,13 @@ export async function updateAssignmentAction(
     updateData.files = Array.from(new Set(data.files))
   }
 
-  // If max_score or questions are being updated, fetch current assignment to check for changes
-  let oldAssignmentData: { type: string; max_score: number; questions: Array<{ answer: number }> | null } | null = null
-  let oldMaxScore: number | null = null
-
-  if (currentAss) {
-    oldAssignmentData = {
-      type: currentAss.type ?? "",
-      max_score: currentAss.max_score ?? 0,
-      questions: parseCorrectAnswers(currentAss.questions),
-    }
-    if (currentAss.max_score) oldMaxScore = Number(currentAss.max_score)
-  }
-
-  const { error } = await supabase
-    .from("assignments")
-    .update(updateData)
-    .eq("id", id)
-
-  if (error) {
-    console.error("Error updating assignment:", error)
-    return { success: false, error: error.message }
-  }
-
-  // If this is a Quiz and questions or max_score were updated, auto-regrade all submitted student answers (QUIZ-024)
-  const isQuiz = (data.type === "Quiz") || (oldAssignmentData?.type === "Quiz")
-  if (isQuiz && (data.questions !== undefined || data.max_score !== undefined)) {
-    try {
-      const activeQuestions = data.questions || oldAssignmentData?.questions || []
-      const activeMaxScore = data.max_score !== undefined ? data.max_score : (oldAssignmentData?.max_score || 100)
-
-      if (Array.isArray(activeQuestions) && activeQuestions.length > 0) {
-        const admin = createSupabaseAdminClient()
-        const { data: quizSubs } = await admin
-          .from("submissions")
-          .select("id, quiz_answers")
-          .eq("assignment_id", id)
-
-        if (quizSubs && quizSubs.length > 0) {
-          for (const sub of quizSubs) {
-            if (sub.quiz_answers && Array.isArray(sub.quiz_answers)) {
-              let correct = 0
-              sub.quiz_answers.forEach((ans: number, idx: number) => {
-                if (ans === activeQuestions[idx]?.answer) correct++
-              })
-              const regradedScore = Number(((correct / activeQuestions.length) * activeMaxScore).toFixed(1))
-              await admin
-                .from("submissions")
-                .update({
-                  grade: regradedScore,
-                  status: "graded",
-                  feedback: `Auto-graded Quiz: ${correct}/${activeQuestions.length} correct (${regradedScore}/${activeMaxScore} Marks).`,
-                })
-                .eq("id", sub.id)
-            }
-          }
-        }
-      }
-    } catch (regradeErr) {
-      console.error("Failed to auto-regrade quiz submissions after quiz update:", regradeErr)
-    }
-  } else if (
-    oldMaxScore !== null &&
-    data.max_score !== undefined &&
-    oldMaxScore > 0 &&
-    data.max_score > 0 &&
-    oldMaxScore !== data.max_score
-  ) {
-    // If max_score was updated and changed for non-quiz, proportionally rescale all existing graded submissions (ASG-074)
-    try {
-      const admin = createSupabaseAdminClient()
-      const { data: gradedSubs } = await admin
-        .from("submissions")
-        .select("id, grade")
-        .eq("assignment_id", id)
-        .not("grade", "is", null)
-
-      if (gradedSubs && gradedSubs.length > 0) {
-        const newMax = data.max_score
-        for (const sub of gradedSubs) {
-          if (sub.grade !== null && typeof sub.grade === "number") {
-            const scaled = (sub.grade / oldMaxScore) * newMax
-            const roundedGrade = Number((Math.round(scaled * 10) / 10).toFixed(1))
-            const finalGrade = Math.min(newMax, Math.max(0, roundedGrade))
-
-            await admin
-              .from("submissions")
-              .update({ grade: finalGrade })
-              .eq("id", sub.id)
-          }
-        }
-      }
-    } catch (scaleErr) {
-      console.error("Failed to rescale existing submissions for updated max_score:", scaleErr)
-    }
+  // A change of scale or answer key must never silently regrade submitted work.
+  const { data: updated, error } = await supabase.from("assignments")
+    .update(updateData).eq("id",id).eq("subject_id",subjectId).select("id").maybeSingle()
+  if (error || !updated) {
+    return {success:false,error:error?.code === "23514"
+      ? "Submitted answers protect this assessment. Keep the original questions, scale and sections."
+      : "Unable to update this assignment. Check its details and your teaching assignment."}
   }
 
   await syncAssignmentKnowledge(createSupabaseAdminClient(), id)
@@ -353,78 +254,8 @@ export async function deleteAssignmentAction(id: string, subjectId: string) {
   return { success: true }
 }
 
-export async function gradeSubmissionAction(
-  submissionId: string,
-  grade: number,
-  feedback: string,
-  subjectId: string
-) {
-  const supabase = await createSupabaseServerClient()
-  const { data: { user } } = await supabase.auth.getUser()
-  if (!user) return { success: false, error: "Please sign in again before grading." }
-
-  // Retrieve submission, assignment details, and student user ID
-  const { data: sub } = await supabase
-    .from("submissions")
-    .select("student_id, assignment_id, assignments(title, max_score)")
-    .eq("id", submissionId)
-    .single()
-
-  if (!sub || !await getManagedAssignment(sub.assignment_id, user.id, subjectId)) {
-    return { success: false, error: "You are not assigned to grade this course submission." }
-  }
-
-  const profile = await getActiveActorProfile(user.id)
-  const maximumScore = Number((Array.isArray(sub.assignments) ? sub.assignments[0] : sub.assignments)?.max_score ?? 0)
-  if (!profile || !Number.isFinite(grade) || grade < 0 || grade > maximumScore) {
-    return { success: false, error: "Enter a valid grade within the assignment score range." }
-  }
-
-  const { error } = await createSupabaseAdminClient()
-    .from("submissions")
-    .update({
-      grade,
-      feedback,
-      status: "graded",
-    })
-    .eq("id", submissionId)
-
-  if (error) {
-    console.error("Error grading submission:", error)
-    return { success: false, error: error.message }
-  }
-
-  // Insert notification for the student
-  if (sub) {
-    try {
-      const { data: student } = await supabase
-        .from("students")
-        .select("id")
-        .eq("id", sub.student_id)
-        .single()
-
-      if (student?.id) {
-        const assignmentTitle = (Array.isArray(sub.assignments) ? sub.assignments[0] : sub.assignments)?.title || "Assignment"
-        const maxScore = (Array.isArray(sub.assignments) ? sub.assignments[0] : sub.assignments)?.max_score || 100
-        await dispatchNotification({
-          userId: student.id,
-          category: "grading",
-          title: "📝 Assignment Graded",
-          message: `Your submission for "${assignmentTitle}" has been graded: ${grade}/${maxScore}.`,
-          link: `/dashboard/student/subjects/${subjectId}`,
-        })
-      }
-    } catch (notifErr) {
-      console.error("Failed to dispatch grade notification:", notifErr)
-    }
-  }
-
-  revalidatePath(`/dashboard/faculty/subjects/${subjectId}`)
-  revalidatePath(`/dashboard/student/subjects/${subjectId}`)
-  return { success: true }
-}
-
 export async function submitAssignmentAction(data: {
+  revision?: number
   assignment_id: string
   student_id: string
   file_url: string | null
@@ -488,115 +319,26 @@ export async function submitAssignmentAction(data: {
     return { success: false, error: "Quiz answers are not accepted for this assignment." }
   }
 
-  let quizQuestions: unknown[] | null = null
-  let quizMaximumScore: number | null = null
-  if (assignment.type === "Quiz") {
-    const { data: securedQuiz, error: quizError } = await createSupabaseAdminClient()
-      .from("assignments")
-      .select("questions, max_score")
-      .eq("id", assignment.id)
-      .maybeSingle()
-    const questions: unknown[] = Array.isArray(securedQuiz?.questions) ? securedQuiz.questions : []
-    const answers: unknown[] = Array.isArray(data.quiz_answers) ? data.quiz_answers : []
-    const validQuestions = questions.length > 0 && questions.every((question) => {
-      if (!question || typeof question !== "object" || Array.isArray(question)) return false
-      const record = question as Record<string, unknown>
-      return typeof record.q === "string" && typeof record.answer === "number"
-        && Number.isInteger(record.answer) && Array.isArray(record.options)
-        && record.options.every((option) => typeof option === "string")
-    })
-    const validAnswers = answers.length === questions.length && answers.every((answer, index) => {
-      if (typeof answer !== "number" || !Number.isInteger(answer)) return false
-      const question = questions[index] as Record<string, unknown> | undefined
-      const options = question?.options
-      return answer === -1 || (Array.isArray(options) && answer >= 0 && answer < options.length)
-    })
-    if (quizError || !validQuestions || !validAnswers) {
-      return { success: false, error: "Quiz answers could not be validated safely." }
+  const { data: saved, error } = await supabase.rpc("submit_coursework",{
+    p_assignment:assignment.id,
+    p_subject:assignment.subject_id,
+    p_revision:data.revision ?? 0,
+    p_content:data.code_content,
+    p_language:data.language,
+    p_file:data.file_url,
+    p_answers:data.quiz_answers,
+  })
+  if (error || !saved?.id) {
+    if (error?.code === "40001" || error?.code === "23505") {
+      return {success:false,error:"This submission changed. Reload and review the latest version."}
     }
-    quizQuestions = questions as unknown as QuizQuestion[]
-    quizMaximumScore = Number(securedQuiz?.max_score ?? 0)
-  }
-
-  // Accept only student-authored work fields. Grade, feedback, and status are
-  // derived on the server or left pending; never trust client-supplied results.
-  const { data: existing } = await supabase
-    .from("submissions")
-    .select("id")
-    .eq("assignment_id", data.assignment_id)
-    .eq("student_id", data.student_id)
-    .maybeSingle()
-
-  let submissionId = existing?.id
-  let error
-  if (existing) {
-    const { data: updated, error: updateError } = await supabase
-      .from("submissions")
-      .update({
-        file_url: data.file_url,
-        quiz_answers: data.quiz_answers,
-        code_content: data.code_content,
-        language: data.language,
-        status: "pending",
-        submitted_at: new Date().toISOString(),
-      })
-      .eq("id", existing.id)
-      .select("id")
-      .maybeSingle()
-    error = updateError
-    submissionId = updated?.id
-  } else {
-    const { data: inserted, error: insertError } = await supabase
-      .from("submissions")
-      .insert({
-        assignment_id: data.assignment_id,
-        student_id: data.student_id,
-        file_url: data.file_url,
-        quiz_answers: data.quiz_answers,
-        code_content: data.code_content,
-        language: data.language,
-        status: "pending",
-        submitted_at: new Date().toISOString(),
-      })
-      .select("id")
-      .single()
-    error = insertError
-    if (inserted?.id) submissionId = inserted.id
-  }
-
-  if (error) {
-    console.error("Error submitting assignment:", error)
-    return { success: false, error: error.message }
-  }
-
-  let grade: number | null = null
-  let status = "pending"
-  if (assignment.type === "Quiz") {
-    const questions = quizQuestions ?? []
-    const answers = Array.isArray(data.quiz_answers) ? data.quiz_answers : []
-    if (!submissionId) {
-      return { success: false, error: "The quiz could not be saved safely. Contact your instructor." }
+    if (error?.message === "Submissions are closed") {
+      return {success:false,error:"Submissions are closed for this assignment."}
     }
-
-    let correctCount = 0
-    questions.forEach((question, index) => {
-      const record = question as Record<string, unknown>
-      if (answers[index] === record.answer) correctCount += 1
-    })
-    const maxScore = quizMaximumScore ?? 0
-    grade = maxScore > 0 ? Number(((correctCount / questions.length) * maxScore).toFixed(1)) : null
-    status = "graded"
-    const feedback = `Auto-graded quiz: ${correctCount}/${questions.length} correct.`
-    const { error: gradeError } = await createSupabaseAdminClient()
-      .from("submissions")
-      .update({ grade, feedback, status })
-      .eq("id", submissionId)
-      .eq("student_id", user.id)
-
-    if (gradeError) {
-      console.error("Failed to store server-calculated quiz grade:", gradeError)
-      return { success: false, error: "Your quiz was submitted but the score could not be saved. Contact your instructor." }
+    if (error?.message === "No new eligible work") {
+      return {success:false,error:"Change your answer or attachment before resubmitting."}
     }
+    return {success:false,error:"Could not submit. Check your answers, attachment and access, then retry."}
   }
 
   // Insert notification for the faculty member
@@ -637,7 +379,12 @@ export async function submitAssignmentAction(data: {
 
   revalidatePath(`/dashboard/faculty/subjects/${data.subject_id}`)
   revalidatePath(`/dashboard/student/subjects/${data.subject_id}`)
-  return { success: true, submissionId, grade, status }
+  return {
+    success:true, submissionId:saved.id as string, revision:saved.revision as number,
+    publishedRevision:saved.published_revision as number|null,
+    grade:saved.grade as number|null, status:saved.status as string,
+    feedback:saved.feedback as string|null, submittedAt:saved.submitted_at as string,
+  }
 }
 
 // ---------------------------------------------------------------------------

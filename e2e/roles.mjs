@@ -7,19 +7,8 @@ export const test = base.extend({
   },
 });
 export async function signIn(page, name, destination) {
-  // Firefox can cancel the next document navigation during a Next client
-  // transition. Authenticate in a sibling tab with the same isolated cookies.
-  if (destination && page.context().browser()?.browserType().name() === 'firefox') {
-    const tab = await page.context().newPage();
-    try {
-      await authenticate(tab, name);
-      await page.goto(destination);
-      await expect(page.getByRole('button', { name: /Log out/ }).first()).toBeVisible();
-    } finally {
-      await tab.close();
-    }
-    return;
-  }
+  // Keep the authenticated session in the page's own isolated context.
+  // A context created by browser.newPage() cannot open sibling tabs.
   await authenticate(page, name);
   if (destination) await page.goto(destination);
 }

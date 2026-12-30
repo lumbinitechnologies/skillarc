@@ -130,7 +130,7 @@ export default async function StudentSubjectDetailPage({ params }: PageProps) {
 
   // 4. Fetch Student's Submissions for these assignments
   const { data: submissions = [] } = assignmentIds.length
-    ? await adminClient
+    ? await sessionClient
         .from("submissions")
         .select("*")
         .eq("student_id", context.id)
@@ -248,7 +248,7 @@ export default async function StudentSubjectDetailPage({ params }: PageProps) {
   let gradeEntries = []
 
   try {
-    const { data: columns, error: columnsError } = await adminClient
+    const { data: columns, error: columnsError } = await sessionClient
       .from("grade_columns")
       .select("*")
       .eq("subject_id", subjectId)
@@ -259,7 +259,7 @@ export default async function StudentSubjectDetailPage({ params }: PageProps) {
       gradeColumns = columns
       const columnIds = columns.map((column) => column.id)
 
-      const { data: entries, error: entriesError } = await adminClient
+      const { data: entries, error: entriesError } = await sessionClient
         .from("grade_entries")
         .select("*")
         .eq("student_id", context.id)

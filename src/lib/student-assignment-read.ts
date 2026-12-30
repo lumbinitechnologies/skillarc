@@ -7,7 +7,7 @@ import { toStudentAssignmentView } from "@/lib/student-assignment-view"
 const STUDENT_ASSIGNMENT_COLUMNS =
   "id, subject_id, faculty_id, title, description, due_date, created_at, updated_at, type, max_score, language, section_ids, files"
 const STUDENT_SUBMISSION_COLUMNS =
-  "id, assignment_id, student_id, file_url, quiz_answers, code_content, language, grade, feedback, status, submitted_at"
+  "id, assignment_id, student_id, file_url, quiz_answers, code_content, language, grade, feedback, status, submitted_at, revision, published_revision"
 
 export async function loadStudentAssignment(
   assignmentId: string,
@@ -36,16 +36,15 @@ export async function loadStudentAssignment(
   const { data: assignment, error: assignmentError } = await assignmentQuery.maybeSingle()
   if (assignmentError || !assignment) return null
 
-  let questions: unknown = null
-  if (assignment.type === "Quiz") {
-    const { data: quiz, error: quizError } = await createSupabaseAdminClient()
-      .from("assignments")
-      .select("questions")
-      .eq("id", assignment.id)
-      .maybeSingle()
-    if (quizError || !quiz) return null
-    questions = quiz.questions
-  }
+  // Use the canonical timestamp only for the assignment authorized above.
+  const source = createSupabaseAdminClient().from("assignments")
+  const query = assignment.type === "Quiz" ? source.select("due_at,questions") : source.select("due_at")
+  const {data:secured,error:detailsError} = await query
+    .eq("id",assignment.id)
+    .eq("subject_id",assignment.subject_id)
+    .maybeSingle()
+  if (detailsError || !secured) return null
+  const questions = "questions" in secured ? secured.questions : null
 
   const { data: submission, error: submissionError } = await supabase
     .from("submissions")
@@ -61,6 +60,7 @@ export async function loadStudentAssignment(
     subjectId: assignment.subject_id || "",
     assignment: toStudentAssignmentView({
       ...assignment,
+      due_date: secured.due_at ?? assignment.due_date,
       questions,
       test_cases: null,
     }),

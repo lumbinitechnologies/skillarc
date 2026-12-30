@@ -10,6 +10,7 @@ import {
   getGradeColumnsBySubjectAction,
   getGradeEntriesBySubjectAction,
 } from "@/app/actions/gradebook"
+import { authorizedResults } from "@/app/actions/results"
 import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 import { canManageAcademicSubject } from "@/lib/assignment-authorization"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
@@ -45,7 +46,7 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
     redirect("/dashboard/faculty/subjects")
   }
 
-  if (!await canManageAcademicSubject(context.id, subjectId)) {
+  if (context.isImpersonating || !await canManageAcademicSubject(context.id, subjectId)) {
     redirect("/dashboard/faculty/subjects")
   }
 
@@ -151,8 +152,11 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
   const projects = await getProjectsBySubjectAction(subjectId)
 
   // 8. Fetch custom gradebook columns and entries
-  const gradeColumns = await getGradeColumnsBySubjectAction(subjectId)
-  const gradeEntries = await getGradeEntriesBySubjectAction(subjectId)
+  const [gradeColumns, gradeEntries, resultEvents] = await Promise.all([
+    getGradeColumnsBySubjectAction(subjectId),
+    getGradeEntriesBySubjectAction(subjectId),
+    authorizedResults(subjectId),
+  ])
 
   return (
     <FacultySubjectDetailClient
@@ -170,6 +174,7 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
       videoEnabled={context.features.includes("video_call") && classroomSections.length > 0 && !context.isImpersonating}
       meetings={meetings ?? []}
       projects={projects ?? []}
+      resultEvents={resultEvents}
       gradeColumns={gradeColumns}
       gradeEntries={gradeEntries}
     />

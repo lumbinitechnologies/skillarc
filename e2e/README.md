@@ -33,10 +33,27 @@ For new behavior update `e2e/scenarios.json`, start the test title with its uniq
 ## Scope and limitations
 
 - The local academic generator uses the run date, two anchored weeks, three organizations and active, empty and withdrawn relationships. Sydney enables multiweek scheduling. The local overlay enables billing, placements, admissions and report cards in India. Navigation visibility and server authorization are distinct checks. Two campuses have separate read-only invoices, upcoming events and opening details. These tests make no payment, application to an employer or external registration. The India parent is linked to the active student. A second parent has no links. A third has two linked children. The independent Languages department has a student in a separate program. Browser-only roles and links are not installed by the hosted generator.
-- For a Firefox smoke run use `npx playwright install firefox` and `npm run test:website -- --browser firefox -g 'STU-01|FAC-03|PAR-04|SES-01|PUB-01|visitor-public-site-navigation|student-attendance-calculator|parent-results'`. For direct destinations Firefox uses a sibling tab for password sign-in and the same isolated browser context for its session. Keep failure screenshots private.
-- HOD-01 and PH-01 establish only campus scope. A separate test checks the HOD roster against the other department. Program isolation requires an authoritative assignment to a program. The static parent grid does not verify selection on a multiweek campus. The grade checks cover existing graded feedback and a grade column. Publication and withdrawal of results remain separate gaps. No real payment, email, meeting or AI provider is needed.
+- For a Firefox smoke run use `npx playwright install firefox` and `npm run test:website -- --browser firefox -g 'STU-01|FAC-03|PAR-04|SES-01|PUB-01|visitor-public-site-navigation|student-attendance-calculator|parent-results'`. Use the same signed-in page for direct destinations, including pages created for another role in an independent browser context. Keep failure screenshots private.
+- HOD-01 and PH-01 establish campus scope. Use the separate department and program isolation checks for restrictions within a campus, including assignment and revocation. Test each role in a real session. Impersonation cannot establish the underlying database permissions.
+- The generated fixtures cover pre-existing graded examples. The classroom overlay adds two sections, faculty, a linked parent, students, submitted files and separate versions for release checks. Keep real payment, email, meeting and AI providers disconnected.
 - LEV-01 requires an actual saved advisor decision. It must fail if the database leaves the request pending. Do not grant broader permissions or substitute a service-role write to make it pass.
 - Hosted verification requires review and an identified staging deployment, a separately approved synthetic target, repeatable identities, safe cleanup and evidence for each role. This runner is local only.
+
+## Coursework and publication
+
+The [revision checks](revisions.spec.mjs) change an answer while an instructor is reviewing it. Verify that the outdated review is rejected, the original and current files remain available to the assigned instructor and revocation invalidates an outstanding link. The [publication checks](releases.spec.mjs) keep drafts separate from the release seen by students and their families. Reporting uses published marks only. It gives no authority to change a transcript or mandate a retake.
+
+Run the commands below on a host with compatible Playwright libraries. Each invocation creates a fresh project. For additional coverage, omit the filter. Use one browser per run and preserve its report before starting another.
+
+```sh
+npx playwright install firefox webkit
+for browser in chromium firefox webkit
+do
+  npm run test:website -- --browser "$browser" -g 'faculty-create-assignment|QZ-01|ASG-01|quiz-private-release|faculty-review-submissions|submission-file-history'
+done
+```
+
+Management review is still needed for historical records that lack a release event, grade bands and academic sign-off. The [assessment migration](../supabase/migrations/20261230205502_assessment_history.sql) leaves existing grades intact. [SQL tests](../supabase/tests/assessment_history.sql) exercise the new state transitions in a disposable database.
 
 ## Interpreting a run
 

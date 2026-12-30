@@ -51,7 +51,7 @@ test('ASG-01 private assignment submission and grading', async ({ page, login, b
     expect((await file.body()).equals(work)).toBe(true);
     expect((await teacher.request.get(url.href,{maxRedirects:0})).status()).toBe(404);
     const score = teacher.getByPlaceholder('Score', { exact: true });
-    const save = teacher.getByRole('button', { name: 'Save Grade' });
+    const save = teacher.getByRole('button', { name: 'Save draft' });
     await score.fill('101');
     await save.click();
     await expect(teacher.getByText(/valid score between 0 and 100/)).toBeVisible();
@@ -59,6 +59,11 @@ test('ASG-01 private assignment submission and grading', async ({ page, login, b
     await teacher.getByPlaceholder(/evaluation remarks/).fill('Synthetic queue feedback');
     await save.click();
     await expect(teacher.getByRole('button', { name: 'Graded (1)' })).toBeVisible();
+    await page.reload();
+    await expect(page.getByText(/Synthetic queue feedback|Graded \(87/)).toHaveCount(0);
+    await teacher.getByRole('button', { name: 'Graded (1)' }).click();
+    await teacher.getByRole('button', { name: 'Publish result', exact:true }).click();
+    await expect(teacher.getByRole('button',{name:'Unpublish result'})).toBeVisible();
     await page.reload();
     await expect(page.getByText(/Synthetic queue feedback/).first()).toBeVisible();
     await expect(page.getByText(/Graded \(87\/100\)/).first()).toBeVisible();
