@@ -1,8 +1,9 @@
 name: review-policy
 
 on:
-  pull_request_target:
-    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_run:
+    workflows: [Ready PR notification]
+    types: [completed]
   pull_request_review:
     types: [submitted, dismissed]
 
@@ -14,12 +15,26 @@ permissions:
 
 jobs:
   evaluate:
+    if: >-
+      vars.REVIEW_POLICY_PAUSED != 'true' &&
+      ((github.event_name == 'pull_request_review' &&
+        github.event.pull_request.draft == false &&
+        (github.event.pull_request.base.ref == 'staging' || github.event.pull_request.base.ref == 'main')) ||
+       (github.event_name == 'workflow_run' &&
+        github.event.workflow_run.event == 'pull_request' &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.display_title == 'Ready for policy evaluation' &&
+        github.event.workflow_run.pull_requests[0].number != null))
+    concurrency:
+      group: review-policy-${{ github.event.pull_request.number || github.event.workflow_run.pull_requests[0].number }}
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
-      # Always check out protected base code; never execute the fork's code with this token.
+      # workflow_run uses the default branch SHA. Reviews use the protected
+      # target SHA. Never run the PR head or consume an artifact from it.
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
@@ -27,5 +42,4 @@ jobs:
       - run: node scripts/ci/review-policy.mjs
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_EVENT_PATH: ${{ github.event_path }}
+          REVIEW_POLICY_PAUSED: ${{ vars.REVIEW_POLICY_PAUSED }}

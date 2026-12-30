@@ -23,3 +23,11 @@ GitHub Projects is the sole active tracker. Use the issue for agreed behavior an
 - Branch urgent fixes from `main` as `keane-hotfix-<issue>-<description>` under the current policy. Apply the same checks and review, then immediately open a reviewed merge back to `staging`.
 - Trusted review workflows run protected base code and never execute PR scripts with write tokens. Dependabot may skip the linked issue for manifest, lockfile or workflow action-version changes that receive Keane's latest-head approval.
 - Follow [database delivery](docs/DATABASE_DELIVERY.md) for migration and activation gates, including [issue #67](https://github.com/lumbinitechnologies/skillarc/issues/67). Preserve applied baseline SQL. Keep automatic history repair, hosted resets and production seeds out of the delivery workflow. Use the approved database parent, isolated staging/PR branches and hosting targets in the delivery configuration.
+
+### Website review automation
+
+Draft PRs do not evaluate or publish a review status. GitHub may show skipped jobs. On ready PRs, the notification workflow has no permissions. Its completion signals the default-branch publisher, which checks the live PR and reviews. Review submissions and dismissals also refresh the decision using the protected base revision. Never run PR code or use PR artifacts in the publisher.
+
+The repository Actions variable `REVIEW_POLICY_PAUSED=true` pauses evaluation. Use only while there are no outstanding successful statuses on active PR heads. A pause does not erase earlier statuses or waive any approval. Never merge during a pause. Keep `governance/review-policy` required on both branches. To resume with authorization, enable the workflow if manually disabled and set the variable to `false`. Refresh every outstanding ready PR by requesting a fresh independent review, then verify the status on its current commit. If the notification has no unique associated PR, no status is published from it. The review event remains available.
+
+For the initial rollout, the previous workflow cannot read the variable. Restore that workflow before requesting independent review of the repair. The new notification publisher requires the reviewed workflow on the default branch. Verify both target branches through the normal promotion process. Never use a manually posted success status to bootstrap the change.
