@@ -69,7 +69,7 @@ const AVAILABLE_FEATURES = [
   { id: "admissions_workflow", label: "Formal Admissions Lifecycle", desc: "Enables admissions registry portal with student applications, verifications, offer letters, and enrollment." },
   { id: "multi_week_timetable", label: "Multi-Week Timetable Planning", desc: "Enables date-ranged multi-week timetable builder allowing custom schedules per academic week." },
   { id: "plagiarism", label: "Plagiarism Verification", desc: "Checks student submissions against classmates solutions using fuzzy matching ratio engine." },
-  { id: "billing", label: "Billing & Online Payments", desc: "Enables dynamic tuition installment plan creation, online UPI/card fee payment modal, and printable invoices." },
+  { id: "billing", label: "Billing & Statements", desc: "Create installment plans, record verified transfers and print invoices. Online payments are unavailable." },
   { id: "placements", label: "Placements Portal", desc: "Recruitment drives, student job application flows, and corporate placement analytics desk." },
   { id: "video_call", label: "Virtual Class & Meetings", desc: "Integrates online classrooms, video calls, participant records, and direct session creation." },
   { id: "ai_evaluation", label: "AI Evaluation & Feedback", desc: "Automated AI grading engine assessing semantic similarity, concept coverage, and immediate feedback." },

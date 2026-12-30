@@ -129,6 +129,12 @@ export async function seed(directory, env, password) {
       },
     ]);
     assert.equal(invoices.error, null);
+    // A reconciled historical invoice has evidence of the amount received.
+    const settled=await admin.from('payments').upsert({
+      id:fixtureId(815),invoice_id:fixtureId(812),amount_paid:325,paid_at:'2025-01-31T09:15:00',
+      payment_method:'BANK_TRANSFER',reference_no:'SYN-SETTLED-325',
+    });
+    assert.equal(settled.error,null);
     const quiz = await admin
       .from('assignments')
       .update({

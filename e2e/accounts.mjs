@@ -1,5 +1,10 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['ledger-existing','STUDENT'],
+  ['ledger-household','PARENT'],
+  ['ledger-learner','STUDENT'],
+  ['ledger-family','PARENT'],
+  ['ledger-peer','STUDENT'],
   ['lab-tutor','FACULTY'],
   ['lab-second','FACULTY'],
   ['lab-reader','STUDENT'],

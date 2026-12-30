@@ -85,3 +85,19 @@ npm run test:website -- -g 'quiz-recovery|quiz-attempt-isolation|quiz-unanswered
 The comparison endpoint accepts a submission ID and revision. It does not accept raw answers or arbitrary locations. A reviewer needs an active teaching assignment for the student's section and the organization's `plagiarism` feature. Only other current submissions for this task and section are eligible. The result is a text similarity estimate for a reviewer. It has no effect on marks, publication or discipline. Feedback, identities and unverified files are excluded. Earlier unversioned records are retained without presenting them as current results.
 
 The provisional implementation limits a comparison to 100 responses. It uses up to 16,000 characters of readable text per response. The two character-level distance checks use the first 1,024 characters. Unsupported, unreadable or oversized files require manual review. No permission to send work outside the institution or automatically judge authorship is assumed. In the disposable runner only, the additional `ai_evaluation` feature permits a simulated acknowledgement with just the count of comparisons. An interrupted acknowledgement saves no score. No live model or credentials are needed.
+
+### Billing checks
+
+Run `npm run test:website -- -g 'billing-|BILL-04'` with the local runner.
+The synthetic staff use authenticated sessions to record bank transfers.
+The simulator accepts whole paise from the loopback fixture only. It does
+not use provider credentials, call a remote service or expose an application
+callback. The repeated simulated delivery is recorded through an authenticated
+test account. Refunds and voids stay in memory for the lifetime of the run.
+A refunded invoice with capture history is ineligible for simulated voiding.
+No refund or void role is enabled in the application.
+
+The transaction history and bank references are scoped to staff. Families
+and students see reconciled amounts for all their plans. If the historical
+status, receipts or plan totals disagree, stop further collection on the
+plan for manual reconciliation. Do not backfill an assumed payment.

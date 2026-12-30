@@ -1,5 +1,7 @@
 // An inert local provider substitute. It never evaluates submitted code,
 // contacts another service or records the student's answer.
+import { billingSimulation } from "./billing-simulator.mjs"
+
 const failures=new Set();
 const key=process.env.SKILLARC_SIMULATION_KEY;
 export async function simulate(req,send) {
@@ -17,6 +19,7 @@ export async function simulate(req,send) {
   }
   const kind=req.url.slice('/simulation/'.length);
   if(failures.delete(kind)) return send(503,{});
+  if(kind==='billing') return billingSimulation(data,send);
   if (kind==='comparison') {
     if (Object.keys(data).join()!=='count' || !Number.isSafeInteger(data.count) || data.count<1) {
       return send(400,{});
