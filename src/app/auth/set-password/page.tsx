@@ -47,7 +47,6 @@ export default function SetPasswordPage() {
       }
 
       if (emailFromQuery && sessionEmail && sessionEmail.toLowerCase() !== emailFromQuery.toLowerCase()) {
-        console.warn('Set-password page session mismatch', { inviteEmail: emailFromQuery, sessionEmail })
         setError('You are signed in as a different user than the invited email. Signing out and retrying…')
         setStatus('error')
         await supabase.auth.signOut()

@@ -51,7 +51,7 @@ export async function seed(directory, env, password) {
     assert.equal(marks.error, null);
     const flags = await admin
       .from('organizations')
-      .update({ features: ['billing', 'placements', 'report_cards', 'admissions_workflow', 'intake_cohorts', 'video_call'] })
+      .update({ features: ['direct_onboarding', 'billing', 'placements', 'report_cards', 'admissions_workflow', 'intake_cohorts', 'video_call'] })
       .eq('id', fixtureId(1))
       .select('id')
       .single();

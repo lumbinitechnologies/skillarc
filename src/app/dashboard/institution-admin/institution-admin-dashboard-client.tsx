@@ -26,6 +26,8 @@ import { useToast } from "@/components/ui/use-toast"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useTerms } from "@/lib/org-type-context"
 
+import { useDashboardSession } from "@/components/dashboard-session-provider"
+
 interface Institution { id: string; name: string; domain: string | null; organization_id?: string | null }
 interface Stats { 
   faculty: number
@@ -104,6 +106,7 @@ export default function InstitutionAdminDashboardClient({
   const { toast } = useToast()
   const t = useTerms()
 
+  const canOnboard = useDashboardSession()?.features.includes("direct_onboarding")
   const [isInviteOpen, setIsInviteOpen] = useState(false)
   const [inviteEmail, setInviteEmail] = useState("")
   const [inviteRole, setInviteRole] = useState<string>(ROLES.FACULTY)
@@ -143,7 +146,6 @@ export default function InstitutionAdminDashboardClient({
           email: inviteEmail,
           role: inviteRole,
           institutionId: institution.id,
-          organizationId: institution.organization_id, // Safe fallback
         }),
       })
 
@@ -810,7 +812,7 @@ export default function InstitutionAdminDashboardClient({
           <DialogHeader className="border-b border-slate-100 pb-4 mb-4">
             <DialogTitle className="text-sm font-bold text-slate-900">Invite New Member</DialogTitle>
             <DialogDescription className="text-xs text-slate-500 mt-1">
-              Invite a student, faculty member, HOD, or program head to join your workspace.
+              Invite a member to join your institution.
             </DialogDescription>
           </DialogHeader>
 
@@ -826,8 +828,9 @@ export default function InstitutionAdminDashboardClient({
               </div>
             )}
             <div>
-              <label className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Email Address</label>
+              <label htmlFor="invite-email" className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Email Address</label>
               <input
+                id="invite-email"
                 value={inviteEmail}
                 type="email"
                 onChange={(e) => setInviteEmail(e.target.value)}
@@ -836,14 +839,15 @@ export default function InstitutionAdminDashboardClient({
               />
             </div>
             <div>
-              <label className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Select Role</label>
+              <label htmlFor="invite-role" className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Select Role</label>
               <select
+                id="invite-role"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value)}
                 className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white"
               >
                 <option value={ROLES.FACULTY}>Faculty</option>
-                <option value={ROLES.STUDENT}>Student</option>
+                {canOnboard && <option value={ROLES.STUDENT}>Student</option>}
                 <option value={ROLES.HOD}>Head of {t.department}</option>
                 <option value={ROLES.PROGRAM_HEAD}>Program Head</option>
               </select>

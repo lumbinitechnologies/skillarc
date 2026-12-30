@@ -41,7 +41,6 @@ export function CreateParentDialog({
   const [formData, setFormData] = useState<CreateParentInput | UpdateParentInput>({
     name: parent?.name || "",
     email: parent?.email || "",
-    password: "",
     institution_id: parent?.institution_id || "",
     organization_id: parent?.organization_id || null,
   })
@@ -60,7 +59,6 @@ export function CreateParentDialog({
     setFormData({
       name: parent?.name || "",
       email: parent?.email || "",
-      password: "",
       institution_id: parent?.institution_id || "",
       organization_id: parent?.organization_id || null,
     })
@@ -171,7 +169,6 @@ export function CreateParentDialog({
       setFormData({
         name: "",
         email: "",
-        password: "",
         institution_id: "",
         organization_id: null,
       })
@@ -225,18 +222,7 @@ export function CreateParentDialog({
           )}
 
           {!parent && (
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <Input
-                id="password"
-                type="password"
-                placeholder="Optional temporary password"
-                value={"password" in formData ? formData.password || "" : ""}
-                onChange={(e) =>
-                  setFormData({ ...formData, password: e.target.value })
-                }
-              />
-            </div>
+            <p className="text-sm text-slate-600">The guardian will receive a private invitation to set up their password.</p>
           )}
 
           {parent && (

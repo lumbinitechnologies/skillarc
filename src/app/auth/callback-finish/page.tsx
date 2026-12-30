@@ -25,7 +25,8 @@ export default function AuthCallbackFinishPage() {
     const authType = hashType || queryType
 
     const defaultNext = authType === 'recovery' ? '/auth/reset-password' : '/auth/set-password'
-    const nextPath = searchParams.get('next') || defaultNext
+    const target = searchParams.get('next')
+    const nextPath = target === '/auth/set-password' || target === '/auth/reset-password' ? target : defaultNext
     const callbackQuery = inviteEmail ? `?inviteEmail=${encodeURIComponent(inviteEmail)}` : ''
 
     const redirectTarget = () => {

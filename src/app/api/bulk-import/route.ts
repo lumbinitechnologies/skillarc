@@ -3,19 +3,13 @@ import { getCurrentUserContext } from "@/lib/user-context"
 import { importCatalog } from "@/modules/institutions/catalog-import"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { ROLES } from "@/constants/roles"
-import { inviteUser, resolveAppOrigin } from "@/lib/invite-user"
+import { importIdentities } from "@/modules/institutions/identity-import"
+import { hasInstitutionFeature } from "@/lib/institution-feature"
+import { resolveAppOrigin } from "@/lib/invite-user"
 
 function escapeLike(value: string): string {
   // Escape SQL LIKE wildcards so user input doesn't corrupt ilike patterns
   return value.replace(/%/g, "\\%").replace(/_/g, "\\_")
-}
-
-function toTitleCase(value: string) {
-  return value
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1).toLowerCase())
-    .join(" ")
 }
 
 export async function POST(request: NextRequest) {
@@ -46,243 +40,19 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: !result.failedRows, ...result })
     }
 
-    const origin = resolveAppOrigin(request.headers)
+    if (entity === "students" || entity === "faculty" || entity === "parents") {
+      if (entity === "students" && !(await hasInstitutionFeature(institution_id, "direct_onboarding", campus.organization_id))) {
+        return forbidden()
+      }
+      const result = await importIdentities({
+        db: admin, institutionId: institution_id, organizationId: campus.organization_id,
+        origin: resolveAppOrigin(request.headers),
+      }, entity, rows)
+      return NextResponse.json({ success: !result.failedRows, ...result })
+    }
+
     let createdCount = 0
-
-    // ─────────────────────────────────────────────────────────────
-    // 1. STUDENTS
-    // ─────────────────────────────────────────────────────────────
-    if (entity === "students") {
-      for (const row of rows) {
-        const email = String(row.email || "").trim()
-        const name = String(row.name || "").trim()
-        if (!email || !name) continue
-
-        try {
-          const inviteResult = await inviteUser({
-            email,
-            role: ROLES.STUDENT,
-            institutionId: institution_id,
-            organizationId: profile.organization_id,
-            origin,
-          })
-
-          const studentUserId = inviteResult?.userId
-          if (!studentUserId) continue
-
-          const sectionName = String(row.section_name || "").trim()
-          const programName = String(row.program_name || "").trim()
-          const semester = Number(row.semester || 1)
-
-          let sectionId: string | null = null
-          let programId: string | null = null
-
-          // 1. Resolve program (by name or associated department name)
-          if (programName) {
-            const { data: prog } = await admin
-              .from("programs")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .ilike("name", `%${programName}%`)
-              .limit(1)
-              .maybeSingle()
-            programId = prog?.id ?? null
-
-            if (!programId) {
-              const { data: deptProg } = await admin
-                .from("programs")
-                .select("id, departments!inner(name)")
-                .eq("institution_id", institution_id)
-                .ilike("departments.name", `%${programName}%`)
-                .limit(1)
-                .maybeSingle()
-              programId = deptProg?.id ?? null
-            }
-          }
-
-          // 2. Resolve section (scoped to program if known, avoiding name collisions)
-          if (sectionName) {
-            let sectionQuery = admin
-              .from("sections")
-              .select("id, program_id")
-              .eq("institution_id", institution_id)
-              .ilike("name", `%${sectionName}%`)
-
-            if (programId) {
-              sectionQuery = sectionQuery.eq("program_id", programId)
-            }
-
-            const { data: section } = await sectionQuery.limit(1).maybeSingle()
-            sectionId = section?.id ?? null
-            if (!programId && section?.program_id) {
-              programId = section.program_id
-            }
-          }
-
-          await admin.from("users").update({
-            name: toTitleCase(name),
-            role: ROLES.STUDENT,
-            institution_id: institution_id,
-            phone: row.phone || null,
-          }).eq("id", studentUserId)
-
-          await admin.from("students").upsert({
-            id: studentUserId,
-            institution_id: institution_id,
-            section_id: sectionId,
-            program_id: programId,
-            semester: Number.isFinite(semester) ? semester : null,
-            registration_number: row.registration_number || null,
-            admission_year: row.admission_year ? Number(row.admission_year) : null,
-            dob: row.dob || null,
-            gender: row.gender || null,
-          }, { onConflict: "id" })
-
-          // Create / Link parent if parent details provided in CSV
-          const parentEmail = String(row.parent_email || "").trim()
-          const parentName = String(row.parent_name || "").trim()
-          const parentPhone = String(row.parent_phone || "").trim()
-          const parentRelationship = String(row.parent_relationship || "").trim() || "Guardian"
-
-          if (parentEmail && parentName) {
-            const { data: existingParent } = await admin
-              .from("users")
-              .select("id")
-              .eq("email", parentEmail)
-              .eq("role", ROLES.PARENT)
-              .maybeSingle()
-
-            let parentUserId = existingParent?.id
-
-            if (!parentUserId) {
-              try {
-                const inviteResult = await inviteUser({
-                  email: parentEmail,
-                  role: ROLES.PARENT,
-                  institutionId: institution_id,
-                  organizationId: profile.organization_id || "",
-                  origin,
-                  name: toTitleCase(parentName),
-                })
-                parentUserId = inviteResult?.userId ?? undefined
-
-                if (parentUserId) {
-                  await admin.from("users").update({
-                    name: toTitleCase(parentName),
-                    phone: parentPhone || null,
-                  }).eq("id", parentUserId)
-                }
-              } catch (parentInviteError) {
-                console.error(`[bulk-import] Parent invite failed (${parentEmail}):`, parentInviteError)
-              }
-            }
-
-            if (parentUserId) {
-              const { data: existingRelation } = await admin
-                .from("parent_student_relations")
-                .select("id")
-                .eq("parent_id", parentUserId)
-                .eq("student_id", studentUserId)
-                .maybeSingle()
-
-              if (!existingRelation) {
-                await admin.from("parent_student_relations").insert({
-                  parent_id: parentUserId,
-                  student_id: studentUserId,
-                  relationship: parentRelationship,
-                })
-              }
-            }
-          }
-
-          createdCount += 1
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import student (${email}):`, rowError)
-        }
-      }
-
-    // ─────────────────────────────────────────────────────────────
-    // 2. FACULTY
-    // ─────────────────────────────────────────────────────────────
-    } else if (entity === "faculty") {
-      for (const row of rows) {
-        const email = String(row.email || "").trim()
-        const name = String(row.name || "").trim()
-        if (!email || !name) continue
-
-        try {
-          await inviteUser({
-            email,
-            role: ROLES.FACULTY,
-            institutionId: institution_id,
-            organizationId: profile.organization_id,
-            origin,
-          })
-
-          const departmentName = String(row.department_name || "").trim()
-          let departmentId: string | null = null
-          if (departmentName) {
-            const { data: department } = await admin
-              .from("departments")
-              .select("id")
-              .eq("institution_id", institution_id)
-              .ilike("name", `%${departmentName}%`)
-              .maybeSingle()
-            departmentId = department?.id ?? null
-          }
-
-          const rawRole = String(row.role || "").trim().toUpperCase()
-          const assignedRole = (rawRole === "HOD" || rawRole === "PROGRAM_HEAD") ? rawRole : ROLES.FACULTY
-
-          const { data: facultyUser } = await admin.from("users").update({
-            name: toTitleCase(name),
-            role: assignedRole,
-            institution_id: institution_id,
-            department_id: departmentId,
-            phone: row.phone || null,
-          }).eq("email", email).select("id").maybeSingle()
-
-          const employeeId = String(row.employee_id || "").trim()
-          if (employeeId && facultyUser?.id) {
-            await admin.from("staff").upsert({
-              id: facultyUser.id,
-              institution_id,
-              employee_id: employeeId,
-            }, { onConflict: "id" })
-          }
-
-          const isTt = String(row.is_timetable_builder || "").trim().toLowerCase()
-          if ((isTt === "true" || isTt === "1" || isTt === "yes") && facultyUser?.id) {
-            let { data: perm } = await admin
-              .from("permissions")
-              .select("id")
-              .eq("name", "timetable_builder")
-              .maybeSingle()
-            if (!perm) {
-              const { data: newPerm } = await admin
-                .from("permissions")
-                .insert({ name: "timetable_builder" })
-                .select("id")
-                .single()
-              perm = newPerm
-            }
-            if (perm?.id) {
-              await admin
-                .from("user_permissions")
-                .upsert({ user_id: facultyUser.id, permission_id: perm.id }, { onConflict: "user_id,permission_id" })
-            }
-          }
-
-          createdCount += 1
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import faculty row (${email}):`, rowError)
-        }
-      }
-
-    // ─────────────────────────────────────────────────────────────
-    // Faculty subject mappings
-    // ─────────────────────────────────────────────────────────────
-    } else if (entity === "faculty-subjects") {
+    if (entity === "faculty-subjects") {
       for (const row of rows) {
         const facultyEmail = String(row.faculty_email || row.email || "").trim()
         const facultyName = String(row.faculty_name || row.faculty || row.name || "").trim()
@@ -417,96 +187,6 @@ export async function POST(request: NextRequest) {
 
     // ─────────────────────────────────────────────────────────────
     // 5. PARENTS
-    // ─────────────────────────────────────────────────────────────
-    } else if (entity === "parents") {
-      for (const row of rows) {
-        const email = String(row.email || "").trim()
-        const name = String(row.name || "").trim()
-        if (!email || !name) continue
-
-        try {
-          let parentUserId: string | null = null
-
-          try {
-            const inviteRes = await inviteUser({
-              email,
-              role: ROLES.PARENT,
-              institutionId: institution_id,
-              organizationId: profile.organization_id,
-              origin,
-            })
-            parentUserId = inviteRes.userId
-          } catch (invErr) {
-            const { data: existingUser } = await admin
-              .from("users")
-              .select("id")
-              .eq("email", email)
-              .maybeSingle()
-            parentUserId = existingUser?.id ?? null
-          }
-
-          if (parentUserId) {
-            await admin.from("users").upsert({
-              id: parentUserId,
-              name: toTitleCase(name),
-              email,
-              role: ROLES.PARENT,
-              institution_id: institution_id,
-              organization_id: profile.organization_id,
-              phone: row.phone || null,
-            }, { onConflict: "id" })
-
-            // Link parent to student if student identifier is provided
-            const studentEmail = String(row.student_email || "").trim()
-            const studentRegNo = String(row.student_registration_number || "").trim()
-            const relationship = String(row.relationship || "").trim() || "Guardian"
-
-            if (studentEmail || studentRegNo) {
-              let studentId: string | null = null
-              if (studentEmail) {
-                const { data: stUser } = await admin
-                  .from("users")
-                  .select("id")
-                  .eq("email", studentEmail)
-                  .eq("role", ROLES.STUDENT)
-                  .maybeSingle()
-                studentId = stUser?.id ?? null
-              }
-              if (!studentId && studentRegNo) {
-                const { data: stRec } = await admin
-                  .from("students")
-                  .select("id")
-                  .eq("institution_id", institution_id)
-                  .ilike("registration_number", studentRegNo)
-                  .maybeSingle()
-                studentId = stRec?.id ?? null
-              }
-              if (studentId) {
-                const { data: existingRelation } = await admin
-                  .from("parent_student_relations")
-                  .select("id")
-                  .eq("parent_id", parentUserId)
-                  .eq("student_id", studentId)
-                  .maybeSingle()
-                if (!existingRelation) {
-                  await admin.from("parent_student_relations").insert({
-                    parent_id: parentUserId,
-                    student_id: studentId,
-                    relationship,
-                  })
-                }
-              }
-            }
-
-            createdCount += 1
-          }
-        } catch (rowError) {
-          console.error(`[bulk-import] Failed to import parent row (${email}):`, rowError)
-        }
-      }
-
-    // ─────────────────────────────────────────────────────────────
-    // 6. TIMETABLE
     // ─────────────────────────────────────────────────────────────
     } else if (entity === "timetable") {
       let failedRows = 0

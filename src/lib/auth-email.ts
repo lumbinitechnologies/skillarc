@@ -1,6 +1,11 @@
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { Resend } from "resend"
 
+function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+    .replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+}
+
 function getResendClient() {
   const key = process.env.RESEND_API_KEY || process.env.RESEND_KEY
   if (!key) return null
@@ -28,7 +33,6 @@ export async function sendInviteEmail(params: {
 }) {
   const resend = getResendClient()
   if (!resend) {
-    console.warn("⚠️ [AuthEmail] RESEND_API_KEY is not set. Cannot send invite email to:", params.to)
     return { success: false, error: "RESEND_API_KEY is not configured" }
   }
 
@@ -69,14 +73,14 @@ export async function sendInviteEmail(params: {
               </p>
               
               <p style="margin: 0 0 24px; font-size: 15px; line-height: 1.6; color: #4B5563;">
-                You have been invited to join <strong>${instName}</strong> on SkillArc as a <strong>${displayRole}</strong> member. To activate your account and access your dashboard, please set your password below:
+                You have been invited to join <strong>${escapeHtml(instName)}</strong> on SkillArc as a <strong>${escapeHtml(displayRole)}</strong> member. To activate your account and access your dashboard, please set your password below:
               </p>
               
               <!-- CTA Button -->
               <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 28px 0;">
                 <tr>
                   <td align="center">
-                    <a href="${params.actionLink}" target="_blank" style="display: inline-block; padding: 14px 32px; background-color: #E57D37; color: #FFFFFF; text-decoration: none; font-size: 15px; font-weight: 600; border-radius: 10px; box-shadow: 0 2px 4px rgba(229, 125, 55, 0.2);">
+                    <a href="${escapeHtml(params.actionLink)}" target="_blank" style="display: inline-block; padding: 14px 32px; background-color: #E57D37; color: #FFFFFF; text-decoration: none; font-size: 15px; font-weight: 600; border-radius: 10px; box-shadow: 0 2px 4px rgba(229, 125, 55, 0.2);">
                       Set Up Your Password &rarr;
                     </a>
                   </td>
@@ -87,7 +91,7 @@ export async function sendInviteEmail(params: {
                 If the button above does not work, copy and paste this link into your browser:
               </p>
               <p style="margin: 0 0 24px; font-size: 12px; line-height: 1.5; word-break: break-all; color: #E57D37; background: #FFF7ED; padding: 10px 14px; border-radius: 8px; border: 1px solid #FFEDD5;">
-                <a href="${params.actionLink}" style="color: #E57D37; text-decoration: underline;">${params.actionLink}</a>
+                <a href="${escapeHtml(params.actionLink)}" style="color: #E57D37; text-decoration: underline;">${escapeHtml(params.actionLink)}</a>
               </p>
               
               <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #9CA3AF;">
@@ -117,18 +121,16 @@ export async function sendInviteEmail(params: {
       from: getFromEmail(),
       to: params.to,
       subject: `Invitation: Join ${instName} on SkillArc`,
+      text: `Set up your SkillArc account using this private link.\n${params.actionLink}`,
       html,
     })
 
     if (result.error) {
-      console.error("🔴 [AuthEmail] Resend error:", result.error)
       return { success: false, error: result.error.message }
     }
 
-    console.log(`✅ [AuthEmail] Invite email sent to ${params.to} (ID: ${result.data?.id})`)
     return { success: true, emailId: result.data?.id }
   } catch (err: unknown) {
-    console.error("🔴 [AuthEmail] Exception sending invite email:", err)
     return { success: false, error: readErrorMessage(err) || "Failed to send email" }
   }
 }
@@ -139,7 +141,6 @@ export async function sendPasswordResetEmail(params: {
 }) {
   const resend = getResendClient()
   if (!resend) {
-    console.warn("⚠️ [AuthEmail] RESEND_API_KEY is not set. Cannot send reset email to:", params.to)
     return { success: false, error: "RESEND_API_KEY is not configured" }
   }
 
@@ -183,7 +184,7 @@ export async function sendPasswordResetEmail(params: {
               <table width="100%" border="0" cellspacing="0" cellpadding="0" style="margin: 28px 0;">
                 <tr>
                   <td align="center">
-                    <a href="${params.actionLink}" target="_blank" style="display: inline-block; padding: 14px 32px; background-color: #E57D37; color: #FFFFFF; text-decoration: none; font-size: 15px; font-weight: 600; border-radius: 10px; box-shadow: 0 2px 4px rgba(229, 125, 55, 0.2);">
+                    <a href="${escapeHtml(params.actionLink)}" target="_blank" style="display: inline-block; padding: 14px 32px; background-color: #E57D37; color: #FFFFFF; text-decoration: none; font-size: 15px; font-weight: 600; border-radius: 10px; box-shadow: 0 2px 4px rgba(229, 125, 55, 0.2);">
                       Reset Password &rarr;
                     </a>
                   </td>
@@ -194,7 +195,7 @@ export async function sendPasswordResetEmail(params: {
                 If the button above does not work, copy and paste this link into your browser:
               </p>
               <p style="margin: 0 0 24px; font-size: 12px; line-height: 1.5; word-break: break-all; color: #E57D37; background: #FFF7ED; padding: 10px 14px; border-radius: 8px; border: 1px solid #FFEDD5;">
-                <a href="${params.actionLink}" style="color: #E57D37; text-decoration: underline;">${params.actionLink}</a>
+                <a href="${escapeHtml(params.actionLink)}" style="color: #E57D37; text-decoration: underline;">${escapeHtml(params.actionLink)}</a>
               </p>
               
               <p style="margin: 0; font-size: 13px; line-height: 1.5; color: #9CA3AF;">
@@ -224,18 +225,16 @@ export async function sendPasswordResetEmail(params: {
       from: getFromEmail(),
       to: params.to,
       subject: "Reset your SkillArc password",
+      text: `Reset your SkillArc password using this private link.\n${params.actionLink}`,
       html,
     })
 
     if (result.error) {
-      console.error("🔴 [AuthEmail] Resend error:", result.error)
       return { success: false, error: result.error.message }
     }
 
-    console.log(`✅ [AuthEmail] Password reset email sent to ${params.to} (ID: ${result.data?.id})`)
     return { success: true, emailId: result.data?.id }
   } catch (err: unknown) {
-    console.error("🔴 [AuthEmail] Exception sending reset email:", err)
     return { success: false, error: readErrorMessage(err) || "Failed to send email" }
   }
 }

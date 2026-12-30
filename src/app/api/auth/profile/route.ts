@@ -8,6 +8,7 @@ export async function GET() {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
     }
 
+    if (!context.is_active) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     return NextResponse.json({
       id: context.id,
       name: context.name,

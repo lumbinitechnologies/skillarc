@@ -1,7 +1,7 @@
 import { test, expect, signIn } from './roles.mjs';
 import { accounts } from './accounts.mjs';
 import { fixtures, rows } from './local.mjs';
-import { emailCode, messages } from './mail.mjs';
+import { emailCode, followSetup, messages } from './mail.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
 const api = '/api/admissions';
@@ -328,5 +328,74 @@ test('admission-existing-role a confirmed application cannot replace staff respo
   expect.soft(await rows(db.from('users').select('id,email,role').eq('id', person.id).single())).toEqual(person);
   for (const table of ['enrolments', 'invoices', 'payment_plans']) {
     expect.soft(await rows(db.from(table).select('id').eq('source_application_id', app.id))).toEqual([]);
+  }
+});
+
+test('admissions-new-portal create one matching Auth identity for a new enrolment and revoke access during a session', async ({
+  page, login, request, browser,
+}) => {
+  await login('admin');
+  const db = fixtures();
+  const settings = await configure(page, 952);
+  const app = await apply(request, settings, 'first-portal');
+  expect((await rows(db.from('users').select('id').eq('email',app.email)))).toEqual([]);
+  const offer = await sendOffer(page, app);
+  const proof = { reference: app.reference_number, purpose: 'accept', offerId: offer.id };
+  const action = data => request.post(api + '/public-status', { data: { ...proof, ...data } });
+  expect((await action({ action: 'request' })).ok()).toBe(true);
+  const receipt = await action({ action: 'verify', agreed: true, signature: 'data:image/png;base64,' + png,
+    code: await emailCode(app.email, 'accept') });
+  expect(receipt.ok()).toBe(true);
+  const subject = fixtureId(104);
+  const data = { program_id: program, intake_id: settings.intake_id, section_id: fixtureId(103),
+    trainer_id: process.env.WEB_FACULTY, semester: 1, course_start: day(-1), course_end: day(90),
+    units: [{ subject_id: subject, planned_start: day(-1), planned_end: day(90) }],
+    timetable: [{ subject_id: subject, slot_id: fixtureId(120) }] };
+  expect((await page.request.post(api + '/' + app.id + '/enrolment', { data })).status()).toBe(201);
+  const { student_id: learner } = await saved(app.id);
+  const placement = () => rows(db.from('students').select('id,program_id,section_id,intake_id').eq('id',learner).single());
+  const initial = await placement();
+  expect(initial).toMatchObject({ id: learner, section_id: fixtureId(103), program_id: program, intake_id: settings.intake_id });
+  const portal = '/api/students/' + learner + '/portal-access';
+  const state = async () => (await (await page.request.get(portal)).json()).access;
+  const change = (actor, action) => actor.request.post(portal, { data: { action } });
+  expect(await state()).toBeNull();
+  const tab = await browser.newPage();
+  const other = await browser.newPage();
+  try {
+    await signIn(other, 'admin-au');
+    expect((await change(other, 'invite')).ok()).toBe(false);
+    expect(await state()).toBeNull();
+    const delivery = await change(page, 'invite');
+    expect(delivery.status()).toBe(200);
+    expect(await state()).toMatchObject({ status: 'INVITED', auth_user_id: learner });
+    const profile = await db.auth.admin.getUserById(learner);
+    expect(profile.data.user?.email === app.email).toBe(true);
+    const setup = (await messages(app.email)).filter(mail => mail.subject.startsWith('Invitation:'));
+    expect(setup).toHaveLength(1);
+    await followSetup(tab, setup[0], 'recovery');
+    await tab.getByPlaceholder('Enter a new password', { exact: true }).fill(process.env.WEB_TEST_PASSWORD);
+    await tab.getByPlaceholder('Re-enter your new password').fill(process.env.WEB_TEST_PASSWORD);
+    await tab.getByRole('button', { name: 'Update password' }).click();
+    await expect(tab).toHaveURL('/dashboard/student');
+    await tab.goto('/dashboard/student/subjects/' + subject);
+    await expect(tab.getByText(/Data structures and practical problem solving/).first()).toBeVisible();
+    expect(await state()).toMatchObject({ status: 'ACTIVE', auth_user_id: learner });
+    expect((await change(other, 'deactivate')).ok()).toBe(false);
+    expect(await state()).toMatchObject({ status: 'ACTIVE' });
+    expect((await change(page, 'deactivate')).ok()).toBe(true);
+    expect(await state()).toMatchObject({ status: 'DEACTIVATED' });
+    await tab.reload();
+    await expect(tab).toHaveURL('/auth/inactive');
+    expect((await tab.request.get('/api/students')).status()).toBe(403);
+    expect((await change(page, 'invite')).ok()).toBe(true);
+    expect(await state()).toMatchObject({ status: 'INVITED', auth_user_id: learner });
+    expect(await placement()).toEqual(initial);
+    const receipts = await rows(db.from('audit_logs').select('action').eq('entity_id',learner));
+    expect(receipts.map(row => row.action)).toEqual(expect.arrayContaining([
+      'STUDENT_PORTAL_INVITED', 'STUDENT_PORTAL_ACTIVATED', 'STUDENT_PORTAL_DEACTIVATED', 'STUDENT_PORTAL_INVITE_RESENT',
+    ]));
+  } finally {
+    await Promise.all([tab.close(), other.close()]);
   }
 });

@@ -1,76 +1,11 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
+import { createMember } from "@/modules/institutions/create-member"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { NextRequest, NextResponse } from "next/server"
 import { ROLES } from "@/constants/roles"
-import { inviteUser, resolveAppOrigin } from "@/lib/invite-user"
-import { getCurrentUserContext } from "@/lib/user-context"
 
-export async function POST(request: NextRequest) {
-  try {
-    const supabase = await createSupabaseServerClient()
-
-    const profile = await getCurrentUserContext()
-    if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
-
-    const body = await request.json()
-    const { name, email, department_id, institution_id, phone, employee_id } = body
-
-    if (!name || !email || !institution_id) {
-      return NextResponse.json({ error: "Missing required fields" }, { status: 400 })
-    }
-
-    if (institution_id !== profile.institution_id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
-
-    // Steps 1 & 2: createUser() block removed.
-    const origin = resolveAppOrigin(request.headers)
-    const adminSupabase = createSupabaseAdminClient()
-    await inviteUser({
-      email,
-      name,
-      role: ROLES.FACULTY,
-      institutionId: institution_id,
-      organizationId: profile.organization_id || "",
-      origin,
-    })
-
-    // Patch in the extra faculty fields (name, department, phone) that invite-user doesn't set
-    const { data: faculty, error } = await adminSupabase
-      .from("users")
-      .update({
-        name,
-        department_id: department_id || null,
-        phone: phone || null,
-      })
-      .eq("email", email)
-      .select()
-      .single()
-
-    if (error) throw error
-
-    // Save employee_id to staff table if provided
-    if (employee_id && faculty?.id) {
-      await adminSupabase.from("staff").upsert({
-        id: faculty.id,
-        institution_id,
-        employee_id: String(employee_id).trim(),
-      }, { onConflict: "id" })
-    }
-
-    return NextResponse.json({
-      ...faculty,
-      employee_id: employee_id ? String(employee_id).trim() : null,
-    })
-  } catch (error: unknown) {
-    console.error("Faculty creation error:", error)
-    return NextResponse.json({ error: readErrorMessage(error) || "Internal server error" }, { status: 500 })
-  }
+export function POST(request: NextRequest) {
+  return createMember(request, "faculty")
 }
 
 export async function GET(request: NextRequest) {

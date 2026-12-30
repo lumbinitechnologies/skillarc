@@ -13,7 +13,7 @@ export async function PUT(
 
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (!profile.is_active || profile.isImpersonating || !profile.institution_id || profile.role !== ROLES.INSTITUTION_ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
@@ -52,7 +52,7 @@ export async function DELETE(
 
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (!profile.is_active || profile.isImpersonating || !profile.institution_id || profile.role !== ROLES.INSTITUTION_ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 

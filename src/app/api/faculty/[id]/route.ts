@@ -12,7 +12,7 @@ export async function PUT(
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (!profile.is_active || profile.isImpersonating || !profile.institution_id || profile.role !== ROLES.INSTITUTION_ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
@@ -32,6 +32,14 @@ export async function PUT(
     const body = await request.json()
     const { name, department_id, role, is_timetable_builder, phone, employee_id } = body
 
+    if (department_id) {
+      const { data: campusDepartment } = await supabase.from("departments").select("id")
+        .eq("id", department_id).eq("institution_id", profile.institution_id).maybeSingle()
+      if (!campusDepartment) return NextResponse.json({ error: "Unknown department" }, { status: 400 })
+    }
+    if (role && ![ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD].includes(role)) {
+      return NextResponse.json({ error: "Unsupported staff role" }, { status: 400 })
+    }
     const updateData: Record<string, unknown> = {}
     if (name) updateData.name = name
     if (role && [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD].includes(role)) {
@@ -133,7 +141,7 @@ export async function DELETE(
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (!profile.is_active || profile.isImpersonating || !profile.institution_id || profile.role !== ROLES.INSTITUTION_ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
@@ -146,7 +154,8 @@ export async function DELETE(
       .eq("id", id)
       .maybeSingle()
 
-    if (!facultyUser || facultyUser.institution_id !== profile.institution_id) {
+    if (!facultyUser || facultyUser.institution_id !== profile.institution_id ||
+        ![ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD].includes(facultyUser.role)) {
       return NextResponse.json({ error: "Faculty member not found or access denied" }, { status: 404 })
     }
 

@@ -41,7 +41,7 @@ export async function proxy(request: NextRequest) {
   const isPublicApiRoute =
     pathname === "/api/assistant/public" ||
     pathname.startsWith("/api/admissions/public-") ||
-    pathname.startsWith("/api/auth/")
+    pathname === "/api/auth/forgot-password"
 
   const isPublicMarketingRoute =
     pathname === "/" ||
@@ -113,6 +113,20 @@ export async function proxy(request: NextRequest) {
   const {
     data: { user },
   } = await measureServer("proxy.auth.get-user", () => supabase.auth.getUser())
+
+  // A still-valid Auth cookie is not proof of a current campus account.
+  // Evaluate the actual signed-in user before any impersonated view or
+  // handler with a privileged database client can return protected data.
+  if (user && pathname !== "/auth/inactive") {
+    const { data: account, error } = await supabase.from("users").select("is_active")
+      .eq("id", user.id).maybeSingle()
+    if (error || !account?.is_active) {
+      if (pathname.startsWith("/api/")) {
+        return NextResponse.json({ error: "Account unavailable" }, { status: 403 })
+      }
+      return NextResponse.redirect(new URL("/auth/inactive", request.url))
+    }
+  }
 
   if (pathname.startsWith("/api/")) {
     return user ? response : NextResponse.json({ error: "Unauthorized" }, { status: 401 })

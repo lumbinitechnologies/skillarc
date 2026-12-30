@@ -1,5 +1,7 @@
 "use client"
 
+import { useDashboardSession } from "@/components/dashboard-session-provider"
+
 import type { ComponentProps } from "react"
 import type { CatalogSubject, SubjectFormValues } from "@/lib/catalog-types"
 
@@ -126,6 +128,7 @@ export function DepartmentDetailClient({
   const [selectedSubject, setSelectedSubject] = useState<CatalogSubject | null>(null)
   const [subjectSearchQuery, setSubjectSearchQuery] = useState("")
 
+  const canOnboard = useDashboardSession()?.features.includes("direct_onboarding")
   const [isImportOpen, setIsImportOpen] = useState(false)
   const [importEntity, setImportEntity] = useState<"students" | "faculty" | "parents" | "subjects">("students")
 
@@ -1021,7 +1024,7 @@ export function DepartmentDetailClient({
           <div className="space-y-6">
             <div className="flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm border border-slate-100 gap-2 flex-wrap">
               <span className="text-sm font-medium text-slate-500">Manage registered students and section assignments.</span>
-              <div className="flex gap-2">
+              {canOnboard && <div className="flex gap-2">
                 <Button
                   variant="outline"
                   onClick={() => triggerImport("students")}
@@ -1040,7 +1043,7 @@ export function DepartmentDetailClient({
                   <Plus className="h-4 w-4 mr-2" />
                   New Student
                 </Button>
-              </div>
+              </div>}
             </div>
 
             <StudentSearch value={studentSearch} onChange={(v) => { setStudentSearch(v); setStudentPage(1) }} />

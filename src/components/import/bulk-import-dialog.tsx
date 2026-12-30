@@ -25,11 +25,11 @@ const ENTITY_META: Record<BulkImportDialogProps["entity"], { title: string; desc
       "Optional Guardian: parent_name, parent_email, parent_phone, parent_relationship (Father, Mother, Guardian, Other)",
     ],
     sampleCsv: `name,email,section_name,semester,program_name,registration_number,phone,admission_year,dob,gender,parent_name,parent_email,parent_phone,parent_relationship
-Aarav Sharma,iskalasailajatest3@gmail.com,Section A,1,B.Tech IT,REG-IT-001,+919876543210,2024,2006-03-15,Male,Rajesh Sharma,iskalasailajatest4@gmail.com,+919876543220,Father
-Vihaan Verma,vihaan.verma@example.com,Section A,1,B.Tech IT,REG-IT-002,+919876543212,2024,2005-11-09,Male,Suresh Verma,suresh.verma@example.com,+919876543222,Guardian
-Diya Patel,diya.patel@example.com,cse *a,1,CSE*,REG-CSE-001,+919876543211,2024,2006-07-22,Female,Anita Patel,anita.patel@example.com,+919876543221,Mother
-Rohan Gupta,rohan.gupta@example.com,cse *a,1,CSE*,REG-CSE-002,+919876543213,2024,2006-01-10,Male,Rajesh Sharma,rajesh.sharma@example.com,+919876543220,Father
-Ananya Iyer,ananya.iyer@example.com,Section B,1,B.tech Cse (core),REG-CS-001,+919876543214,2024,2006-09-05,Female,Anita Patel,anita.patel@example.com,+919876543221,Mother`,
+Aarav Sharma,iskalasailajatest3@sample.invalid,Section A,1,B.Tech IT,REG-IT-001,+919876543210,2024,2006-03-15,Male,Rajesh Sharma,iskalasailajatest4@sample.invalid,+919876543220,Father
+Vihaan Verma,vihaan.verma@sample.invalid,Section A,1,B.Tech IT,REG-IT-002,+919876543212,2024,2005-11-09,Male,Suresh Verma,suresh.verma@sample.invalid,+919876543222,Guardian
+Diya Patel,diya.patel@sample.invalid,cse *a,1,CSE*,REG-CSE-001,+919876543211,2024,2006-07-22,Female,Anita Patel,anita.patel@sample.invalid,+919876543221,Mother
+Rohan Gupta,rohan.gupta@sample.invalid,cse *a,1,CSE*,REG-CSE-002,+919876543213,2024,2006-01-10,Male,Rajesh Sharma,rajesh.sharma@sample.invalid,+919876543220,Father
+Ananya Iyer,ananya.iyer@sample.invalid,Section B,1,B.tech Cse (core),REG-CS-001,+919876543214,2024,2006-09-05,Female,Anita Patel,anita.patel@sample.invalid,+919876543221,Mother`,
   },
   faculty: {
     title: "Import Faculty",
@@ -39,9 +39,9 @@ Ananya Iyer,ananya.iyer@example.com,Section B,1,B.tech Cse (core),REG-CS-001,+91
       "Optional: department_name, phone, employee_id, role (FACULTY, HOD, PROGRAM_HEAD), is_timetable_builder (true/false)",
     ],
     sampleCsv: `name,email,department_name,phone,employee_id,role,is_timetable_builder
-Dr. Alan Turing,alan.turing@example.com,CSE,+919876543201,FAC101,FACULTY,true
-Prof. Ada Lovelace,ada.lovelace@example.com,CSE,+919876543202,HOD,false
-Dr. Sailaja Iskala,iskalasailajatest5@gmail.com,Information Technology,+919876543203,FAC103,FACULTY,false`,
+Dr. Alan Turing,alan.turing@sample.invalid,CSE,+919876543201,FAC101,FACULTY,true
+Prof. Ada Lovelace,ada.lovelace@sample.invalid,CSE,+919876543202,HOD,false
+Dr. Sailaja Iskala,iskalasailajatest5@sample.invalid,Information Technology,+919876543203,FAC103,FACULTY,false`,
   },
   subjects: {
     title: "Import Subjects",
@@ -82,8 +82,8 @@ Dr. Alan Turing,t101,data structures`,
       "Optional: phone, student_email, student_registration_number, relationship (Father, Mother, Guardian, Other)",
     ],
     sampleCsv: `name,email,phone,student_email,student_registration_number,relationship
-Rajesh Sharma,rajesh.sharma@example.com,+919876543220,aarav.sharma@example.com,REG2024001,Father
-Anita Patel,anita.patel@example.com,+919876543221,diya.patel@example.com,REG2024002,Mother`,
+Rajesh Sharma,rajesh.sharma@sample.invalid,+919876543220,aarav.sharma@sample.invalid,REG2024001,Father
+Anita Patel,anita.patel@sample.invalid,+919876543221,diya.patel@sample.invalid,REG2024002,Mother`,
   },
   timetable: {
     title: "Import Timetable",
@@ -94,16 +94,16 @@ Anita Patel,anita.patel@example.com,+919876543221,diya.patel@example.com,REG2024
       "Optional: faculty_email (or faculty_name), room",
     ],
     sampleCsv: `day,period,section_name,subject_code,faculty_email,semester,department_name,program_name,room
-Monday,1,Section A,IT201,iskalasailajatest5@gmail.com,1,Information Technology,B.Tech IT,Lab 101
+Monday,1,Section A,IT201,iskalasailajatest5@sample.invalid,1,Information Technology,B.Tech IT,Lab 101
 Monday,2,Section A,IT202,,1,Information Technology,B.Tech IT,Lab 101
 Monday,3,Section A,IT203,,1,Information Technology,B.Tech IT,Room 204
-Tuesday,1,Section A,IT302,iskalasailajatest5@gmail.com,1,Information Technology,B.Tech IT,Room 204
+Tuesday,1,Section A,IT302,iskalasailajatest5@sample.invalid,1,Information Technology,B.Tech IT,Room 204
 Tuesday,2,Section A,IT303,,1,Information Technology,B.Tech IT,Lab 102
-Monday,1,cse *a,t101,alan.turing@example.com,1,CSE,CSE*,Room 301
-Monday,2,cse *a,CS202,ada.lovelace@example.com,1,CSE,CSE*,Room 301
-Monday,3,cse *a,CS203,grace.hopper.test@example.com,1,CSE,CSE*,Room 302
-Tuesday,1,cse *a,CS204,grace.hopper.test@example.com,1,CSE,CSE*,Lab 201
-Wednesday,1,Section B,CS202,ada.lovelace@example.com,1,Computer Science,B.tech Cse (core),Room 105`,
+Monday,1,cse *a,t101,alan.turing@sample.invalid,1,CSE,CSE*,Room 301
+Monday,2,cse *a,CS202,ada.lovelace@sample.invalid,1,CSE,CSE*,Room 301
+Monday,3,cse *a,CS203,grace.hopper.test@sample.invalid,1,CSE,CSE*,Room 302
+Tuesday,1,cse *a,CS204,grace.hopper.test@sample.invalid,1,CSE,CSE*,Lab 201
+Wednesday,1,Section B,CS202,ada.lovelace@sample.invalid,1,Computer Science,B.tech Cse (core),Room 105`,
   },
   departments: {
     title: "Import Departments",

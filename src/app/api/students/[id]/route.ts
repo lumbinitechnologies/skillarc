@@ -2,45 +2,33 @@ import { NextRequest, NextResponse } from "next/server"
 import { ROLES } from "@/constants/roles"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
-import { inviteUser, resolveAppOrigin } from "@/lib/invite-user"
+import { InvitationConflict, resolveAppOrigin } from "@/lib/invite-user"
+import { validateGuardian, studentPlacement } from "@/modules/institutions/identity-import"
+import { RowError } from "@/modules/institutions/catalog-import"
 
 const adminRoles = new Set<string>([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN, ROLES.INSTITUTION_ADMIN])
 
 async function authorizeStudent(id: string) {
   const actor = await getCurrentUserContext()
   if (!actor) return { response: NextResponse.json({ error: "Unauthorized" }, { status: 401 }) }
-  if (!adminRoles.has(actor.role)) return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) }
-  const admin = createSupabaseAdminClient()
-
-  // 1. Check users table first (primary identity table)
-  const { data: studentUser } = await admin
-    .from("users")
-    .select("id, institution_id, role")
-    .eq("id", id)
-    .maybeSingle()
-
-  if (studentUser) {
-    if (studentUser.role !== ROLES.STUDENT) {
-      return { response: NextResponse.json({ error: "User is not a student" }, { status: 400 }) }
-    }
-    if (actor.role === ROLES.INSTITUTION_ADMIN && actor.institution_id !== studentUser.institution_id) {
-      return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) }
-    }
-    return { actor, admin, student: studentUser }
-  }
-
-  // 2. Fallback: check students table if users record wasn't found directly
-  const { data: studentRow } = await admin
-    .from("students")
-    .select("id, institution_id")
-    .eq("id", id)
-    .maybeSingle()
-
-  if (!studentRow) return { response: NextResponse.json({ error: "Student not found" }, { status: 404 }) }
-  if (actor.role === ROLES.INSTITUTION_ADMIN && actor.institution_id !== studentRow.institution_id) {
+  if (!actor.is_active || actor.isImpersonating || !adminRoles.has(actor.role)) {
     return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) }
   }
-  return { actor, admin, student: studentRow }
+  const admin = createSupabaseAdminClient()
+  const { data: student } = await admin.from("users")
+    .select("id,email,institution_id,organization_id")
+    .eq("id", id).eq("role", ROLES.STUDENT).maybeSingle()
+  if (!student?.institution_id || !student.organization_id) {
+    return { response: NextResponse.json({ error: "Student not found" }, { status: 404 }) }
+  }
+  if ((actor.role === ROLES.INSTITUTION_ADMIN && actor.institution_id !== student.institution_id) ||
+      (actor.role !== ROLES.SUPER_ADMIN && actor.organization_id !== student.organization_id)) {
+    return { response: NextResponse.json({ error: "Forbidden" }, { status: 403 }) }
+  }
+  const { data: record } = await admin.from("students").select("*")
+    .eq("id", id).eq("institution_id", student.institution_id).maybeSingle()
+  if (!record) return { response: NextResponse.json({ error: "Student record unavailable" }, { status: 404 }) }
+  return { actor, admin, student, record }
 }
 
 export async function PUT(
@@ -51,114 +39,43 @@ export async function PUT(
     const { id } = await params
     const auth = await authorizeStudent(id)
     if ("response" in auth) return auth.response
-    const { actor, admin, student } = auth
-
-    const body = await request.json()
-    const {
-      name,
-      section_id,
-      semester,
-      program_id,
-      registration_number,
-      admission_year,
-      phone,
-      dob,
-      gender,
-      parentName,
-      parentEmail,
-      parentPhone,
-      parentRelationship,
-    } = body
-
-    const userUpdate: Record<string, unknown> = {}
-    if (name !== undefined) userUpdate.name = name
-    if (phone !== undefined) userUpdate.phone = phone || null
-
-    if (Object.keys(userUpdate).length > 0) {
-      const { error: userError } = await admin
-        .from("users")
-        .update(userUpdate)
-        .eq("id", id)
-        .eq("role", ROLES.STUDENT)
-        .eq("institution_id", student.institution_id)
-
-      if (userError) throw userError
+    const { admin, student, record } = auth
+    const body = await request.json().catch(() => null)
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Invalid details" }, { status: 400 })
     }
-
-    const studentUpdate: Record<string, string | number | null> = {}
-    if (section_id !== undefined) studentUpdate.section_id = section_id || null
-    if (semester !== undefined) studentUpdate.semester = semester || null
-    if (program_id !== undefined) studentUpdate.program_id = program_id || null
-    if (registration_number !== undefined) studentUpdate.registration_number = registration_number || null
-    if (admission_year !== undefined) studentUpdate.admission_year = admission_year || null
-    if (dob !== undefined) studentUpdate.dob = dob || null
-    if (gender !== undefined) studentUpdate.gender = gender || null
-
-    if (Object.keys(studentUpdate).length > 0) {
-      const { error: studentError } = await admin
-        .from("students")
-        .update(studentUpdate)
-        .eq("id", id)
-        .eq("institution_id", student.institution_id)
-
-      if (studentError) throw studentError
+    const ctx = { db: admin, institutionId: student.institution_id, organizationId: student.organization_id,
+      origin: resolveAppOrigin(request.headers) }
+    if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
+      throw new RowError("Enter a name.")
     }
-
-    // Create / Link parent if details provided
-    if (parentEmail && parentName) {
-      // Check if parent already exists
-      const { data: existingParent } = await admin
-        .from("users")
-        .select("id")
-        .eq("email", parentEmail)
-        .eq("role", ROLES.PARENT)
-        .maybeSingle()
-
-      let parentUserId = existingParent?.id
-
-      if (!parentUserId) {
-        // Use the same inviteUser flow so the parent receives an email
-        // with a link to set their password and access their account
-        try {
-          const inviteResult = await inviteUser({
-            email: parentEmail,
-            role: ROLES.PARENT,
-            institutionId: student.institution_id,
-            organizationId: actor.organization_id || "",
-            origin: resolveAppOrigin(request.headers),
-            name: parentName,
-          })
-          parentUserId = inviteResult.userId ?? undefined
-
-          // Patch phone (inviteUser doesn't handle it)
-          if (parentUserId) {
-            await admin.from("users").update({
-              name: parentName,
-              phone: parentPhone || null,
-            }).eq("id", parentUserId)
-          }
-        } catch (inviteErr) {
-          console.error("Parent invite failed:", inviteErr)
-          // Non-fatal — student record updated; parent can be linked later
-        }
+    const guardian = await validateGuardian(ctx, body, student.email)
+    const fields = ["section_id", "program_id", "semester", "registration_number", "admission_year", "dob", "gender"]
+    if (fields.some(field => body[field] !== undefined)) {
+      // Resolve related fields together before saving anything. A profile
+      // correction cannot silently move an active dated enrolment.
+      const values = await studentPlacement(ctx, { ...record, ...body }, id)
+      const moving = values.section_id !== record.section_id || values.program_id !== record.program_id ||
+        (body.semester !== undefined && values.semester !== record.semester)
+      if (moving) {
+        const { data: active } = await admin.from("enrolments").select("id")
+          .eq("student_id", id).eq("status", "ENROLLED").limit(1).throwOnError()
+        if (active.length) throw new RowError("Use the enrolment workflow to change an active placement.")
       }
-
-      if (parentUserId) {
-        const { data: existingRelation } = await admin
-          .from("parent_student_relations")
-          .select("id")
-          .eq("parent_id", parentUserId)
-          .eq("student_id", id)
-          .maybeSingle()
-
-        if (!existingRelation) {
-          await admin.from("parent_student_relations").insert({
-            parent_id: parentUserId,
-            student_id: id,
-            relationship: parentRelationship || "Guardian",
-          })
-        }
-      }
+      const changes = Object.fromEntries(Object.entries(values).filter(([key]) =>
+        body[key] !== undefined || (body.section_id && ["program_id", "semester"].includes(key))))
+      await admin.from("students").update(changes).eq("id", id).eq("institution_id", student.institution_id)
+        .select("id").single().throwOnError()
+    }
+    if (body.name !== undefined || body.phone !== undefined) {
+      await admin.from("users").update({
+        ...(body.name !== undefined && { name: body.name.trim() }),
+        ...(body.phone !== undefined && { phone: body.phone || null }),
+      }).eq("id", id).eq("institution_id", student.institution_id).select("id").single().throwOnError()
+    }
+    if (guardian) {
+      const { invite } = await guardian(id)
+      await invite?.deliver()
     }
 
     const { data: updatedStudent } = await admin
@@ -184,7 +101,8 @@ export async function PUT(
 
     return NextResponse.json({ ...updatedStudent, ...userData })
   } catch (error) {
-    console.error("Student update error:", error)
+    if (error instanceof RowError) return NextResponse.json({ error: error.message }, { status: 400 })
+    if (error instanceof InvitationConflict) return NextResponse.json({ error: error.message }, { status: 409 })
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
   }
 }

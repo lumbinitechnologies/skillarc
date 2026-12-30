@@ -67,6 +67,8 @@ enabled = false
 [realtime]
 enabled = false
 [auth]
+site_url = "http://127.0.0.1:38521"
+additional_redirect_urls = ["http://127.0.0.1:38521/auth/callback"]
 enable_signup = false
 [auth.rate_limit]
 sign_in_sign_ups = 150
@@ -81,6 +83,7 @@ try {
   console.log('Fixture replay complete');
   const runtime = {
     ...clean,
+    NEXT_PUBLIC_APP_URL: "http://127.0.0.1:38521",
     NEXT_PUBLIC_SUPABASE_URL: env.API_URL,
     NEXT_PUBLIC_SUPABASE_ANON_KEY: env.ANON_KEY,
     SUPABASE_SERVICE_ROLE_KEY: env.SERVICE_ROLE_KEY,

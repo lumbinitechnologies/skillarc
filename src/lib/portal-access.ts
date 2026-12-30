@@ -65,7 +65,7 @@ export async function inviteStudentPortalAccess(params: {
 
   const current = await getStudentPortalAccess(params.studentId, params.actor.institution_id!)
   if (current && !canTransitionPortalAccess(current.status, "INVITED")) throw new Error("Deactivated portal access must be re-invited before activation")
-  const result = await inviteUser({ email: user.email, role: "STUDENT", institutionId: params.actor.institution_id!, organizationId: params.actor.organization_id ?? "", origin: params.origin })
+  const result = await inviteUser({ email: user.email, role: "STUDENT", institutionId: params.actor.institution_id!, organizationId: params.actor.organization_id ?? "", origin: params.origin, resend: true, restoreStudentId: user.id })
   const { error: reactivateError } = await admin.from("users").update({ is_active: true }).eq("id", user.id).eq("institution_id", params.actor.institution_id)
   if (reactivateError) throw new Error(`Student account reactivation failed: ${reactivateError.message}`)
   const now = new Date().toISOString()

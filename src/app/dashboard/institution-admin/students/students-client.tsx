@@ -1,5 +1,7 @@
 "use client"
 
+import { useDashboardSession } from "@/components/dashboard-session-provider"
+
 import { useState, useEffect, useCallback } from "react"
 import { Card } from "@/components/ui/card"
 import { motion } from "framer-motion"
@@ -43,6 +45,7 @@ export function StudentsClientPage({
   const [selectedSection, setSelectedSection] = useState("")
 
   const [isOpen, setIsOpen]           = useState(false)
+  const canOnboard = useDashboardSession()?.features.includes("direct_onboarding")
   const [isImportOpen, setIsImportOpen] = useState(false)
   const [selectedStudent, setSelectedStudent] = useState<StudentWithSection | null>(null)
   const [drawerOpen, setDrawerOpen]   = useState(false)
@@ -115,7 +118,10 @@ export function StudentsClientPage({
           body: JSON.stringify({ ...data, institution_id: institutionId }),
         }
       )
-      if (!response.ok) throw new Error(isEdit ? "Failed to update student" : "Failed to create student")
+      if (!response.ok) {
+        const detail = await response.json().catch(() => null)
+        throw new Error(detail?.error || (isEdit ? "Failed to update student" : "Failed to create student"))
+      }
       await loadStudents(page, limit)
       setIsOpen(false)
       setSelectedStudent(null)
@@ -187,7 +193,7 @@ export function StudentsClientPage({
         count={totalCount}
         countLabel="Enrolled"
         subtitle="Manage enrollments, section assignments, and student records in one place."
-        actions={
+        actions={canOnboard && (
           <>
             <button onClick={() => setIsImportOpen(true)} className={actionButtonClass.secondary}>
               <Upload className="h-4 w-4" />
@@ -198,7 +204,7 @@ export function StudentsClientPage({
               New Student
             </button>
           </>
-        }
+        )}
       />
 
       <motion.div variants={itemVariants}>

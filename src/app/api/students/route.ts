@@ -2,19 +2,19 @@ import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { NextRequest, NextResponse } from "next/server"
 import { ROLES } from "@/constants/roles"
-import { inviteUser, resolveAppOrigin } from "@/lib/invite-user"
+import { createMember } from "@/modules/institutions/create-member"
 import { getCurrentUserContext } from "@/lib/user-context"
 
 export async function GET(request: NextRequest) {
   try {
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    if (!profile.is_active || profile.isImpersonating) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     const canReadAll = new Set<string>([ROLES.SUPER_ADMIN, ROLES.ORG_ADMIN, ROLES.INSTITUTION_ADMIN, ROLES.HOD, ROLES.PROGRAM_HEAD, ROLES.FACULTY]).has(profile.role)
     if (!canReadAll && profile.role !== ROLES.STUDENT) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
     const isHod = profile.role === ROLES.HOD
     const useRosterPolicies = isHod || profile.role === ROLES.PROGRAM_HEAD || profile.role === ROLES.ORG_ADMIN
-    if (useRosterPolicies && profile.isImpersonating) return NextResponse.json({ error: "Direct sign-in required" }, { status: 403 })
     const roster = useRosterPolicies ? await createSupabaseServerClient() : createSupabaseAdminClient()
 
     const { searchParams } = request.nextUrl
@@ -147,160 +147,6 @@ export async function GET(request: NextRequest) {
   }
 }
 
-export async function POST(request: NextRequest) {
-  try {
-    const supabase = await createSupabaseServerClient()
-
-    const profile = await getCurrentUserContext()
-    if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
-
-    const body = await request.json()
-    const {
-      name,
-      email,
-      section_id,
-      semester,
-      program_id,
-      institution_id,
-      registration_number,
-      admission_year,
-      phone,
-      dob,
-      gender,
-      parentName,
-      parentEmail,
-      parentRelationship,
-      parentPhone,
-    } = body
-
-    if (!name || !email || !institution_id) {
-      return NextResponse.json({ error: "Missing required fields (name, email, institution_id)" }, { status: 400 })
-    }
-
-    if (institution_id !== profile.institution_id) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
-
-    const origin = resolveAppOrigin(request.headers)
-    await inviteUser({
-      email,
-      role: ROLES.STUDENT,
-      institutionId: institution_id,
-      organizationId: profile.organization_id || "",
-      origin,
-    })
-
-    const { data: invitedUser, error: invitedUserError } = await supabase
-      .from("users")
-      .select("id")
-      .eq("email", email)
-      .single()
-
-    if (invitedUserError || !invitedUser) {
-      throw new Error("Student invite was created but profile lookup failed")
-    }
-
-    const { data: userData, error: userError } = await supabase
-      .from("users")
-      .update({
-        name,
-        role: ROLES.STUDENT,
-        institution_id,
-        phone: phone || null,
-      })
-      .eq("id", invitedUser.id)
-      .select()
-      .single()
-
-    if (userError) throw userError
-
-    // Create student record
-    const { data: student, error } = await supabase
-      .from("students")
-      .upsert([
-        {
-          id: invitedUser.id,
-          institution_id,
-          program_id: program_id || null,
-          section_id: section_id || null,
-          semester: semester || 1,
-          registration_number: registration_number || null,
-          admission_year: admission_year ? Number(admission_year) : new Date().getFullYear(),
-          dob: dob || null,
-          gender: gender || null,
-        },
-      ], { onConflict: "id" })
-      .select()
-      .single()
-
-    if (error) throw error
-
-    // Create / Link parent if details provided
-    if (parentEmail && parentName) {
-      const adminClient = createSupabaseAdminClient()
-
-      // Check if parent already exists
-      const { data: existingParent } = await adminClient
-        .from("users")
-        .select("id")
-        .eq("email", parentEmail)
-        .eq("role", ROLES.PARENT)
-        .maybeSingle()
-
-      let parentUserId = existingParent?.id
-
-      if (!parentUserId) {
-        // Use the same inviteUser flow as students/faculty so the parent
-        // receives an email with a link to set their password
-        try {
-          const inviteResult = await inviteUser({
-            email: parentEmail,
-            role: ROLES.PARENT,
-            institutionId: institution_id,
-            organizationId: profile.organization_id || "",
-            origin: resolveAppOrigin(request.headers),
-            name: parentName,
-          })
-          parentUserId = inviteResult.userId ?? undefined
-
-          // Patch the profile with full details (inviteUser sets name from email prefix)
-          if (parentUserId) {
-            await adminClient.from("users").update({
-              name: parentName,
-              phone: parentPhone || null,
-            }).eq("id", parentUserId)
-          }
-        } catch (inviteErr) {
-          console.error("Parent invite failed:", inviteErr)
-          // Non-fatal — student was created successfully; parent can be linked later
-        }
-      }
-
-      if (parentUserId) {
-        const { data: existingRelation } = await adminClient
-          .from("parent_student_relations")
-          .select("id")
-          .eq("parent_id", parentUserId)
-          .eq("student_id", invitedUser.id)
-          .maybeSingle()
-
-        if (!existingRelation) {
-          await adminClient.from("parent_student_relations").insert({
-            parent_id: parentUserId,
-            student_id: invitedUser.id,
-            relationship: parentRelationship || "Guardian",
-          })
-        }
-      }
-    }
-
-    return NextResponse.json({ ...userData, ...student })
-  } catch (error: unknown) {
-    console.error("Student creation error:", error)
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Internal server error" }, { status: 500 })
-  }
+export function POST(request: NextRequest) {
+  return createMember(request, "students")
 }

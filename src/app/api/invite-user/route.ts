@@ -1,30 +1,31 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-import { inviteUser, resolveAppOrigin } from "@/lib/invite-user"
+import { z } from "zod"
+import { InvitationConflict, inviteUser, resolveAppOrigin } from "@/lib/invite-user"
+import { actorHasFeature } from "@/lib/institution-feature"
+import { getCurrentUserContext } from "@/lib/user-context"
 import { NextResponse } from "next/server"
 
+const roles = new Set(["STUDENT", "FACULTY", "HOD", "PROGRAM_HEAD"])
+
 export async function POST(req: Request) {
+  const actor = await getCurrentUserContext()
+  const forbidden = () => NextResponse.json({ error: "Forbidden" }, { status: 403 })
+  if (!actor?.is_active || actor.isImpersonating || actor.role !== "INSTITUTION_ADMIN" ||
+      !actor.institution_id || !actor.organization_id) return forbidden()
+  const body = await req.json().catch(() => null)
+  if (!body || typeof body.email !== "string" || !z.email().safeParse(body.email.trim()).success) {
+    return NextResponse.json({ error: "A valid email address is required." }, { status: 400 })
+  }
+  if (!roles.has(body.role) || body.institutionId !== actor.institution_id ||
+      (body.organizationId && body.organizationId !== actor.organization_id)) return forbidden()
+  if (body.role === "STUDENT" && !(await actorHasFeature(actor, "direct_onboarding"))) return forbidden()
   try {
-    const { email, role, institutionId, organizationId } = await req.json()
-
-    if (!email || !role || !institutionId || !organizationId) {
-      return NextResponse.json(
-        { error: "Missing required fields: email, role, institutionId, organizationId" },
-        { status: 400 }
-      )
-    }
-
-    const origin = resolveAppOrigin(req.headers)
     const result = await inviteUser({
-      email,
-      role,
-      institutionId,
-      organizationId,
-      origin,
+      email: body.email, role: body.role, institutionId: actor.institution_id,
+      organizationId: actor.organization_id, origin: resolveAppOrigin(req.headers), resend: true,
     })
-
     return NextResponse.json(result)
-  } catch (error: unknown) {
-    console.error("🔴 Unexpected error in /api/invite-user:", error)
-    return NextResponse.json({ error: readErrorMessage(error) || "Internal server error" }, { status: 500 })
+  } catch (error) {
+    if (error instanceof InvitationConflict) return NextResponse.json({ error: error.message }, { status: 409 })
+    return NextResponse.json({ error: "Invitation could not be delivered. Check the account before retrying." }, { status: 503 })
   }
 }

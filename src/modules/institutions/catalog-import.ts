@@ -4,7 +4,7 @@ import type { BulkImportRow } from "@/lib/bulk-import"
 
 type Result = "created" | "updated" | "skipped"
 type CatalogItem = "departments" | "programs" | "sections" | "subjects"
-class RowError extends Error {}
+export class RowError extends Error {}
 const clean = (value: unknown) => typeof value === "string" || typeof value === "number" ? String(value).trim() : ""
 const like = (name: string) => name.replace(/[\\%_]/g, "\\$&")
 const positive = (value: string) => /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) && Number(value) > 0
