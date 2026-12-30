@@ -86,6 +86,6 @@ test('program-head-sections assigned section, advisor and count without other co
   await login('program-head', '/dashboard/program-head/sections');
   await expect(page.getByRole('heading', { name: 'Section [Synthetic v1] Section A', exact: true })).toBeVisible();
   await expect(page.getByText('[Synthetic v1] faculty', { exact: true })).toBeVisible();
-  await expect(page.getByText(/students enrolled/)).toContainText('4 students enrolled');
+  await expect(page.getByText(/students assigned/)).toContainText('4 students assigned');
   await expect(page.getByRole('heading', { name: /Design studio|Section B/ })).toHaveCount(0);
 });

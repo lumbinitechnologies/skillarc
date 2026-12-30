@@ -62,7 +62,7 @@ export default function PHSectionsClient({
               <div className="mt-4 space-y-2">
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <Users className="h-3.5 w-3.5 text-[var(--primary)]" />
-                  <span><span className="font-bold text-slate-800">{sec.studentCount}</span> students enrolled</span>
+                  <span><span className="font-bold text-slate-800">{sec.studentCount}</span> students assigned</span>
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <UserCheck className="h-3.5 w-3.5 text-emerald-500" />
