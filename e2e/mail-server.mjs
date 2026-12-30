@@ -1,4 +1,5 @@
 import { createServer } from 'node:http';
+import { simulate } from './simulation.mjs';
 import { randomUUID } from 'node:crypto';
 
 // Process memory only. Never relay a message or log its contents.
@@ -15,8 +16,9 @@ createServer(async (req, res) => {
     res.end(JSON.stringify(value));
   };
   if (req.url === '/health') return send(200, {});
-  if (req.headers.authorization !== 'Bearer ' + key) return send(403, {});
   try {
+    if (req.url.startsWith('/simulation/')) return await simulate(req,send);
+    if (req.headers.authorization !== 'Bearer ' + key) return send(403, {});
     const url = new URL(req.url, endpoint);
     if (req.method === 'GET' && url.pathname === '/inbox')
       return send(200, inbox.get(url.searchParams.get('to')) ?? []);

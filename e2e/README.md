@@ -67,3 +67,13 @@ Management review is still needed for historical records that lack a release eve
 Run `npm run test:website -- -g 'hod-department-only-isolation|organization-admin-placements|organization-admin-events|super-admin-events|LEV-01'` with the isolated setup above. The HOD check also requests a different department through the student API. Organization checks include a persisted drive, event campus selection and denied event writes. Use direct sign-in for each role. An impersonated Super Admin session still carries Super Admin database permissions.
 
 The disposable database CI suite includes [portal_scope.sql](../supabase/tests/portal_scope.sql). It compares two departments, two owned campuses and a different organization, exercises allowed and denied writes, and tests approval, rejection, forged decision fields, finality and advisor reassignment. The authoritative advisor comes from the student's current section. A request's stored advisor ID cannot grant access.
+
+## Resuming quizzes and coding tasks
+
+[Attempt checks](attempts.spec.mjs) cover restoration through all student links, concurrent writers, an interrupted save, partial answers, private code drafts and manual review. The quiz clock starts on the server when the learner opens the questions. A repeated start uses the same closing time. The time limit is ten minutes or the earlier assignment cutoff with the existing one-minute allowance. The browser submits the saved version when time expires. A closed tab cannot run a timer. Reopening before the assignment cutoff can finalize only the frozen answers. No background grading or release is assumed. Management still needs to confirm timing exceptions, accommodations and retakes.
+
+The browser clock test advances only that page. [Database tests](../supabase/tests/course_drafts.sql) separately advance an isolated fixture past its server deadline. The local [simulator](simulation.mjs) accepts only language and line count for a saved code sample. The application never executes code or sends a solution or private test cases to that stub. A successful simulation is a transport check. It never counts as an academic result.
+
+```sh
+npm run test:website -- -g 'quiz-recovery|quiz-attempt-isolation|quiz-unanswered-confirmation|quiz-clock-closure|student-coding-submission'
+```

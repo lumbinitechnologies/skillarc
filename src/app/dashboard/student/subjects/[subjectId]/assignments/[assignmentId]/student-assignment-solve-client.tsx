@@ -2,11 +2,10 @@
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 
-import React, { useState, useEffect, useRef } from "react"
+import React, { useState, useEffect, useEffectEvent, useRef } from "react"
 import Link from "next/link"
 import {
   ArrowLeft,
-  Play,
   Terminal,
   Clock,
   FileCode2,
@@ -20,22 +19,20 @@ import {
   Send,
   AlertTriangle,
   Award,
-  Book,
   FileCheck,
   Paperclip,
-  CheckCircle,
   Shield,
   ShieldAlert,
   Maximize,
   Lock,
   AlertOctagon,
-  Sparkles,
   Check,
-  ChevronRight,
-  Eye,
   RotateCcw
 } from "lucide-react"
 
+import { simulateCodeCheck } from "@/app/actions/code-runner"
+import { useCourseDraft, useQuizClock } from "@/lib/use-course-draft"
+import type { CourseAttempt } from "@/lib/course-attempt"
 import { submitAssignmentAction } from "@/app/actions/assignments"
 import { uploadCourseFile } from "@/lib/course-upload"
 import { getPrivateStorageHref, makePrivateStorageReference, parsePrivateStoragePath } from "@/lib/private-storage"
@@ -43,6 +40,8 @@ import type { TableRow } from "@/lib/database-row"
 
 type StudentQuizQuestion = { q: string; options: string[] }
 type AssignmentForClient = Omit<TableRow<"assignments">, "questions" | "test_cases"> & {
+  attempt?: CourseAttempt | null
+  simulation?: boolean
   questions: StudentQuizQuestion[] | null
   test_cases: null
 }
@@ -94,6 +93,14 @@ function parseExplicitInstant(value: string | null | undefined): Date | null {
   return Number.isNaN(parsed.getTime()) ? null : parsed
 }
 
+async function sendWork(work: Parameters<typeof submitAssignmentAction>[0]): ReturnType<typeof submitAssignmentAction> {
+  try {
+    return await submitAssignmentAction(work)
+  } catch {
+    return { success: false, error: "Could not confirm submission. Keep your work and check the latest version before retrying." }
+  }
+}
+
 interface ToastState {
   message: string
   type: "success" | "error" | "warning" | "info"
@@ -110,11 +117,13 @@ interface ConfirmModalState {
 
 export function StudentAssignmentSolveClient({
   studentId,
-  studentName,
   subjectId,
-  assignment,
+  assignment: initialAssignment,
   initialSubmission,
 }: StudentAssignmentSolveClientProps) {
+  const [assignment, setAssignment] = useState(initialAssignment)
+  const draft = useCourseDraft(assignment.id, subjectId, initialAssignment.attempt)
+  const finishing = useRef(false)
   const [submission, setSubmission] = useState<SubmissionForClient | null>(initialSubmission)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [currentTimeMs, setCurrentTimeMs] = useState<number | null>(null)
@@ -227,27 +236,26 @@ export function StudentAssignmentSolveClient({
   }
 
   // Coding states
-  const [lang, setLang] = useState(assignment.language || "python")
+  const [lang, setLang] = useState(assignment.attempt?.language || initialSubmission?.language || assignment.language || "python")
   const [code, setCode] = useState(() => {
-    return initialSubmission?.code_content || LANG_TEMPLATES[assignment.language || "python"] || LANG_TEMPLATES.python
+    return assignment.attempt?.source || initialSubmission?.code_content || LANG_TEMPLATES[assignment.language || "python"] || LANG_TEMPLATES.python
   })
   const [consoleLogs, setConsoleLogs] = useState<string[]>([
     "Code execution is unavailable in this app.",
     "You can submit your solution for instructor review."
   ])
-  const [isResubmitting, setIsResubmitting] = useState(false)
+  const [checking, setChecking] = useState(false)
+  const [isResubmitting, setIsResubmitting] = useState(Boolean(assignment.attempt?.source && initialSubmission))
+  const codeSaved = draft.saved?.source === code && draft.saved?.language === lang
+  const busy = preparing || isSubmitting || checking || draft.status === "busy"
 
   // Quiz states & Anti-Cheat Proctoring States
   const [quizAnswers, setQuizAnswers] = useState<number[]>(() => {
     if (initialSubmission?.quiz_answers) return initialSubmission.quiz_answers
-    return Array(assignment.questions?.length || 0).fill(-1)
+    return assignment.attempt?.answers ?? []
   })
   const quizAnswersRef = useRef<number[]>(quizAnswers)
-  useEffect(() => {
-    quizAnswersRef.current = quizAnswers
-  }, [quizAnswers])
-
-  const [isQuizStarted, setIsQuizStarted] = useState(() => Boolean(initialSubmission))
+  const [isQuizStarted, setIsQuizStarted] = useState(() => Boolean(initialSubmission || assignment.attempt?.answers))
   const [isFullscreen, setIsFullscreen] = useState(false)
   const [violationCount, setViolationCount] = useState(0)
   const [isViolationModalOpen, setIsViolationModalOpen] = useState(false)
@@ -256,35 +264,14 @@ export function StudentAssignmentSolveClient({
   const lastViolationTimeRef = useRef<number>(0)
   const MAX_VIOLATIONS = 3
 
-  const [quizTimeLeft, setQuizTimeLeft] = useState<number | null>(() => {
-    if (initialSubmission) return null
-    if (assignment.type === "Quiz" && assignment.questions?.length) {
-      // 10 minutes default if not specified
-      return 10 * 60
-    }
-    return null
-  })
-
   const violationCountRef = useRef(0)
-
-  // Timer loop for quiz
-  useEffect(() => {
-    if (!isQuizStarted || quizTimeLeft === null || quizTimeLeft <= 0 || submission) return
-    const timer = setInterval(() => {
-      setQuizTimeLeft(prev => {
-        if (prev === null) return null
-        if (prev <= 1) {
-          clearInterval(timer)
-          setTimeout(() => {
-            handleAutoSubmitQuiz()
-          }, 0)
-          return 0
-        }
-        return prev - 1
-      })
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [isQuizStarted, quizTimeLeft, submission])
+  const quizTimeLeft = useQuizClock(
+    submission ? null : draft.saved?.seconds_left ?? null,
+    () => {
+      setConfirmModal(null)
+      void performQuizSubmit(quizAnswersRef.current, true)
+    },
+  )
 
   // Fullscreen Request Helper
   const requestExamFullscreen = async () => {
@@ -306,7 +293,7 @@ export function StudentAssignmentSolveClient({
   }
 
   // Record Violation Function (Tab switch / App blur / Fullscreen exit)
-  const recordViolation = (reason: string) => {
+  const recordViolation = useEffectEvent((reason: string) => {
     if (!isQuizStarted || submission || isSubmitting) return
 
     const now = Date.now()
@@ -328,7 +315,7 @@ export function StudentAssignmentSolveClient({
       setViolationReason(reason)
       setIsViolationModalOpen(true)
     }
-  }
+  })
 
   // 1. Fullscreen Change Listener
   useEffect(() => {
@@ -437,7 +424,7 @@ export function StudentAssignmentSolveClient({
 
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault()
-      e.returnValue = "Are you sure you want to leave? Your exam progress will be lost or submitted."
+      e.returnValue = "The quiz timer keeps running. Only saved answers are restored."
       return e.returnValue
     }
 
@@ -451,9 +438,19 @@ export function StudentAssignmentSolveClient({
       showToast("Submissions are closed: The deadline for this quiz has passed.", "error")
       return
     }
-    await requestExamFullscreen()
+    const fullscreen = requestExamFullscreen()
+    const active = await draft.start()
+    await fullscreen
+    if (!active?.answers || !active.questions) {
+      if (document.fullscreenElement) await document.exitFullscreen().catch(() => {})
+      showToast("Unable to start. Check your connection and try again.", "error")
+      return
+    }
+    setAssignment(previous => ({ ...previous, questions: active.questions, attempt: active }))
+    quizAnswersRef.current = active.answers
+    setQuizAnswers(active.answers)
     setIsQuizStarted(true)
-    showToast("🛡️ Secure Lockdown Mode activated. All tabs and external apps must remain closed.", "info")
+    showToast("Quiz started. Stay on this page while you work.", "info")
   }
 
   async function performQuizSubmit(answersToSubmit: number[], isAuto = false) {
@@ -462,9 +459,17 @@ export function StudentAssignmentSolveClient({
       return
     }
 
+    if (finishing.current || submission) return
+    finishing.current = true
     setIsSubmitting(true)
-    const res = await submitAssignmentAction({
-      revision: submission?.revision ?? 0,
+    if (!await draft.flushed()) {
+      finishing.current = false
+      setIsSubmitting(false)
+      showToast("Answers not submitted. Check the save status and try again.", "error")
+      return
+    }
+    const res = await sendWork({
+      revision: 0, // This is the only allowed quiz submission.
       assignment_id: assignment.id,
       student_id: studentId,
       file_url: null,
@@ -473,6 +478,7 @@ export function StudentAssignmentSolveClient({
       language: null,
       subject_id: subjectId,
     })
+    finishing.current = false
     setIsSubmitting(false)
     if (res.success) {
       const newSub = {
@@ -491,7 +497,7 @@ export function StudentAssignmentSolveClient({
         submitted_at: res.submittedAt ?? new Date().toISOString(),
       }
       setSubmission(newSub)
-      setQuizTimeLeft(null)
+      draft.clear()
       setIsQuizStarted(false)
 
       // Exit fullscreen if active
@@ -504,17 +510,13 @@ export function StudentAssignmentSolveClient({
       }
 
       if (isAuto) {
-        showToast("Time is up. Quiz submitted for review.", "info")
+        showToast("Quiz automatically submitted for review.", "info")
       } else {
         showToast("Quiz submitted for review.", "success")
       }
     } else {
       showToast("Error submitting quiz: " + res.error, "error")
     }
-  }
-
-  async function handleAutoSubmitQuiz() {
-    performQuizSubmit(quizAnswersRef.current, true)
   }
 
   const handleManualSubmitQuiz = async () => {
@@ -535,7 +537,7 @@ export function StudentAssignmentSolveClient({
       setConfirmModal({
         isOpen: true,
         title: "Submit Quiz",
-        message: "Are you ready to submit your quiz? Answers will be evaluated immediately.",
+        message: "Submit your quiz for review? Your instructor will publish the result separately.",
         confirmLabel: "Submit Quiz",
         onConfirm: () => performQuizSubmit(quizAnswers, false),
       })
@@ -556,7 +558,7 @@ export function StudentAssignmentSolveClient({
     }
 
     setIsSubmitting(true)
-    const res = await submitAssignmentAction({
+    const res = await sendWork({
       revision: submission?.revision ?? 0,
       assignment_id: assignment.id,
       student_id: studentId,
@@ -591,9 +593,29 @@ export function StudentAssignmentSolveClient({
     }
   }
 
-  // Code execution is intentionally unavailable until an isolated execution service exists.
-  const handleRunCode = () => {
-    showToast("Code execution is unavailable. You can still submit your work for instructor review.", "info")
+  async function saveCodeDraft() {
+    if (!code.trim() || code.length > 100_000 || isPastDueDate) {
+      showToast("Enter a solution of up to 100,000 characters before the deadline.", "error")
+      return false
+    }
+    return codeSaved || draft.saveCode(code, lang, submission?.revision ?? 0)
+  }
+
+  async function handleRunCode() {
+    if (!assignment.simulation || !codeSaved || busy) return
+    setChecking(true)
+    let ok = false
+    try {
+      const result = await simulateCodeCheck(assignment.id, subjectId)
+      ok = result.ok
+    } catch {
+      ok = false
+    } finally {
+      setConsoleLogs([ok
+        ? "Simulation complete. No code was executed."
+        : "Simulated check failed. Your draft is safe. Try again."])
+      setChecking(false)
+    }
   }
 
   const performCodeSubmit = async () => {
@@ -608,7 +630,11 @@ export function StudentAssignmentSolveClient({
     }
 
     setIsSubmitting(true)
-    const res = await submitAssignmentAction({
+    if (!await saveCodeDraft()) {
+      setIsSubmitting(false)
+      return
+    }
+    const res = await sendWork({
       revision: submission?.revision ?? 0,
       assignment_id: assignment.id,
       student_id: studentId,
@@ -640,6 +666,7 @@ export function StudentAssignmentSolveClient({
       status: res.status ?? "pending",
       submitted_at: res.submittedAt ?? new Date().toISOString(),
     })
+    draft.clear()
     setIsResubmitting(false)
     showToast("Code submitted for instructor review. Automated execution is unavailable.", "success")
   }
@@ -896,7 +923,7 @@ export function StudentAssignmentSolveClient({
               {/* Lockdown Pill */}
               <div className="hidden sm:flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-extrabold">
                 <span className="w-2 h-2 rounded-full bg-emerald-500 animate-ping" />
-                <span>Lockdown Active</span>
+                <span>{isFullscreen ? "Fullscreen active" : "Quiz active"}</span>
               </div>
 
               {/* Strikes Counter */}
@@ -1015,7 +1042,7 @@ export function StudentAssignmentSolveClient({
                       Proctored Exam
                     </span>
                     <span className="text-xs font-bold text-slate-400 font-mono">
-                      {assignment.questions?.length || 0} Questions • 10 Minutes
+                      {assignment.attempt?.count ?? 0} Questions • Up to 10 minutes
                     </span>
                   </div>
                   <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900 mt-1 font-['Plus_Jakarta_Sans']">
@@ -1026,13 +1053,13 @@ export function StudentAssignmentSolveClient({
 
               <div className="text-right shrink-0">
                 <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider block">Max Score</span>
-                <span className="text-2xl font-black text-slate-900 font-['Space_Grotesk']">{assignment.max_score || assignment.questions?.length || 100}</span>
+                <span className="text-2xl font-black text-slate-900 font-['Space_Grotesk']">{assignment.max_score || assignment.attempt?.count || 100}</span>
               </div>
             </div>
 
             {/* Exam Description */}
             <div className="text-xs sm:text-sm text-slate-600 leading-relaxed">
-              {assignment.description || "Answer all questions below. Your answers will be automatically evaluated upon submission."}
+              {assignment.description || "Answer all questions. Your instructor will publish your result separately."}
             </div>
 
             {/* 4 Proctoring Rules Grid */}
@@ -1086,13 +1113,13 @@ export function StudentAssignmentSolveClient({
             {/* Launch Quiz Action */}
             <div className="pt-4 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
               <p className="text-xs text-slate-500">
-                Ensure you have a stable connection and all background apps are closed before starting.
+                Answers save as you go. Reloading restores saved answers. The timer continues and the submission deadline still applies.
               </p>
 
               <button
                 type="button"
                 onClick={handleStartQuiz}
-                disabled={preparing || isPastDueDate}
+                disabled={busy || isPastDueDate}
                 className="w-full sm:w-auto px-8 py-3.5 bg-gradient-to-r from-[#6C63FF] via-indigo-600 to-[#8B5CF6] hover:opacity-95 text-white font-extrabold rounded-2xl text-xs shadow-lg shadow-indigo-200 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0"
               >
                 {isPastDueDate ? (
@@ -1260,10 +1287,10 @@ export function StudentAssignmentSolveClient({
                       setIsResubmitting(true)
                       setTextAnswer(submission.code_content ?? "")
                       if (submission.code_content) {
-                        setCode(submission.code_content)
+                        setCode(draft.saved?.source ?? submission.code_content)
                       }
                       if (submission.language) {
-                        setLang(submission.language)
+                        setLang(draft.saved?.language ?? submission.language)
                       }
                       if (submission.file_url) {
                         const existingPath = parsePrivateStoragePath(submission.file_url, "assignments")
@@ -1343,11 +1370,14 @@ export function StudentAssignmentSolveClient({
                                 type="button"
                                 onClick={() => {
                                   if (isPastDueDate) return
-                                  const updated = [...quizAnswers]
+                                  const updated = [...quizAnswersRef.current]
                                   updated[qi] = oi
+                                  quizAnswersRef.current = updated
                                   setQuizAnswers(updated)
+                                  draft.saveAnswers(updated)
                                 }}
-                                disabled={preparing || isPastDueDate}
+                                aria-pressed={isSelected}
+                                disabled={preparing || isPastDueDate || isSubmitting || quizTimeLeft === 0 || draft.status === "conflict"}
                                 className={`w-full text-left px-4 py-3 text-xs font-bold rounded-xl border flex items-center justify-between transition-all disabled:opacity-50 ${
                                   isSelected
                                     ? "bg-indigo-50 border-indigo-300 text-indigo-700 shadow-sm"
@@ -1365,9 +1395,23 @@ export function StudentAssignmentSolveClient({
                       </div>
                     ))}
 
+                    <div role="status" className="text-sm text-slate-700">
+                      {draft.status === "busy" && "Saving answers…"}
+                      {draft.status === "saved" && "Answers saved"}
+                      {draft.status === "conflict" && "Another session changed this quiz. Reload to see your saved answers."}
+                      {draft.status === "failed" && (
+                        <div className="space-y-1 text-rose-800">
+                          <p>Changes did not save. If time has expired, reload to recover the last saved answers.</p>
+                          <button type="button" disabled={quizTimeLeft === 0 || isPastDueDate}
+                            className="font-semibold underline" onClick={() => draft.saveAnswers(quizAnswers)}>
+                            Retry saving answers
+                          </button>
+                        </div>
+                      )}
+                    </div>
                     <button
                       onClick={handleManualSubmitQuiz}
-                      disabled={preparing || isSubmitting || isPastDueDate}
+                      disabled={preparing || isSubmitting || isPastDueDate || draft.status === "failed" || draft.status === "conflict"}
                       className="w-full py-3.5 bg-gradient-to-r from-indigo-600 to-purple-600 hover:opacity-95 disabled:opacity-50 text-white font-extrabold rounded-2xl text-xs flex items-center justify-center gap-2 shadow-lg shadow-indigo-200 transition-all cursor-pointer"
                     >
                       {isSubmitting ? (
@@ -1389,13 +1433,13 @@ export function StudentAssignmentSolveClient({
               </div>
             ) : assignment.type === "Coding Assignment" ? (
               // Coding Playground
-              <div className="space-y-4 flex flex-col h-[580px]">
+              <div className="space-y-4 flex flex-col min-h-[580px]">
                 {/* Resubmission Banner */}
                 {isResubmitting && (
                   <div className="bg-amber-50 border border-amber-200 rounded-2xl p-3 flex items-center justify-between text-xs text-amber-900 font-medium">
                     <div className="flex items-center gap-2">
                       <AlertTriangle size={15} className="text-amber-600 flex-shrink-0" />
-                      <span>Editing mode: Make modifications and re-verify your code to update your submission.</span>
+                      <span>You’re revising a submission. Your instructor sees the previous solution until you resubmit.</span>
                     </div>
                     <button
                       type="button"
@@ -1407,22 +1451,23 @@ export function StudentAssignmentSolveClient({
                   </div>
                 )}
 
-                <div className="flex justify-between items-center bg-slate-50 border rounded-2xl p-3">
+                <div className="flex flex-wrap gap-2 justify-between items-center bg-slate-50 border rounded-2xl p-3">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-bold text-slate-700">Coding Workspace</span>
                     <span className="text-[10px] font-mono font-bold text-slate-400 bg-slate-100 px-2 py-0.5 rounded-md">
                       Execution unavailable
                     </span>
                   </div>
-                  <div className="flex gap-2">
+                  <div className="flex flex-wrap gap-2">
                     {LANGUAGES.map(l => (
                       <button
                         key={l.id}
                         onClick={() => {
+                          if (code === LANG_TEMPLATES[lang]) setCode(LANG_TEMPLATES[l.id] ?? "")
                           setLang(l.id)
-                          setCode(LANG_TEMPLATES[l.id] || "")
                         }}
-                        disabled={preparing || isPastDueDate}
+                        aria-pressed={lang === l.id}
+                        disabled={busy || isPastDueDate}
                         className={`px-2.5 py-1 text-[10px] font-bold rounded-lg border transition-all disabled:opacity-50 cursor-pointer ${
                           lang === l.id
                             ? "bg-slate-800 border-slate-800 text-white shadow-sm"
@@ -1440,36 +1485,45 @@ export function StudentAssignmentSolveClient({
                   <textarea
                     value={code}
                     onChange={e => setCode(e.target.value)}
-                    disabled={preparing || isPastDueDate}
+                    aria-label="Code solution"
+                    maxLength={100000}
+                    disabled={busy || isPastDueDate}
                     placeholder="Write your code solution here..."
                     spellCheck={false}
                     className="flex-1 bg-slate-900 text-green-400 p-4 font-mono text-xs leading-relaxed resize-none focus:outline-none disabled:opacity-75"
                     style={{ tabSize: 4 }}
                   />
-                  <div className="bg-slate-900 border-t border-slate-800 px-4 py-3 flex items-center justify-between gap-2 flex-shrink-0">
+                  <div className="bg-slate-900 border-t border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-2 flex-shrink-0">
                     <button
                       type="button"
-                      onClick={() => setCode(LANG_TEMPLATES[lang] || "")}
-                      disabled={preparing || isPastDueDate}
+                      onClick={() => setConfirmModal({
+                        isOpen: true, title: "Reset template?", message: "Replace the current editor text with the default template? This does not change your saved draft.",
+                        confirmLabel: "Reset template", onConfirm: () => setCode(LANG_TEMPLATES[lang] || ""),
+                      })}
+                      disabled={busy || isPastDueDate}
                       className="text-[10px] font-bold text-slate-400 hover:text-slate-200 flex items-center gap-1 transition-colors cursor-pointer"
                       title="Reset code template"
                     >
                       <RotateCcw size={11} /> Reset Template
                     </button>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button type="button" disabled={busy || isPastDueDate || draft.status === "conflict"}
+                        onClick={saveCodeDraft}
+                        className="rounded-lg border border-slate-600 px-3 py-2 text-xs font-bold text-white disabled:opacity-60">
+                        Save code draft
+                      </button>
                       <button
                         type="button"
                         onClick={handleRunCode}
-                        disabled
+                        disabled={!assignment.simulation || !codeSaved || busy || isPastDueDate}
                         className="px-4 py-1.5 bg-slate-800 hover:bg-slate-700 active:scale-95 disabled:opacity-50 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all border border-slate-700"
                       >
-                        <Lock size={12} />
-                        Execution Unavailable
+                        {assignment.simulation ? "Simulate code check" : <><Lock size={12} /> Execution Unavailable</>}
                       </button>
                       <button
                         type="button"
                         onClick={handleSubmitCode}
-                        disabled={preparing || isSubmitting || isPastDueDate}
+                        disabled={busy || isPastDueDate || draft.status === "conflict"}
                         className="px-4 py-1.5 bg-indigo-600 hover:bg-indigo-700 active:scale-95 disabled:opacity-50 text-white text-xs font-bold rounded-lg flex items-center gap-1.5 cursor-pointer transition-all shadow-sm"
                       >
                         {isSubmitting ? (
@@ -1490,6 +1544,14 @@ export function StudentAssignmentSolveClient({
                   </div>
                 </div>
 
+                <p role="status" className="text-xs font-medium text-slate-700">
+                  {draft.status === "busy" ? "Saving code…"
+                    : draft.status === "failed" ? "Could not save your draft. Check the connection and save again."
+                    : draft.status === "conflict" ? "This draft changed in another session. Copy your work before reloading."
+                    : codeSaved ? "Code draft saved"
+                    : "Save a private draft before leaving this page."}
+                </p>
+
                 {/* Console output */}
                 <div className="h-32 bg-slate-950 border border-slate-800 rounded-2xl overflow-hidden flex flex-col flex-shrink-0">
                   <div className="bg-slate-900 border-b border-slate-800 px-3 py-1.5 text-[9px] font-bold text-slate-400 uppercase tracking-wider flex items-center justify-between">
@@ -1504,7 +1566,7 @@ export function StudentAssignmentSolveClient({
                       Clear
                     </button>
                   </div>
-                  <div className="flex-grow p-3 overflow-y-auto font-mono text-[10px] leading-normal space-y-1 bg-slate-950 text-left">
+                  <div role="log" className="flex-grow p-3 overflow-y-auto font-mono text-[10px] leading-normal space-y-1 bg-slate-950 text-left">
                     {consoleLogs.map((l, i) => {
                       const isSuccess = l.includes("[SUCCESS]") || l.includes("✓")
                       const isFailed = l.includes("[FAILED]") || l.includes("✗") || l.includes("ERROR]") || l.includes("REJECTED]")

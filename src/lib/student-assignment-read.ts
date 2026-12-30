@@ -2,6 +2,8 @@ import "server-only"
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
+import { localSimulationEnabled } from "@/lib/local-simulation"
+import type { CourseAttempt } from "@/lib/course-attempt"
 import { toStudentAssignmentView } from "@/lib/student-assignment-view"
 
 const STUDENT_ASSIGNMENT_COLUMNS =
@@ -25,7 +27,8 @@ export async function loadStudentAssignment(
   if (profileError || profile?.role !== "STUDENT" || profile.is_active !== true) return null
 
   // This read is deliberately performed through the student's session. RLS
-  // must authorize the row before service-role access can fetch quiz prompts.
+  // must authorize the row before obtaining its deadline. Prompts use a
+  // separate student-authorized read, without answer keys or test cases.
   let assignmentQuery = supabase
     .from("assignments")
     .select(STUDENT_ASSIGNMENT_COLUMNS)
@@ -37,14 +40,21 @@ export async function loadStudentAssignment(
   if (assignmentError || !assignment) return null
 
   // Use the canonical timestamp only for the assignment authorized above.
-  const source = createSupabaseAdminClient().from("assignments")
-  const query = assignment.type === "Quiz" ? source.select("due_at,questions") : source.select("due_at")
-  const {data:secured,error:detailsError} = await query
+  const {data:secured,error:detailsError} = await createSupabaseAdminClient()
+    .from("assignments")
+    .select("due_at")
     .eq("id",assignment.id)
     .eq("subject_id",assignment.subject_id)
     .maybeSingle()
   if (detailsError || !secured) return null
-  const questions = "questions" in secured ? secured.questions : null
+  let attempt:CourseAttempt|null = null
+  if(assignment.type==="Quiz" || assignment.type==="Coding Assignment"){
+    const {data,error}=await supabase.rpc("course_attempt",{
+      p_assignment:assignment.id,p_subject:assignment.subject_id,p_action:"read",
+    })
+    if(error || !data) return null
+    attempt=data
+  }
 
   const { data: submission, error: submissionError } = await supabase
     .from("submissions")
@@ -61,7 +71,9 @@ export async function loadStudentAssignment(
     assignment: toStudentAssignmentView({
       ...assignment,
       due_date: secured.due_at ?? assignment.due_date,
-      questions,
+      questions:attempt?.questions ?? null,
+      attempt,
+      simulation:assignment.type==="Coding Assignment" && localSimulationEnabled(),
       test_cases: null,
     }),
     submission,

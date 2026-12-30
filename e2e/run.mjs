@@ -104,6 +104,7 @@ try {
       RESEND_API_KEY: 're_fixture_' + randomUUID(),
       RESEND_FROM_EMAIL: 'synthetic@skillarc-fixtures.invalid',
       APPLICATION_VERIFICATION_SECRET: randomUUID() + randomUUID(),
+      SKILLARC_SIMULATION_KEY: 'fixture_' + randomUUID(),
       WEB_TEST_PASSWORD: password,
       WEB_FACULTY: ids.faculty,
       WEB_UNASSIGNED: ids.unassigned,
