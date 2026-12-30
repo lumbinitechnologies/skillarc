@@ -151,3 +151,59 @@ test('institution-admin-campus-setup configure the academic catalog and refuse o
     }
   }
 });
+
+test('institution-admin-intakes date validation, opening and manual closure with stale application', async ({
+  login, page, browser,
+}) => {
+  await login('admin', adminPath + 'intakes');
+  const name = 'Synthetic spring cohort';
+  await page.getByRole('button', { name: 'Create Cohort' }).click();
+  await page.getByLabel('Cohort Name').fill(name);
+  const start = page.getByLabel('Start Date');
+  const end = page.getByLabel('End Date');
+  const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  await start.fill(day(14));
+  await end.fill(day(7));
+  await page.getByLabel(/Capacity/).fill('1');
+  const create = page.getByRole('button', { name: 'Create', exact: true });
+  await create.click();
+  await expect(page.getByRole('alert').filter({ hasText: /end date/i })).toBeVisible();
+  expect(await named('intakes', name)).toEqual([]);
+  await end.fill(day(95));
+  await create.click();
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(page.getByText(name, { exact: true })).toBeVisible();
+  const [cohort] = await named('intakes', name);
+  expect(cohort).toMatchObject({ institution_id, start_date: day(14), end_date: day(95),
+    capacity: 1, admissions_open: false, confirmed_count: 0 });
+  const visitor = await browser.newPage();
+  const button = state => page.getByRole('button', { name: state + ' admissions for ' + name });
+  const option = visitor.getByRole('button', { name: new RegExp(name) });
+  try {
+    await visitor.goto('/apply/' + institution_id);
+    await expect(visitor.getByText('No intakes are available for applications.', { exact: true })).toBeVisible();
+    await expect(option).toHaveCount(0);
+    await button('Open').click();
+    await expect(button('Close')).toBeVisible();
+    await visitor.reload();
+    await expect(option).toBeVisible();
+    await option.click();
+    await expect(option).toHaveAttribute('aria-pressed', 'true');
+    await button('Close').click();
+    await expect(button('Open')).toBeVisible();
+    const data = { institution_id, program_id: fixtureId(102), intake_id: cohort.id,
+      first_name: 'Stale', last_name: 'Form', email: 'stale@skillarc-fixtures.invalid' };
+    const submit = payload => visitor.request.post('/api/admissions/public-apply', { data: payload });
+    expect((await submit(data)).status()).toBe(409);
+    expect((await submit({ ...data, intake_id: undefined })).status()).toBe(409);
+    expect(await rows(fixtures().from('admissions_applications').select('id').eq('email', data.email))).toEqual([]);
+    await visitor.reload();
+    await expect(visitor.getByText('No intakes are available for applications.', { exact: true })).toBeVisible();
+    await expect(option).toHaveCount(0);
+    expect(await named('intakes', name)).toMatchObject([{ admissions_open: false }]);
+  } finally {
+    await visitor.close();
+    await rows(fixtures().from('intakes').delete().eq('id', cohort.id));
+  }
+});

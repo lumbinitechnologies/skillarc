@@ -7,7 +7,7 @@ const adminRoles = new Set(["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"])
 
 async function access(id: string) {
   const actor = await getCurrentUserContext()
-  if (!actor?.institution_id || !adminRoles.has(actor.role)) return null
+  if (!actor?.is_active || actor.isImpersonating || !actor.institution_id || !adminRoles.has(actor.role)) return null
   const admin = createSupabaseAdminClient()
   const { data: application } = await admin
     .from("admissions_applications")
@@ -46,7 +46,7 @@ export async function POST(request: NextRequest, { params }: Context) {
   if (!payload || typeof payload !== "object") return NextResponse.json({ error: "A complete enrolment package is required" }, { status: 400 })
   const { data, error } = await current.admin.rpc("admissions_convert_to_enrolment", { p_application_id: id, p_actor_id: current.actor.id, p_payload: payload })
   if (error) {
-    const status = error.code === "42501" ? 403 : error.code === "23505" ? 409 : 400
+    const status = error.code === "42501" ? 403 : ["23505", "23514"].includes(error.code) ? 409 : 400
     return NextResponse.json({ error: error.message }, { status })
   }
   return NextResponse.json(data, { status: data?.idempotent ? 200 : 201 })

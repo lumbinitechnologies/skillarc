@@ -2,6 +2,26 @@ import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
+import { academicTimeContext } from "@/lib/academic-time-zone"
+
+async function availableIntakes(campus: string) {
+  const db = createSupabaseAdminClient()
+  const [cohorts, institution] = await Promise.all([
+    db.from("intakes").select("id,name,start_date,end_date,institution_id,capacity,confirmed_count,admissions_open")
+      .eq("institution_id", campus).order("start_date"),
+    db.from("institutions").select("academic_time_zone").eq("id", campus).maybeSingle(),
+  ])
+  if (cohorts.error || institution.error) throw new Error("Unable to verify available cohorts")
+  const today = academicTimeContext(institution.data?.academic_time_zone ?? "UTC", new Date()).today
+  const available = cohorts.data.filter(row => row.admissions_open &&
+    today && today <= row.end_date && (row.capacity === null || row.confirmed_count < row.capacity))
+  return {
+    intakeRequired: cohorts.data.length > 0,
+    intakes: available.map(({ id, name, start_date, end_date, institution_id }) =>
+      ({ id, name, start_date, end_date, institution_id })),
+  }
+}
+
 // GET: Fetch institutions, programs, intakes, and active fee configurations for public apply form
 export async function GET(request: NextRequest) {
   try {
@@ -21,13 +41,15 @@ export async function GET(request: NextRequest) {
           i.id.toLowerCase() === clean ||
           i.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") === clean ||
           i.name.toLowerCase().replace(/[^a-z0-9]+/g, "") === clean.replace(/[^a-z0-9]+/g, "") ||
-          i.domain?.toLowerCase() === clean ||
-          i.name.toLowerCase().includes(clean)
+          i.domain?.toLowerCase() === clean
       ) || null
     }
 
     const targetInstitutionId = targetInstitution?.id || (institutions && institutions.length > 0 ? institutions[0].id : null)
 
+    if ((slugOrId && !targetInstitution) || !targetInstitutionId) {
+      return NextResponse.json({ error: "Institution not found" }, { status: 404 })
+    }
     // Fetch programs
     let progQuery = admin.from("programs").select("id, name, department_id, institution_id")
     if (targetInstitutionId) {
@@ -35,12 +57,8 @@ export async function GET(request: NextRequest) {
     }
     const { data: programs } = await progQuery
 
-    // Fetch intakes
-    let intakeQuery = admin.from("intakes").select("id, name, start_date, end_date, institution_id")
-    if (targetInstitutionId) {
-      intakeQuery = intakeQuery.eq("institution_id", targetInstitutionId)
-    }
-    const { data: intakes } = await intakeQuery
+    const { intakes, intakeRequired } = await availableIntakes(targetInstitutionId)
+    const eligible = new Set(intakes.map(row => row.id))
 
     // Fetch active fee configurations
     let feeQuery = admin.from("admission_fee_configurations").select("id, institution_id, program_id, intake_id, amount, currency").eq("is_active", true)
@@ -53,8 +71,9 @@ export async function GET(request: NextRequest) {
       institutions: institutions ?? [],
       targetInstitution: institutions?.find((i) => i.id === targetInstitutionId) ?? null,
       programs: programs ?? [],
-      intakes: intakes ?? [],
-      fees: fees ?? [],
+      intakes,
+      intakeRequired,
+      fees: (fees ?? []).filter(row => eligible.has(row.intake_id)),
     })
   } catch (error: unknown) {
     console.error("Public apply meta error:", error)
@@ -101,8 +120,7 @@ export async function POST(request: NextRequest) {
         (i) =>
           i.id.toLowerCase() === slug ||
           i.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug ||
-          i.domain?.toLowerCase() === slug ||
-          i.name.toLowerCase().includes(slug)
+          i.domain?.toLowerCase() === slug
       )
       if (found) finalInstId = found.id
     }
@@ -126,72 +144,28 @@ export async function POST(request: NextRequest) {
       .eq("institution_id", finalInstId)
       .maybeSingle()
 
-    // If intake_id is provided, verify or find default intake
-    let finalIntakeId = intake_id
-    let { data: intake } = finalIntakeId
-      ? await admin
-          .from("intakes")
-          .select("id, name, start_date, end_date")
-          .eq("id", finalIntakeId)
-          .eq("institution_id", finalInstId)
-          .maybeSingle()
-      : { data: null }
-
-    if (!intake) {
-      // Find any intake for institution
-      const { data: fallbackIntake } = await admin
-        .from("intakes")
-        .select("id, name, start_date, end_date")
-        .eq("institution_id", finalInstId)
-        .order("start_date", { ascending: true })
-        .limit(1)
-        .maybeSingle()
-
-      intake = fallbackIntake || {
-        id: null,
-        name: "Standard Academic Intake",
-        start_date: new Date().toISOString().split("T")[0],
-        end_date: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      }
-      finalIntakeId = intake?.id || null
-    }
-
     if (!program) {
       return NextResponse.json({ error: "Selected qualification is invalid for this college." }, { status: 400 })
     }
-
-    // 2. Resolve fee configuration if not provided
-    let finalFeeId = fee_configuration_id
-    if (!finalFeeId && finalIntakeId) {
-      const { data: activeFee } = await admin
-        .from("admission_fee_configurations")
-        .select("id")
-        .eq("institution_id", finalInstId)
-        .eq("program_id", program_id)
-        .eq("intake_id", finalIntakeId)
-        .eq("is_active", true)
-        .maybeSingle()
-
-      finalFeeId = activeFee?.id ?? null
+    const { intakes, intakeRequired } = await availableIntakes(finalInstId)
+    const chosen = intakes.find(row => row.id === intake_id)
+    if ((intake_id || intakeRequired) && !chosen) {
+      return NextResponse.json({ error: "This intake is closed or full. Choose an available intake." }, { status: 409 })
     }
-
-    // If still no fee config, auto-create a default base fee config for this intake/program
-    if (!finalFeeId && finalIntakeId) {
-      const { data: newFee } = await admin
-        .from("admission_fee_configurations")
-        .insert({
-          institution_id: finalInstId,
-          program_id,
-          intake_id: finalIntakeId,
-          amount: 12000,
-          currency: "AUD",
-          version: 1,
-          is_active: true,
-        })
-        .select("id")
-        .single()
-
-      finalFeeId = newFee?.id
+    // Campuses without configured cohorts support an undated expression of interest.
+    const intake = chosen ?? { id: null, name: "Standard Academic Intake", start_date: null, end_date: null }
+    const finalIntakeId = intake.id
+    let finalFeeId = null
+    if (finalIntakeId) {
+      const result = await admin.from("admission_fee_configurations").select("id")
+        .eq("institution_id", finalInstId).eq("program_id", program_id)
+        .eq("intake_id", finalIntakeId).eq("is_active", true)
+        .order("version", { ascending: false }).limit(1).maybeSingle()
+      if (result.error) throw result.error
+      finalFeeId = result.data?.id ?? null
+    }
+    if (fee_configuration_id && fee_configuration_id !== finalFeeId) {
+      return NextResponse.json({ error: "Fee configuration is no longer valid." }, { status: 409 })
     }
 
     // 3. Generate a clean tracking reference code: APP-YYYY-XXXX
@@ -271,42 +245,12 @@ export async function POST(request: NextRequest) {
       },
     }
 
-    // Try inserting full payload with all columns
-    let appData = null
-    const { data: insertedFull, error: fullError } = await admin
-      .from("admissions_applications")
-      .insert(fullPayload)
-      .select()
-      .single()
-
-    if (fullError) {
-      console.warn("Full payload insert fallback:", fullError.message)
-      // Fallback 1: Try with reference_number + base
-      const { data: insertedRef, error: refError } = await admin
-        .from("admissions_applications")
-        .insert({ ...basePayload, reference_number: referenceCode })
-        .select()
-        .single()
-
-      if (refError) {
-        // Fallback 2: Base columns only
-        const { data: insertedBase, error: baseError } = await admin
-          .from("admissions_applications")
-          .insert(basePayload)
-          .select()
-          .single()
-
-        if (baseError) {
-          console.error("Failed to insert admissions_applications:", baseError)
-          throw baseError
-        }
-        appData = insertedBase
-      } else {
-        appData = insertedRef
-      }
-    } else {
-      appData = insertedFull
+    const { data: appData, error: insertError } = await admin
+      .from("admissions_applications").insert(fullPayload).select().single()
+    if (insertError?.code === "23514") {
+      return NextResponse.json({ error: "Intake or application details changed. Refresh and retry." }, { status: 409 })
     }
+    if (insertError) throw insertError
 
     // 5. Store uploaded documents into admission_documents
     if (formattedDocs.length > 0) {

@@ -143,7 +143,7 @@ function StatusContentForId({ initialId }: { initialId: string }) {
 
       setDecisionMsg(
         decision === "accept"
-          ? `Offer successfully accepted! Acceptance Reference: ${data.acceptance_reference || "ACC-2026-CONFIRMED"}`
+          ? "Offer accepted. Acceptance does not reserve a seat. Enrolment is subject to availability."
           : "Application has been updated as declined."
       )
 
@@ -417,7 +417,7 @@ function StatusContentForId({ initialId }: { initialId: string }) {
                           Total Tuition & Enrolment Fees: <strong>${latestOffer.course_fees?.toLocaleString()} AUD</strong>
                         </p>
                         <p>
-                          To accept this offer, please complete the digital signature declaration below.
+                          Acceptance does not reserve a seat. Enrolment is subject to availability. Complete the declaration below to accept.
                         </p>
                       </div>
                     )}
@@ -470,7 +470,8 @@ function StatusContentForId({ initialId }: { initialId: string }) {
                       <div className="space-y-0.5 font-sans">
                         <p className="font-bold text-sm text-[#00C2A8]">Offer Legally Accepted & Executed</p>
                         <p className="text-slate-300">
-                          Your digital acceptance is on file. The institution registrar will finalize your student portal credentials shortly.
+                          {application.status === "ENROLLED" ? "Your enrolment is confirmed." :
+                            "Acceptance does not reserve a seat. Enrolment is subject to availability."}
                         </p>
                       </div>
                     </div>

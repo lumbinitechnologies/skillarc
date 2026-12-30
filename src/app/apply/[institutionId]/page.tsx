@@ -45,6 +45,7 @@ export default function InstitutionApplyPage({
   const [submitting, setSubmitting] = useState(false)
   const [institution, setInstitution] = useState<Institution | null>(null)
   const [programs, setPrograms] = useState<Program[]>([])
+  const [intakeRequired, setIntakeRequired] = useState(false)
   const [intakes, setIntakes] = useState<Intake[]>([])
 
   // Form State
@@ -160,6 +161,7 @@ export default function InstitutionApplyPage({
           setInstitution(target || null)
           setPrograms(data.programs || [])
           setIntakes(data.intakes || [])
+          setIntakeRequired(Boolean(data.intakeRequired))
 
           if (data.programs?.length > 0) {
             setSelectedProgramId(data.programs[0].id)
@@ -181,6 +183,10 @@ export default function InstitutionApplyPage({
     if (!form.reportValidity()) return
     if (step === 1 && !selectedProgramId) {
       setErrorMsg("Choose an available program to continue.")
+      return
+    }
+    if (step === 1 && intakeRequired && !selectedIntakeId) {
+      setErrorMsg("No intakes are available for applications.")
       return
     }
     const missing = documents.find((doc) => doc.required && !doc.fileData)
@@ -490,6 +496,9 @@ export default function InstitutionApplyPage({
                         )}
                       </div>
 
+                      {intakeRequired && intakes.length === 0 && (
+                        <p role="status" className="text-sm text-amber-200">No intakes are available for applications.</p>
+                      )}
                       {intakes.length > 0 && (
                         <div className="pt-2">
                           <label className="block text-xs font-bold uppercase tracking-wider font-['Space_Mono',monospace] text-slate-300 mb-2">
@@ -497,7 +506,9 @@ export default function InstitutionApplyPage({
                           </label>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             {intakes.map((intake) => (
-                              <div
+                              <button
+                                type="button"
+                                aria-pressed={selectedIntakeId === intake.id}
                                 key={intake.id}
                                 onClick={() => setSelectedIntakeId(intake.id)}
                                 className={`p-3.5 rounded-2xl border cursor-pointer transition-all ${
@@ -506,13 +517,13 @@ export default function InstitutionApplyPage({
                                     : "border-[#3A6DAF]/30 bg-[#0B132B]/60 hover:border-[#EAAD62]/60"
                                 }`}
                               >
-                                <div className="font-bold text-xs text-[#EFEAD8] font-['Space_Grotesk',sans-serif]">
+                                <span className="block font-bold text-xs text-[#EFEAD8] font-['Space_Grotesk',sans-serif]">
                                   {intake.name}
-                                </div>
-                                <div className="text-[10px] text-slate-400 font-['Space_Mono',monospace] mt-1">
+                                </span>
+                                <span className="block text-[10px] text-slate-400 font-['Space_Mono',monospace] mt-1">
                                   Starts: {intake.start_date}
-                                </div>
-                              </div>
+                                </span>
+                              </button>
                             ))}
                           </div>
                         </div>

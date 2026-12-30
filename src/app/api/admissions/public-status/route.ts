@@ -280,7 +280,7 @@ export async function POST(request: NextRequest) {
       status: newStatus,
       acceptance_reference: acceptanceRef,
       message: isAccepting
-        ? "Congratulations! Your offer acceptance has been received. The admissions office will now finalize your enrolment and activate your student portal."
+        ? "Offer accepted. Acceptance does not reserve a seat. Enrolment is subject to availability."
         : "Offer declined successfully.",
     })
   } catch (err: unknown) {

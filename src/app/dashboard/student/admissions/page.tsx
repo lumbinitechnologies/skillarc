@@ -71,6 +71,11 @@ export default function StudentAdmissionsPage() {
         <p className="text-xs text-slate-500">View admission statuses, offer letter proposals, and sign enrollment agreements</p>
       </div>
 
+      {["OFFER_SENT", "OFFER_ACCEPTED"].includes(status) && (
+        <p role="status" className="rounded-xl bg-amber-50 p-4 text-sm text-amber-900">
+          Acceptance does not reserve a seat. Enrolment is subject to availability.
+        </p>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
         {/* Status Tracker */}
         <div className="md:col-span-2 space-y-6">

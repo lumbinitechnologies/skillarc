@@ -51,7 +51,7 @@ export async function seed(directory, env, password) {
     assert.equal(marks.error, null);
     const flags = await admin
       .from('organizations')
-      .update({ features: ['billing', 'placements', 'report_cards', 'admissions_workflow', 'video_call'] })
+      .update({ features: ['billing', 'placements', 'report_cards', 'admissions_workflow', 'intake_cohorts', 'video_call'] })
       .eq('id', fixtureId(1))
       .select('id')
       .single();
@@ -165,7 +165,7 @@ export async function seed(directory, env, password) {
       email,
       role,
       is_active: true,
-      institution_id: role.endsWith('_ADMIN') ? null : fixtureId(100),
+      institution_id: ['ORG_ADMIN', 'SUPER_ADMIN'].includes(role) ? null : fixtureId(100),
       department_id: role.endsWith('_ADMIN') ? null : fixtureId(name === 'neighbor' ? 701 : 101),
       organization_id: role === 'SUPER_ADMIN' ? null : fixtureId(1),
     }));
