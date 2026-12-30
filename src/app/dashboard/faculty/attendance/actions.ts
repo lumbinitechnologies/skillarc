@@ -1,6 +1,8 @@
 "use server"
 
-import { relationOne } from "@/lib/academic-content-types"
+import { getAttendancePeriods } from "./period-picker-action"
+import { getCurrentUserContext } from "@/lib/user-context"
+import { relationOne, type AttendanceStudent } from "@/lib/academic-content-types"
 
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
@@ -55,129 +57,88 @@ function normalizeStatus(status: string) {
   }
 }
 
-export async function getExistingAttendanceAction({
-  subjectId,
-  sectionId,
-  attendanceDate,
-  period,
-}: Omit<SaveAttendancePayload, "records">) {
-  const supabase = await createSupabaseServerClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
+interface RegisterRead {
+  success: boolean
+  error?: string
+  exists?: boolean
+  roster?: AttendanceStudent[]
+  records?: Record<string, string>
+  notes?: Record<string, string>
+  sessionId?: string
+  sessionNotes?: string
+  isLoggedByOther?: boolean
+  facultyName?: string
+  loggedByFacultyName?: string
+  loggedByFacultyEmail?: string
+  loggedSubjectName?: string
+  loggedSubjectCode?: string
+  loggedSubjectId?: string
+  loggedByFacultyId?: string
+  canEdit?: boolean
+}
 
-  if (!user) {
-    return { success: false, error: "Please sign in again to view attendance." }
+type Selection = Pick<SaveAttendancePayload, "sectionId" | "subjectId" | "attendanceDate" | "period">
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i
+
+async function register(input: Omit<Selection, "period"> & { period: number | null }, admin: boolean): Promise<RegisterRead> {
+  const actor = await getCurrentUserContext()
+  if (!actor?.is_active || actor.isImpersonating || !actor.institution_id ||
+    !(admin ? actor.role === "INSTITUTION_ADMIN" : ["FACULTY","HOD","PROGRAM_HEAD"].includes(actor.role))) {
+    return { success:false, error:"Access denied." }
   }
+  const { sectionId, subjectId, attendanceDate, period } = input
+  if (!uuid.test(sectionId) || !uuid.test(subjectId) || (period !== null && (!Number.isSafeInteger(period) || period < 1)) ||
+      typeof attendanceDate !== "string" || !isCalendarDate(attendanceDate))
+    return { success:false, error:"Choose a class, subject, period and date." }
 
-  if (!Number.isSafeInteger(period) || period < 1 || typeof attendanceDate !== "string" || !isCalendarDate(attendanceDate)) {
-    return { success: false, error: "Please select a valid date and period before loading attendance.", exists: false }
+  const db = createSupabaseAdminClient()
+  const { data, error } = await db.rpc("attendance_roster", {
+    p_actor:actor.id, p_section:sectionId, p_subject:subjectId, p_date:attendanceDate,
+  })
+  if (error || !Array.isArray(data)) return { success:false, error:"The roster is unavailable for this selection." }
+  const roster: AttendanceStudent[] = data
+  if (period === null) return { success: true, roster }
+  const { data: session, error: issue } = await db.from("attendance_sessions")
+    .select("id,subject_id,faculty_id,session_notes,faculty:faculty_id(name)")
+    .eq("section_id",sectionId).eq("attendance_date",attendanceDate).eq("period",period).maybeSingle()
+  if (issue) return { success:false, error:"Check the session before making changes." }
+  if (!session) return { success:true, roster, exists:false, records:{}, notes:{}, sessionNotes:"" }
+  if (session.subject_id !== subjectId)
+    return { success:false, error:"Another subject already occupies this period." }
+  const { data: marks, error: failure } = await db.from("attendance_records").select("student_id,status,notes")
+    .eq("session_id",session.id)
+  if (failure || !marks) return { success:false, error:"Marks could not be loaded." }
+  const allowed = new Set(roster.map(s => s.id))
+  const records: Record<string,string> = {}
+  const notes: Record<string,string> = {}
+  for (const mark of marks) {
+    if (!allowed.has(mark.student_id) || mark.status === "NOT_MARKED") continue
+    if (mark.student_id in records) return { success:false, error:"Duplicate marks require review." }
+    records[mark.student_id] = formatStatus(mark.status)
+    if (mark.notes) notes[mark.student_id] = mark.notes
   }
-  const normalizedPeriod = period
+  const facultyName = relationOne(session.faculty)?.name || "Another staff member"
+  return { success:true, exists:true, roster, records, notes, sessionId:session.id, sessionNotes:session.session_notes ?? "",
+    facultyName, loggedByFacultyName:facultyName, loggedByFacultyId:session.faculty_id,
+    loggedSubjectId:subjectId, isLoggedByOther:!admin && session.faculty_id !== actor.id }
+}
 
-  // 1. Look for any existing session for this section, date, and period (cross-faculty check)
-  const { data: existingSession, error: sessionLookupError } = await supabase
-    .from("attendance_sessions")
-    .select("id, faculty_id, subject_id, session_notes")
-    .eq("section_id", sectionId)
-    .eq("attendance_date", attendanceDate)
-    .eq("period", normalizedPeriod)
-    .maybeSingle()
+export async function getRegisterSetupAction(sectionId: string, subjectId: string, attendanceDate: string) {
+  const [result, preview] = await Promise.all([
+    getAttendancePeriods(sectionId, subjectId, attendanceDate),
+    register({ sectionId, subjectId, attendanceDate, period: null }, false),
+  ])
+  if ("error" in result) return { result, roster: [] }
+  if (!preview.success) return { result: { error: preview.error ?? "Unable to load the register." }, roster: [] }
+  return { result, roster: preview.roster ?? [] }
+}
 
-  if (sessionLookupError) {
-    return { success: false, error: sessionLookupError.message, exists: false }
-  }
+export async function getExistingAttendanceAction(input: Selection) {
+  return register(input,false)
+}
 
-  if (!existingSession?.id) {
-    return { success: true, exists: false, records: {}, notes: {}, sessionNotes: "", isLoggedByOther: false }
-  }
-
-  // Fetch faculty and subject info if marked
-  const isLoggedByOther = Boolean(existingSession.faculty_id && existingSession.faculty_id !== user.id)
-  let loggedByFacultyName = "Another Faculty"
-  let loggedByFacultyEmail = ""
-  let loggedSubjectName = ""
-  let loggedSubjectCode = ""
-
-  if (existingSession.faculty_id) {
-    const { data: facultyUser } = await supabase
-      .from("users")
-      .select("name, email")
-      .eq("id", existingSession.faculty_id)
-      .maybeSingle()
-    if (facultyUser) {
-      loggedByFacultyName = facultyUser.name || "Another Faculty"
-      loggedByFacultyEmail = facultyUser.email || ""
-    }
-  }
-
-  if (existingSession.subject_id) {
-    const { data: subjectData } = await supabase
-      .from("subjects")
-      .select("name, code")
-      .eq("id", existingSession.subject_id)
-      .maybeSingle()
-    if (subjectData) {
-      loggedSubjectName = subjectData.name || ""
-      loggedSubjectCode = subjectData.code || ""
-    }
-  }
-
-  const { data: existingRecords = [], error: recordsError } = await supabase
-    .from("attendance_records")
-    .select("student_id, status, notes")
-    .eq("session_id", existingSession.id)
-
-  if (recordsError) {
-    // Fallback if notes column not present
-    const { data: fallbackRecords = [] } = await supabase
-      .from("attendance_records")
-      .select("student_id, status")
-      .eq("session_id", existingSession.id)
-
-    const records = Object.fromEntries(
-      (fallbackRecords as Array<{ student_id: string; status: string }>).map((row) => [row.student_id, formatStatus(row.status)])
-    )
-    return {
-      success: true,
-      exists: true,
-      sessionId: existingSession.id,
-      records,
-      notes: {},
-      sessionNotes: existingSession.session_notes || "",
-      isLoggedByOther,
-      loggedByFacultyId: existingSession.faculty_id,
-      loggedByFacultyName,
-      loggedByFacultyEmail,
-      loggedSubjectId: existingSession.subject_id,
-      loggedSubjectName,
-      loggedSubjectCode,
-    }
-  }
-
-  const records = Object.fromEntries(
-    (existingRecords as Array<{ student_id: string; status: string; notes?: string }>).map((row) => [row.student_id, formatStatus(row.status)])
-  )
-
-  const notes = Object.fromEntries(
-    (existingRecords as Array<{ student_id: string; status: string; notes?: string }>).filter(r => r.notes).map((row) => [row.student_id, row.notes || ""])
-  )
-
-  return {
-    success: true,
-    exists: true,
-    sessionId: existingSession.id,
-    records,
-    notes,
-    sessionNotes: existingSession.session_notes || "",
-    isLoggedByOther,
-    loggedByFacultyId: existingSession.faculty_id,
-    loggedByFacultyName,
-    loggedByFacultyEmail,
-    loggedSubjectId: existingSession.subject_id,
-    loggedSubjectName,
-    loggedSubjectCode,
-  }
+export async function getAdminAttendanceAction(input: Selection) {
+  return register(input,true)
 }
 
 export async function saveAttendanceAction({
@@ -344,98 +305,6 @@ export async function saveAttendanceAction({
   revalidatePath("/dashboard/faculty/attendance")
 
   return { success: true }
-}
-
-export async function getAdminAttendanceAction({
-  subjectId,
-  sectionId,
-  attendanceDate,
-  period,
-}: {
-  subjectId: string
-  sectionId: string
-  attendanceDate: string
-  period: number
-}) {
-  const adminClient = createSupabaseAdminClient()
-  const supabase = await createSupabaseServerClient()
-  const {
-    data: { user },
-  } = await supabase.auth.getUser()
-
-  if (!user) {
-    return { success: false, error: "Please sign in again to view attendance." }
-  }
-
-  // Verify the user is an institution admin
-  const { data: profile } = await adminClient
-    .from("users")
-    .select("role, institution_id")
-    .eq("id", user.id)
-    .single()
-
-  if (profile?.role !== "INSTITUTION_ADMIN") {
-    return { success: false, error: "Access denied." }
-  }
-
-  const normalizedPeriod = Number.parseInt(String(period), 10)
-  if (Number.isNaN(normalizedPeriod)) {
-    return { success: false, error: "Please select a valid period before loading attendance.", exists: false }
-  }
-
-  // Query session regardless of faculty_id
-  const { data: existingSession, error: sessionLookupError } = await adminClient
-    .from("attendance_sessions")
-    .select(`
-      id,
-      faculty_id,
-      session_notes,
-      faculty:faculty_id(name)
-    `)
-    .eq("subject_id", subjectId)
-    .eq("section_id", sectionId)
-    .eq("attendance_date", attendanceDate)
-    .eq("period", normalizedPeriod)
-    .maybeSingle()
-
-  if (sessionLookupError) {
-    return { success: false, error: sessionLookupError.message, exists: false }
-  }
-
-  if (!existingSession?.id) {
-    return { success: true, exists: false, records: {}, notes: {}, sessionNotes: "" }
-  }
-
-  const { data: existingRecords = [], error: recordsError } = await adminClient
-    .from("attendance_records")
-    .select("student_id, status, notes")
-    .eq("session_id", existingSession.id)
-
-  if (recordsError) {
-    // Fallback if notes column not present
-    const { data: fallbackRecords = [] } = await adminClient
-      .from("attendance_records")
-      .select("student_id, status")
-      .eq("session_id", existingSession.id)
-
-    const records = Object.fromEntries(
-      (fallbackRecords as Array<{ student_id: string; status: string }>).map((row) => [row.student_id, formatStatus(row.status)])
-    )
-    const facultyName = relationOne(existingSession.faculty)?.name || "Unknown Faculty"
-    return { success: true, exists: true, sessionId: existingSession.id, records, notes: {}, sessionNotes: existingSession.session_notes || "", facultyName }
-  }
-
-  const records = Object.fromEntries(
-    (existingRecords as Array<{ student_id: string; status: string; notes?: string }>).map((row) => [row.student_id, formatStatus(row.status)])
-  )
-
-  const notes = Object.fromEntries(
-    (existingRecords as Array<{ student_id: string; status: string; notes?: string }>).filter(r => r.notes).map((row) => [row.student_id, row.notes || ""])
-  )
-
-  const facultyName = relationOne(existingSession.faculty)?.name || "Unknown Faculty"
-
-  return { success: true, exists: true, sessionId: existingSession.id, records, notes, sessionNotes: existingSession.session_notes || "", facultyName }
 }
 
 export async function getAdminAttendanceAnalyticsAction({

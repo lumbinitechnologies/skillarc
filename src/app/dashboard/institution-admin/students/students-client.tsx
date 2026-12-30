@@ -9,7 +9,6 @@ import { GraduationCap, Plus, Upload } from "lucide-react"
 import { StudentList } from "@/components/students/student-list"
 import { CreateStudentDialog } from "@/components/students/create-student-dialog"
 import { useToast } from "@/components/ui/use-toast"
-import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import StudentSearch from "@/modules/students/components/StudentSearch"
 import StudentFilters from "@/modules/students/components/StudentFilters"
 import StudentDrawer from "@/modules/students/components/StudentDrawer"
@@ -50,8 +49,6 @@ export function StudentsClientPage({
   const [selectedStudent, setSelectedStudent] = useState<StudentWithSection | null>(null)
   const [drawerOpen, setDrawerOpen]   = useState(false)
   const [isLoading, setIsLoading]     = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [deleteOpen, setDeleteOpen] = useState(false)
   const { toast } = useToast()
 
   const [loadingInputs, setLoadingInputs] = useState<readonly unknown[] | null>(null)
@@ -135,35 +132,7 @@ export function StudentsClientPage({
         description: error instanceof Error ? error.message : "Operation failed",
         variant: "destructive",
       })
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const triggerDelete = (id: string) => {
-    setDeleteId(id)
-    setDeleteOpen(true)
-  }
-
-  const confirmDelete = async () => {
-    if (!deleteId) return
-    setIsLoading(true)
-    try {
-      const response = await fetch(`/api/students/${deleteId}`, { method: "DELETE" })
-      if (!response.ok) throw new Error("Failed to delete student")
-      // If we just deleted the last item on this page, go back one
-      const newPage = students.length === 1 && page > 1 ? page - 1 : page
-      setPage(newPage)
-      await loadStudents(newPage, limit)
-      setDeleteOpen(false)
-      setDeleteId(null)
-      toast({ title: "Success", description: "Student removed successfully" })
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete student",
-        variant: "destructive",
-      })
+      throw error
     } finally {
       setIsLoading(false)
     }
@@ -231,7 +200,7 @@ export function StudentsClientPage({
             isLoading={isLoading}
             onEdit={(student) => { setSelectedStudent(student); setIsOpen(true) }}
             onView={(student) => { setSelectedStudent(student); setDrawerOpen(true) }}
-            onDelete={triggerDelete}
+            onPlacementChange={() => void loadStudents(page, limit)}
             totalCount={totalCount}
             page={page}
             limit={limit}
@@ -272,14 +241,6 @@ export function StudentsClientPage({
         onClose={() => setDrawerOpen(false)}
       />
 
-      <DeleteConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        onConfirm={confirmDelete}
-        title="Delete Student Profile"
-        description="Are you sure you want to remove this student? This will permanently delete their portal access and enrollment details."
-        loading={isLoading}
-      />
     </PageShell>
   )
 }

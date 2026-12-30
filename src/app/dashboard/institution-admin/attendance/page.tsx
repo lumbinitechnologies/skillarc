@@ -19,13 +19,11 @@ export default async function AttendancePage() {
   const institutionId = context.institution_id
   const supabase = await createSupabaseServerClient()
 
-  // Consolidated parallel batch: Fetch programs, sections, subjects, joined students, departments, and analytics in ONE single Promise.all
-
+  // Student identity is loaded only after a register has been selected.
   const [
     programsRes,
     sectionsRes,
     subjectsRes,
-    studentsRes,
     departmentsRes,
     statsRes,
   ] = await measureServer("app.dashboard.institution-admin.attendance.data", () => Promise.all([
@@ -45,21 +43,6 @@ export default async function AttendancePage() {
       .eq("institution_id", institutionId)
       .order("semester"),
     supabase
-      .from("students")
-      .select(`
-        id,
-        institution_id,
-        program_id,
-        section_id,
-        semester,
-        registration_number,
-        admission_year,
-        dob,
-        gender,
-        users:users!id(id, name, email, role, profile_image_url)
-      `)
-      .eq("institution_id", institutionId),
-    supabase
       .from("departments")
       .select("id, name")
       .eq("institution_id", institutionId)
@@ -72,22 +55,8 @@ export default async function AttendancePage() {
   const programs = programsRes.data ?? []
   const sections = sectionsRes.data ?? []
   const subjects = subjectsRes.data ?? []
-  const rawStudents = (studentsRes.data ?? [])
   const departments = departmentsRes.data ?? []
   const allStats = statsRes.success ? statsRes.stats || [] : []
-
-  const students = rawStudents.map((s) => {
-    const user = Array.isArray(s.users) ? s.users[0] : s.users
-    return {
-      ...s,
-      name: user?.name || "Unknown Student",
-      email: user?.email || "",
-      role: user?.role || "STUDENT",
-      profile_image_url: user?.profile_image_url || null,
-    }
-  })
-
-
 
   return (
     <AttendanceClient
@@ -95,7 +64,6 @@ export default async function AttendancePage() {
       programs={programs}
       sections={sections}
       subjects={subjects}
-      students={students}
       departments={departments}
       allStats={allStats}
     />

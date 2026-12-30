@@ -445,9 +445,7 @@ export function FacultySubjectDetailClient({
   }
 
 
-  const filteredStudents = React.useMemo(() => {
-    return students.filter(student => student.section_id === selectedSection)
-  }, [students, selectedSection])
+  const [filteredStudents, setDatedStudents] = useState<AcademicStudent[]>([])
 
   const markedCount = Object.keys(attendance).length
   const totalStudents = filteredStudents.length
@@ -460,6 +458,7 @@ export function FacultySubjectDetailClient({
     let isActive = true
 
     async function loadExistingSession() {
+      setDatedStudents([])
       if (!selectedSection || !selectedDate || !selectedPeriod) {
         if (isActive) {
           setAttendance({})
@@ -480,6 +479,7 @@ export function FacultySubjectDetailClient({
       })
 
       if (!isActive) return
+      setDatedStudents(result.success ? result.roster ?? [] : [])
 
       if (result.success && result.exists) {
         setAttendance(result.records ?? {})

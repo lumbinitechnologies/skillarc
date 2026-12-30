@@ -215,9 +215,8 @@ export async function updateStudent(
   if (input.name !== undefined) userFields.name = input.name
   if (input.phone !== undefined) userFields.phone = input.phone || null
 
-  if (input.section_id !== undefined) studentFields.section_id = input.section_id
-  if (input.semester !== undefined) studentFields.semester = input.semester
-  if (input.program_id !== undefined) studentFields.program_id = input.program_id
+  if (input.section_id !== undefined || input.semester !== undefined || input.program_id !== undefined)
+    throw new Error("Use Manage enrolment to change placement.")
   if (input.registration_number !== undefined) studentFields.registration_number = input.registration_number
   if (input.admission_year !== undefined) studentFields.admission_year = input.admission_year
   if (input.dob !== undefined) studentFields.dob = input.dob || null
@@ -245,22 +244,6 @@ export async function updateStudent(
 
   // Return updated student
   return await getStudentById(studentId)
-}
-
-/**
- * Deletes a student.
- * Cascade delete will remove from students table automatically.
- */
-export async function deleteStudent(studentId: string): Promise<void> {
-  const supabase = await createSupabaseStudentClient()
-  
-  const { error } = await supabase
-    .from("users")
-    .delete()
-    .eq("id", studentId)
-    .eq("role", ROLES.STUDENT)
-
-  if (error) throw new Error(`Failed to delete student: ${error.message}`)
 }
 
 /**

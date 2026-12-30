@@ -14,7 +14,7 @@ export async function GET(request: NextRequest) {
     if (!canReadAll && profile.role !== ROLES.STUDENT) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
     const isHod = profile.role === ROLES.HOD
-    const useRosterPolicies = isHod || profile.role === ROLES.PROGRAM_HEAD || profile.role === ROLES.ORG_ADMIN
+    const useRosterPolicies = profile.role === ROLES.FACULTY || isHod || profile.role === ROLES.PROGRAM_HEAD || profile.role === ROLES.ORG_ADMIN
     const roster = useRosterPolicies ? await createSupabaseServerClient() : createSupabaseAdminClient()
 
     const { searchParams } = request.nextUrl

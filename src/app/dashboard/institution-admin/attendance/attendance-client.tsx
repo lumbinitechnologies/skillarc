@@ -27,7 +27,6 @@ interface Props {
   programs: AcademicOption[]
   sections: AcademicOption[]
   subjects: AcademicOption[]
-  students: AttendanceStudent[]
   departments: AcademicOption[]
   allStats: AttendanceSessionStats[]
 }
@@ -37,7 +36,6 @@ export default function AttendanceClient({
   programs,
   sections,
   subjects,
-  students,
   departments,
   allStats,
 }: Props) {
@@ -73,11 +71,7 @@ export default function AttendanceClient({
     lateRecordsCount: number
   } | null>(null)
 
-  const filteredStudents = students.filter(
-    (student) =>
-      !selectedSection ||
-      student.section_id === selectedSection
-  )
+  const [filteredStudents,setDatedStudents] = useState<AttendanceStudent[]>([])
 
   // --- Analytics View States & Filters ---
   const [analDept, setAnalDept] = useState("")
@@ -246,7 +240,9 @@ export default function AttendanceClient({
 
   // --- Attendance loader for sheets ---
   useEffect(() => {
+    let active = true
     async function loadAttendance() {
+      setDatedStudents([])
       if (!selectedSubject || !selectedSection || !selectedPeriod || !selectedDate) {
         setAttendance({})
         setNotes({})
@@ -263,6 +259,8 @@ export default function AttendanceClient({
           period: Number(selectedPeriod),
         })
 
+        if (!active) return
+        setDatedStudents(res.success ? res.roster ?? [] : [])
         if (res.success && res.exists) {
           setAttendance(res.records || {})
           setNotes(res.notes || {})
@@ -279,7 +277,8 @@ export default function AttendanceClient({
       }
     }
 
-    loadAttendance()
+    void loadAttendance()
+    return () => { active = false }
   }, [selectedSubject, selectedSection, selectedPeriod, selectedDate])
 
   // Compute cumulative student attendance rates when section or program changes

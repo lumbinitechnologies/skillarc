@@ -15,6 +15,9 @@ function stub(path: string, exports: object) {
 let saved: { id: string; status: string } | null = null
 const refreshed: string[] = []
 stub("next/cache", { revalidatePath: (path: string) => refreshed.push(path) })
+stub("./period-picker-action", {
+  getAttendancePeriods: () => assert.fail("Leave review must not load a class register"),
+})
 stub("@/lib/supabase-server", {
   createSupabaseServerClient: async () => ({
     auth: { getUser: async () => ({ data: { user: { id: "advisor" } } }) },

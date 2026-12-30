@@ -58,6 +58,7 @@ api/send-email/route.ts
 api/storage/[bucket]/route.ts
 api/students/[id]/documents/[documentId]/route.ts
 api/students/[id]/documents/route.ts
+api/students/[id]/placement/route.ts
 api/students/[id]/portal-access/route.ts
 api/students/[id]/profile/route.ts
 api/students/[id]/route.ts

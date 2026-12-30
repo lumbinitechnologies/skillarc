@@ -94,7 +94,6 @@ export default async function AttendancePage() {
   const rawLeaves = leavesRes.data ?? []
 
   const assignedSubjectIds = new Set(facultyAssignments.map((row) => row.subject_id))
-  const assignedSectionIds = new Set(facultyAssignments.map((row) => row.section_id).filter(Boolean))
 
   const subjects = assignedSubjectIds.size > 0
     ? allSubjects.filter((s) => assignedSubjectIds.has(s.id))
@@ -110,11 +109,6 @@ export default async function AttendancePage() {
       profile_image_url: user?.profile_image_url || null,
     }
   })
-
-  // Filter by section if faculty teaches specific sections
-  const filteredStudents = assignedSectionIds.size > 0
-    ? students.filter((s) => assignedSectionIds.has(s.section_id))
-    : students
 
   const studentMap = new Map(students.map((s) => [s.id, s]))
   const sectionMap = new Map((sections ?? []).map((sec) => [sec.id, sec.name]))
@@ -146,7 +140,6 @@ export default async function AttendancePage() {
       programs={programs ?? []}
       sections={sections ?? []}
       subjects={subjects ?? []}
-      students={filteredStudents ?? []}
       initialLeaveApplications={leaveApplications ?? []}
     />
   )

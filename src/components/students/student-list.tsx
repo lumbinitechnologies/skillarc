@@ -19,7 +19,8 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import type { StudentWithSection } from "@/modules/students"
-import { Trash2, ChevronLeft, ChevronRight, Pencil } from "lucide-react"
+import { ManagePlacement } from "./manage-placement"
+import { ChevronLeft, ChevronRight, Pencil } from "lucide-react"
 
 const ROWS_OPTIONS = [10, 25, 50, 100] as const
 
@@ -28,7 +29,7 @@ interface StudentListProps {
   isLoading?: boolean
   onEdit?: (student: StudentWithSection) => void
   onView?: (student: StudentWithSection) => void
-  onDelete?: (studentId: string) => void
+  onPlacementChange: () => void
   // Pagination
   totalCount: number
   page: number
@@ -46,7 +47,7 @@ export function StudentList({
   isLoading = false,
   onEdit,
   onView,
-  onDelete,
+  onPlacementChange,
   totalCount,
   page,
   limit,
@@ -219,6 +220,7 @@ export function StudentList({
                       <Button
                         variant="outline"
                         size="icon"
+                        aria-label={"Edit profile for " + student.name}
                         className="text-[#6C63FF] hover:bg-indigo-50 border-indigo-100/50 h-8 w-8"
                         onClick={(e) => {
                           e.stopPropagation()
@@ -227,17 +229,7 @@ export function StudentList({
                       >
                         <Pencil className="h-3.5 w-3.5" />
                       </Button>
-                      <Button
-                        variant="outline"
-                        size="icon"
-                        className="text-red-600 hover:bg-red-50 h-8 w-8"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          onDelete?.(student.id)
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </Button>
+                      <ManagePlacement id={student.id} name={student.name ?? student.registration_number ?? "student"} onChanged={onPlacementChange} />
                     </div>
                   </TableCell>
 

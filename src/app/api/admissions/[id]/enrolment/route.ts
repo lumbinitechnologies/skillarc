@@ -34,7 +34,7 @@ export async function GET(_request: NextRequest, { params }: Context) {
     admin.from("subjects").select("id,name,code,semester,program_id").eq("institution_id", actor.institution_id).eq("program_id", application.program_id).order("semester").order("name"),
     sectionIds.length ? admin.from("timetable_slots").select("id,day,period,subject_id,faculty_id,semester,section_id").in("section_id", sectionIds) : Promise.resolve({ data: [] }),
     applicationFee.data?.fee_configuration_id ? admin.from("admission_fee_configurations").select("amount,currency").eq("id", applicationFee.data.fee_configuration_id).maybeSingle() : Promise.resolve({ data: null }),
-    admin.from("enrolments").select("id,student_id,section_id,trainer_id,started_at,ended_at,enrolment_units(id,subject_id,planned_start,planned_end,trainer_id),enrolment_timetable_slots(id,enrolment_unit_id,timetable_slot_id)").eq("source_application_id", id).maybeSingle(),
+    admin.from("enrolments").select("id,student_id,section_id,trainer_id,started_at,ended_at,status,enrolment_units(id,subject_id,planned_start,planned_end,trainer_id,status),enrolment_timetable_slots(id,enrolment_unit_id,timetable_slot_id,retired_at)").eq("source_application_id", id).is("enrolment_timetable_slots.retired_at", null).maybeSingle(),
   ])
   return NextResponse.json({ application, programs: programs.data ?? [], intakes: intakes.data ?? [], sections: sectionRows ?? [], trainers: trainers.data ?? [], subjects: subjects.data ?? [], timetable: timetable.data ?? [], fee: fee.data ?? null, enrolment: existing.data ?? null })
 }

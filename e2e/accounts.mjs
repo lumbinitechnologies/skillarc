@@ -1,5 +1,10 @@
 import { accountDefinitions } from '../scripts/fixtures/academic.mjs';
 export const extra = [
+  ['placement-guard', 'STUDENT'],
+  ['placement-race', 'STUDENT'],
+  ['placement-direct', 'STUDENT'],
+  ['placement-learner', 'STUDENT'],
+  ['placement-dated', 'STUDENT'],
   ['applicant-one', 'STUDENT'],
   ['applicant-two', 'STUDENT'],
   ['offer-holder', 'STUDENT'],

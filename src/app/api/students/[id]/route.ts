@@ -49,21 +49,16 @@ export async function PUT(
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       throw new RowError("Enter a name.")
     }
+    for (const field of ["section_id", "program_id", "semester", "intake_id", "withdrawn_on", "placement_revision"]) {
+      if (body[field] !== undefined && body[field] !== record[field])
+        return NextResponse.json({ error: "Use Manage enrolment to change the student’s placement." }, { status: 409 })
+    }
     const guardian = await validateGuardian(ctx, body, student.email)
-    const fields = ["section_id", "program_id", "semester", "registration_number", "admission_year", "dob", "gender"]
+    const fields = ["registration_number", "admission_year", "dob", "gender"]
     if (fields.some(field => body[field] !== undefined)) {
-      // Resolve related fields together before saving anything. A profile
-      // correction cannot silently move an active dated enrolment.
       const values = await studentPlacement(ctx, { ...record, ...body }, id)
-      const moving = values.section_id !== record.section_id || values.program_id !== record.program_id ||
-        (body.semester !== undefined && values.semester !== record.semester)
-      if (moving) {
-        const { data: active } = await admin.from("enrolments").select("id")
-          .eq("student_id", id).eq("status", "ENROLLED").limit(1).throwOnError()
-        if (active.length) throw new RowError("Use the enrolment workflow to change an active placement.")
-      }
       const changes = Object.fromEntries(Object.entries(values).filter(([key]) =>
-        body[key] !== undefined || (body.section_id && ["program_id", "semester"].includes(key))))
+        fields.includes(key) && body[key] !== undefined))
       await admin.from("students").update(changes).eq("id", id).eq("institution_id", student.institution_id)
         .select("id").single().throwOnError()
     }
@@ -104,84 +99,5 @@ export async function PUT(
     if (error instanceof RowError) return NextResponse.json({ error: error.message }, { status: 400 })
     if (error instanceof InvitationConflict) return NextResponse.json({ error: error.message }, { status: 409 })
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
-  }
-}
-
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const { id } = await params
-    const auth = await authorizeStudent(id)
-    if ("response" in auth) return auth.response
-    const { admin, student } = auth
-
-    // 1. Clean up all child/dependent records that reference this student to prevent foreign key errors
-    await Promise.allSettled([
-      // Parent relations
-      admin.from("parent_student_relations").delete().eq("student_id", id),
-      // Student profile & documents
-      admin.from("student_documents").delete().eq("student_id", id),
-      admin.from("student_profile_details").delete().eq("student_id", id),
-      admin.from("student_addresses").delete().eq("student_id", id),
-      admin.from("student_emergency_contacts").delete().eq("student_id", id),
-      admin.from("student_notes").delete().eq("student_id", id),
-      admin.from("student_communications").delete().eq("student_id", id),
-      admin.from("student_portal_access").delete().eq("student_id", id),
-      admin.from("student_portal_access").delete().eq("auth_user_id", id),
-      // Attendance & Academics
-      admin.from("attendance_records").delete().eq("student_id", id),
-      admin.from("attendance_warning_letters").delete().eq("student_id", id),
-      admin.from("leave_applications").delete().eq("student_id", id),
-      admin.from("warning_letters").delete().eq("student_id", id),
-      admin.from("submissions").delete().eq("student_id", id),
-      admin.from("grade_entries").delete().eq("student_id", id),
-      admin.from("enrolments").delete().eq("student_id", id),
-      admin.from("payment_plans").delete().eq("student_id", id),
-      admin.from("applications").delete().eq("student_id", id),
-      admin.from("complaints").delete().eq("student_id", id),
-      admin.from("group_members").delete().eq("student_id", id),
-      admin.from("user_permissions").delete().eq("user_id", id),
-      admin.from("audit_logs").delete().eq("user_id", id),
-      // Notifications & preferences
-      admin.from("notifications").delete().eq("user_id", id),
-      admin.from("notification_preferences").delete().eq("user_id", id),
-    ])
-
-    // 2. Delete specialized student record if present
-    await admin
-      .from("students")
-      .delete()
-      .eq("id", id)
-      .eq("institution_id", student.institution_id)
-
-    // 3. Delete from users table
-    const { error } = await admin
-      .from("users")
-      .delete()
-      .eq("id", id)
-      .eq("role", ROLES.STUDENT)
-      .eq("institution_id", student.institution_id)
-
-    if (error) {
-      console.error("Student user delete error:", error)
-      return NextResponse.json({ error: error.message || "Failed to delete student" }, { status: 400 })
-    }
-
-    // 4. Also remove from Supabase Auth if auth account exists
-    try {
-      await admin.auth.admin.deleteUser(id)
-    } catch (authError) {
-      console.warn("Could not delete student from Supabase Auth:", authError)
-    }
-
-    return NextResponse.json({ success: true })
-  } catch (error) {
-    console.error("Student delete unexpected error:", error)
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Internal server error" },
-      { status: 500 }
-    )
   }
 }

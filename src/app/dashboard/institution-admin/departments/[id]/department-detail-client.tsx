@@ -133,10 +133,10 @@ export function DepartmentDetailClient({
   const [importEntity, setImportEntity] = useState<"students" | "faculty" | "parents" | "subjects">("students")
 
   const [isLoading, setIsLoading] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "student" | "parent" | "subject" } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "parent" | "subject" } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
 
-  const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "student" | "parent" | "subject") => {
+  const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "parent" | "subject") => {
     setDeleteTarget({ id, type })
     setDeleteOpen(true)
   }
@@ -150,7 +150,6 @@ export function DepartmentDetailClient({
     if (type === "program") await handleDeleteProgram(id)
     else if (type === "section") await handleDeleteSection(id)
     else if (type === "faculty") await handleDeleteFaculty(id)
-    else if (type === "student") await handleDeleteStudent(id)
     else if (type === "parent") await handleDeleteParent(id)
     else if (type === "subject") await handleDeleteSubject(id)
   }
@@ -173,11 +172,6 @@ export function DepartmentDetailClient({
         return {
           title: "Delete Faculty Member",
           desc: "Are you sure you want to remove this faculty member? Their timetable slots and subject assignments will be unassigned."
-        }
-      case "student":
-        return {
-          title: "Delete Student Profile",
-          desc: "Are you sure you want to remove this student? This will permanently delete their portal access and enrollment details."
         }
       case "parent":
         return {
@@ -533,26 +527,6 @@ export function DepartmentDetailClient({
       toast({
         title: "Error",
         description: error instanceof Error ? error.message : "Failed to save student",
-        variant: "destructive",
-      })
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
-  const handleDeleteStudent = async (studentId: string) => {
-    setIsLoading(true)
-    try {
-      const res = await fetch(`/api/students/${studentId}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete student")
-      const newPage = students.length === 1 && studentPage > 1 ? studentPage - 1 : studentPage
-      setStudentPage(newPage)
-      await loadStudents(newPage, studentLimit)
-      toast({ title: "Success", description: "Student removed" })
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete student",
         variant: "destructive",
       })
     } finally {
@@ -1071,7 +1045,7 @@ export function DepartmentDetailClient({
                   setSelectedStudent(s)
                   setIsStudentDrawerOpen(true)
                 }}
-                onDelete={(id) => triggerDelete(id, "student")}
+                onPlacementChange={() => void loadStudents(studentPage, studentLimit)}
                 totalCount={studentCount}
                 page={studentPage}
                 limit={studentLimit}

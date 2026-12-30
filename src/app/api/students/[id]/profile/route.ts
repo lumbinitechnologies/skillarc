@@ -11,8 +11,8 @@ async function authorizeStudent(studentId: string, write = false) {
   const actor = await getCurrentUserContext()
   if (!actor) return { error: "Unauthorized", status: 401 as const }
 
+  if (!actor.is_active || actor.isImpersonating) return { error: "Forbidden", status: 403 as const }
   if (actor.role === ROLES.PROGRAM_HEAD || actor.role === ROLES.HOD || actor.role === ROLES.FACULTY) {
-    if (!actor.is_active || actor.isImpersonating) return { error: "Forbidden", status: 403 as const }
     const db = await createSupabaseServerClient()
     const { data, error } = await db.from("students").select("id").eq("id", studentId).maybeSingle()
     if (error) throw error
@@ -27,6 +27,11 @@ async function authorizeStudent(studentId: string, write = false) {
   if (error) throw error
   if (!student) return { error: "Student not found", status: 404 as const }
 
+  if (actor.role === ROLES.ORG_ADMIN) {
+    const { data: campus } = await admin.from("institutions").select("id")
+      .eq("id",student.institution_id).eq("organization_id",actor.organization_id).maybeSingle()
+    if (!campus) return { error: "Forbidden", status: 403 as const }
+  }
   const scope = getStudentAccessScope(actor, studentId, student.institution_id)
   if (!scope) return { error: "Forbidden", status: 403 as const }
   if (write && !canManageStudent(actor, student.institution_id)) return { error: "Forbidden", status: 403 as const }
@@ -109,6 +114,14 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
     const { actor, student, admin } = auth
     const body = await request.json()
 
+    if (!body || typeof body !== "object" || Array.isArray(body) ||
+        (body.academic && (Array.isArray(body.academic) || typeof body.academic !== "object")))
+      return NextResponse.json({ error: "Invalid profile." }, { status: 400 })
+    if (body.academic && ["program_id","section_id","intake_id","semester","placement_revision","withdrawn_on"]
+      .some(key => key in body.academic)) {
+      return NextResponse.json({ error: "Use Manage enrolment to change placement." }, { status: 409 })
+    }
+
     if (body.identity) {
       const allowed = pick(body.identity, ["name", "phone"])
       if (Object.keys(allowed).length) {
@@ -117,7 +130,7 @@ export async function PATCH(request: NextRequest, { params }: RouteContext) {
       }
     }
     if (body.academic) {
-      const allowed = pick(body.academic, ["registration_number", "admission_year", "dob", "gender", "program_id", "section_id", "intake_id", "semester"])
+      const allowed = pick(body.academic, ["registration_number", "admission_year", "dob", "gender"])
       if (Object.keys(allowed).length) {
         const { error } = await admin.from("students").update(allowed).eq("id", id).eq("institution_id", student.institution_id)
         if (error) throw error

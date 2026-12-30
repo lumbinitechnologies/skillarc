@@ -1,5 +1,5 @@
 import { test, expect, signIn } from './roles.mjs';
-import { asUser, rows } from './local.mjs';
+import { asUser, fixtures, rows } from './local.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
 test('program-head-program-only-isolation assign multiple programs and revoke without re-login', async ({
@@ -84,8 +84,24 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
 
 test('program-head-sections assigned section, advisor and count without other cohorts', async ({ page, login }) => {
   await login('program-head', '/dashboard/program-head/sections');
-  await expect(page.getByRole('heading', { name: 'Section [Synthetic v1] Section A', exact: true })).toBeVisible();
-  await expect(page.getByText('[Synthetic v1] faculty', { exact: true })).toBeVisible();
-  await expect(page.getByText(/students assigned/)).toContainText('4 students assigned');
+  const name = 'Section [Synthetic v1] Section A';
+  const card = page.getByRole('article', { name, exact:true });
+  await expect(card.getByRole('heading', { name, exact:true })).toBeVisible();
+  await expect(card.getByText('[Synthetic v1] faculty', { exact: true })).toBeVisible();
+  const current = await rows(fixtures().from('students').select('id').eq('section_id',fixtureId(103)));
+  expect(current.map(row=>row.id)).toContain(process.env.WEB_STUDENT);
+  expect(current.length).toBeGreaterThanOrEqual(4);
+  await expect(card.getByText(/students assigned/)).toHaveText(current.length+' students assigned');
+  for(const n of [103,711,703,203]) {
+    const url = '/api/sections/' + fixtureId(n);
+    const stored = () => rows(fixtures().from('sections').select('name,program_id,faculty_advisor_id')
+      .eq('id',fixtureId(n)).single());
+    const before = await stored();
+    const response = await page.request.get(url);
+    expect(response.status()).toBe(n === 103 ? 200 : 404);
+    if (response.ok()) expect(await response.json()).toMatchObject(before);
+    expect((await page.request.put(url,{ data:{ name:'Unauthorized edit' } })).status()).toBe(403);
+    expect(await stored()).toEqual(before);
+  }
   await expect(page.getByRole('heading', { name: /Design studio|Section B/ })).toHaveCount(0);
 });

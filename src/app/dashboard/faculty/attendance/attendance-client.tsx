@@ -29,12 +29,12 @@ import {
 import AttendanceFilters from "@/modules/attendance/components/AttendanceFilters"
 import { academicTimeContext } from "@/lib/academic-time-zone"
 import { attendancePeriodNumber, type AttendancePeriodRead } from "@/modules/attendance/period-picker"
-import { getAttendancePeriods } from "./period-picker-action"
 import AttendanceTable from "@/modules/attendance/components/AttendanceTable"
 import AttendancePrintModal from "@/modules/attendance/components/AttendancePrintModal"
 import AttendanceWarningModal from "@/modules/attendance/components/AttendanceWarningModal"
 import AttendanceOverwriteModal from "@/modules/attendance/components/AttendanceOverwriteModal"
 import {
+  getRegisterSetupAction,
   getExistingAttendanceAction,
   saveAttendanceAction,
   getStudentCumulativeAttendanceAction,
@@ -52,7 +52,6 @@ interface Props {
   programs: AcademicOption[]
   sections: AcademicOption[]
   subjects: AcademicOption[]
-  students: AttendanceStudent[]
   initialLeaveApplications?: LeaveApplication[]
 }
 
@@ -64,7 +63,6 @@ export default function AttendanceClient({
   programs,
   sections,
   subjects,
-  students,
   initialLeaveApplications = EMPTY_DEFAULT_OPTIONS,
 }: Props) {
   const [activeTab, setActiveTab] = useState<"attendance" | "leaves">("attendance")
@@ -79,13 +77,17 @@ export default function AttendanceClient({
   const [selectedPeriod, setSelectedPeriod] = useState("")
   const [selectedDate, setSelectedDate] = useState(initialDate)
   const [periodAttempt, setPeriodAttempt] = useState(0)
-  const [periodRead, setPeriodRead] = useState<{ key: string; result: AttendancePeriodRead } | null>(null)
+  const [periodRead, setPeriodRead] = useState<{ key: string; result: AttendancePeriodRead; roster?: AttendanceStudent[] } | null>(null)
   const validSection = sections.some(section =>
     section.id === selectedSection && String(section.semester) === selectedSemester &&
     (!selectedProgram || section.program_id === selectedProgram))
   const validSubject = subjects.some(subject =>
     subject.id === selectedSubject && String(subject.semester) === selectedSemester)
-  const periodKey = validSection && validSubject && selectedDate
+  const storageKey = `faculty-attendance-session:${institutionId}:${facultyId}`
+  const savedSession = useLocalStorageValue(storageKey)
+  const [restoredKey, setRestoredKey] = useState<string | null>(null)
+  const setupReady = restoredKey === storageKey
+  const periodKey = setupReady && validSection && validSubject && selectedDate
     ? JSON.stringify([selectedSection, selectedSubject, selectedDate, periodAttempt])
     : null
   const periodResult = periodKey && periodRead?.key === periodKey ? periodRead.result : null
@@ -108,9 +110,9 @@ export default function AttendanceClient({
     if (!periodKey) return
 
     let active = true
-    getAttendancePeriods(selectedSection, selectedSubject, selectedDate)
-      .then(result => {
-        if (active) setPeriodRead({ key: periodKey, result })
+    getRegisterSetupAction(selectedSection, selectedSubject, selectedDate)
+      .then(({ result, roster }) => {
+        if (active) setPeriodRead({ key: periodKey, result, roster })
       })
       .catch(() => {
         if (active) setPeriodRead({ key: periodKey, result: { error: "Period options could not be loaded. Try again." } })
@@ -139,17 +141,9 @@ export default function AttendanceClient({
   const [isSetupCollapsed, setIsSetupCollapsed] = useState(false)
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
 
-  const filteredStudents = useMemo(
-    () =>
-      students.filter((student) => {
-        const matchesProgram = !selectedProgram || student.program_id === selectedProgram
-        const matchesSemester = !selectedSemester || String(student.semester) === selectedSemester
-        const matchesSection = !selectedSection || student.section_id === selectedSection
-
-        return matchesProgram && matchesSemester && matchesSection
-      }),
-    [selectedProgram, selectedSection, selectedSemester, students]
-  )
+  const [register, setRegister] = useState<{ key: string, roster: AttendanceStudent[] } | null>(null)
+  const preview = periodKey && periodRead?.key === periodKey ? periodRead.roster ?? [] : []
+  const filteredStudents = !sessionKey ? preview : sessionReady && register?.key === sessionKey ? register.roster : []
 
   const markedCount = Object.keys(attendance).length
   const totalStudents = filteredStudents.length
@@ -159,9 +153,6 @@ export default function AttendanceClient({
   const lateCount = Object.values(attendance).filter((value) => value === "Late").length
   const approvedAbsenceCount = Object.values(attendance).filter((value) => value === "Approved Absence").length
 
-  const storageKey = `faculty-attendance-session:${institutionId}:${facultyId}`
-  const savedSession = useLocalStorageValue(storageKey)
-  const [restoredKey, setRestoredKey] = useState<string | null>(null)
   if (savedSession !== undefined && restoredKey !== storageKey) {
     setRestoredKey(storageKey)
     try {
@@ -190,7 +181,8 @@ export default function AttendanceClient({
       selectedDate,
     }
 
-    window.localStorage.setItem(storageKey, JSON.stringify(payload))
+    try { window.localStorage.setItem(storageKey, JSON.stringify(payload)) }
+    catch { /* The current register remains usable without local storage. */ }
   }, [restoredKey, storageKey, selectedDate, selectedPeriod, selectedProgram, selectedSection, selectedSemester, selectedSubject])
 
   const [resetInputs0, setResetInputs0] = useState<readonly unknown[] | null>(null)
@@ -228,6 +220,7 @@ export default function AttendanceClient({
 
       if (!isActive) return
 
+      setRegister(result.success ? { key:sessionKey, roster:result.roster ?? [] } : null)
       setSessionRead({ key: sessionKey, failed: !result.success })
       if (result.success && result.exists) {
         setAttendance(result.records ?? {})
@@ -685,6 +678,7 @@ export default function AttendanceClient({
             </div>
 
             {!isSetupCollapsed && (
+              <fieldset disabled={!setupReady} aria-busy={!setupReady} className="min-w-0">
               <AttendanceFilters
                 programs={programs}
                 sections={sections}
@@ -731,6 +725,7 @@ export default function AttendanceClient({
                 }}
                 maxDate={todayIso}
               />
+              </fieldset>
             )}
           </div>
 
@@ -775,7 +770,7 @@ export default function AttendanceClient({
           <button type="button" className="underline" onClick={() => setSessionAttempt(value => value + 1)}>Retry</button>
         </p>
       )}
-      <fieldset disabled={sessionKey !== null && !sessionReady} aria-label="Attendance records" className="grid min-w-0 grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <fieldset disabled={!sessionReady} aria-label="Attendance records" className="grid min-w-0 grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Students Roster (8 cols) */}
         <div className="lg:col-span-8 space-y-6">
           <AttendanceTable
