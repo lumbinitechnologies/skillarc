@@ -56,13 +56,12 @@ export async function seed(directory, env, password) {
       .select('id')
       .single();
     assert.equal(flags.error, null);
-    const companies = await admin.from('companies').upsert(
-      ['India', 'Sydney'].map((name, index) => ({
-        id: fixtureId(830 + index),
-        institution_id: fixtureId(index === 0 ? 100 : 200),
-        name: name + ' training partner',
-      })),
-    );
+    const companies = await admin.from('companies').upsert([
+      { id: fixtureId(830), institution_id: fixtureId(100), name: 'India training partner' },
+      { id: fixtureId(831), institution_id: fixtureId(200), name: 'Sydney training partner' },
+      // Keep writes separate from the two read-only placement controls.
+      { id: fixtureId(832), institution_id: fixtureId(100), name: 'Campus hiring lab' },
+    ]);
     assert.equal(companies.error, null);
     const drives = await admin.from('job_posts').upsert(
       ['India', 'Sydney'].map((name, index) => ({

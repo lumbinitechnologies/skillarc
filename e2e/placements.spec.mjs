@@ -21,13 +21,13 @@ for (const [id, account, route] of [
       await page.getByRole('button', { name: 'Register Drive' }).click();
       const company = page.getByLabel('Company recruiter');
       await expect(company.getByRole('option', { name: 'Sydney training partner' })).toHaveCount(0);
-      await company.selectOption({ label: 'India training partner' });
+      await company.selectOption({ label: 'Campus hiring lab' });
       await page.getByLabel('Job designation').fill('Verified campus trainee');
       await page.getByRole('button', { name: 'Submit Registration' }).click();
-      await expect(page.getByText(/Verified campus trainee/).first()).toBeVisible();
+      await expect(page.getByText(/Verified campus trainee/)).toBeVisible();
       await page.reload();
       await page.getByRole('button', { name: /^(Placement )?Drives$/i }).click();
-      await expect(page.getByText(/Verified campus trainee/).first()).toBeVisible();
+      await expect(page.getByText(/Verified campus trainee/)).toBeVisible();
     }
   });
 }
