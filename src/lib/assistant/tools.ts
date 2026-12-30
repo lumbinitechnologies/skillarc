@@ -25,6 +25,7 @@ export function createAssistantTools(
   writer?: UIMessageStreamWriter<AssistantUIMessage>,
   observer?: ToolObserver,
   dataClientFactory: (principal: AssistantPrincipal) => Promise<SupabaseClient> = createAssistantDataClient,
+  sessionFactory: () => Promise<SupabaseClient> = async () => (await import("@/lib/supabase-server")).createSupabaseServerClient(),
 ) {
   const scopeCache = new Map<AssistantReadScope, Promise<AssistantReadResult>>()
   const emittedScopes = new Set<AssistantReadScope>()
@@ -38,7 +39,12 @@ export function createAssistantTools(
       if (!read) {
         read = (async () => {
           const supabase = await dataClientFactory(principal)
-          return readAuthorizedDashboard(supabase, principal, scope)
+          // Team membership depends on the current enrolment. Use the same
+          // RLS session as the website, separate from assistant persistence.
+          const session = scope === "all" || scope === "project_groups"
+            ? await sessionFactory()
+            : supabase
+          return readAuthorizedDashboard(supabase, principal, scope, session)
         })()
         scopeCache.set(scope, read)
       }

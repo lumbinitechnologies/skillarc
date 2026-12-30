@@ -238,3 +238,25 @@ test("enabled document search delegates authorization and ranking to the canonic
   if (previousDimensions === undefined) delete process.env.KNOWLEDGE_EMBEDDING_DIMENSIONS
   else process.env.KNOWLEDGE_EMBEDDING_DIMENSIONS = previousDimensions
 })
+
+test("project tools read membership through the active session and never through an elevated preview", async () => {
+  const elevated = mockSupabase({
+    group_members:[{project_groups:{group_name:"Revoked team",project:{title:"Old allocation"}}}],
+    projects:[{title:"Other instructor"}],
+  })
+  const direct = mockSupabase({
+    group_members:[{project_groups:{group_name:"Current team",project:{title:"Survey"}}}],
+    projects:[{title:"Own project",project_groups:[]}],
+  })
+  const mine = await readAuthorizedDashboard(elevated,student,"project_groups",direct)
+  assert.match(mine.context ?? "",/Current team/)
+  assert.doesNotMatch(mine.context ?? "",/Revoked team/)
+  const staff = await readAuthorizedDashboard(elevated,{...student,role:"FACULTY"},"project_groups",direct)
+  assert.match(staff.context ?? "",/Own project/)
+  assert.equal(elevated.calls.some(call => /^(group_members|projects)\./.test(call)), false)
+  const preview = await readAuthorizedDashboard(elevated,{
+    ...student,actorUserId:"preview",isImpersonating:true,
+  },"all",direct)
+  assert.doesNotMatch(preview.context ?? "",/Revoked team|Current team/)
+  assert.equal(preview.sources.some(s => s.id.includes("project-groups")), false)
+})

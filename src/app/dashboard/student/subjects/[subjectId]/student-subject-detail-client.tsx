@@ -31,7 +31,6 @@ import {
   Play,
   ClipboardList,
   FolderKanban,
-  Star,
   Printer,
   X
 } from "lucide-react"
@@ -947,12 +946,6 @@ export function StudentSubjectDetailClient({
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="text-lg font-bold text-slate-900">{proj?.title || "Class Project"}</h3>
-                          {group?.synergy_score && (
-                            <span className="flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-600">
-                              <Star size={10} className="fill-emerald-600" />
-                              {group?.synergy_score}% Synergy
-                            </span>
-                          )}
                         </div>
                         <p className="mt-1 text-sm text-slate-500">{proj?.description || "Collaborative course group assignment."}</p>
                       </div>
@@ -967,7 +960,7 @@ export function StudentSubjectDetailClient({
                     </div>
 
                     <div>
-                      <h4 className="font-extrabold text-slate-700 text-xs mb-3 uppercase tracking-wider">Teammates & Roles</h4>
+                      <h4 className="font-extrabold text-slate-700 text-xs mb-3 uppercase tracking-wider">Teammates</h4>
                       <div className="grid gap-3 sm:grid-cols-2">
                         {(group?.group_members || []).map((member, idx: number) => {
                           const isSelf = member.student_id === studentId
@@ -990,12 +983,8 @@ export function StudentSubjectDetailClient({
                                   <span className={`text-xs font-extrabold block ${isSelf ? "text-indigo-955" : "text-slate-800"}`}>
                                     {relationOne(member.users)?.name || "Student"} {isSelf && " (You)"}
                                   </span>
-                                  <span className="text-[10px] text-slate-400 font-semibold">{relationOne(member.users)?.email || ""}</span>
                                 </div>
                               </div>
-                              <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-slate-500 border shadow-2xs">
-                                {member.role || "Developer"}
-                              </span>
                             </div>
                           )
                         })}

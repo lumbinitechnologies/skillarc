@@ -3,6 +3,8 @@
 import { relationOne } from "@/lib/academic-content-types"
 import type { AcademicAssignment, RosterStudent, GeneratedTeam, WorksheetPresentation, CourseGroupAllocation, AttendanceEntry, AcademicStudent, AcademicSubmission, CourseAnnouncement, CourseMeeting, CourseProject, CourseGroup, GradebookColumn, GradebookEntry } from "@/lib/academic-content-types"
 
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { useTeamRequest } from "@/lib/team-request"
 import { useCurrentTime } from "@/hooks/use-current-time"
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
@@ -47,7 +49,6 @@ import {
   Sparkles,
   Layers,
   Sliders,
-  Star,
   Printer,
   ChevronUp,
   ChevronDown,
@@ -81,7 +82,7 @@ import {
   createProjectWithGroupsAction,
   updateProjectGroupAction,
   sendProjectGroupUpdateAction,
-  suggestTeamsAIAction,
+  getSubjectStudentsAction,
 } from "@/app/actions/project-groups"
 import { detectAIContent } from "@/lib/ai-detector"
 import { supabase } from "@/lib/supabase"
@@ -171,20 +172,15 @@ export function FacultySubjectDetailClient({
   const [maxTeamSize, setMaxTeamSize] = useState(4)
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([])
 
-  // Separation settings
-  const [teamCount, setTeamCount] = useState(3)
-  const [themeId, setThemeId] = useState("classic")
-  const [focus, setFocus] = useState<"skill_balance" | "role_distribution" | "random">("skill_balance")
-
-  // Allocation Outcome
+  const [teamError, setTeamError] = useState("")
+  const projectRequest = useTeamRequest()
+  const noticeRequest = useTeamRequest()
   const [generatedTeams, setGeneratedTeams] = useState<GeneratedTeam[]>([])
-  const [overallFeedback, setOverallFeedback] = useState("")
-  const [allocating, setAllocating] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [expandedProjId, setExpandedProjId] = useState<string | null>(null)
   const [allocateTab, setAllocateTab] = useState<"projects" | "allocate" | "auto">("projects")
   const [autoGroupSize, setAutoGroupSize] = useState(4)
   const [projectSectionFilter, setProjectSectionFilter] = useState("all")
+  const [editorRoster, setEditorRoster] = useState<RosterStudent[]>([])
   const [editingGroup, setEditingGroup] = useState<CourseGroup | null>(null)
   const [editingGroupName, setEditingGroupName] = useState("")
   const [editingMemberIds, setEditingMemberIds] = useState<string[]>([])
@@ -737,89 +733,33 @@ export function FacultySubjectDetailClient({
     || feedbackInput !== (editedGrade.feedback ?? ""))
 
   // --- PROJECT GROUP ALLOCATION CONFIGURATION & UTILS ---
-  const POPULAR_ROLES = [
-    "Frontend Developer",
-    "Backend Developer",
-    "Fullstack Engineer",
-    "UI/UX Designer",
-    "Product Manager",
-    "QA Specialist",
-    "DevOps Engineer",
-    "Data Scientist",
-    "Embedded Engineer",
-    "Hardware Specialist"
-  ]
-
-  const SQUAD_THEMES = [
-    { name: "Fantasy Adventurers 🧙‍♂️", id: "fantasy", description: "Guilds of Mages, Rogues, and Warriors." },
-    { name: "Sci-Fi Starfleets 🚀", id: "scifi", description: "Cosmic task forces exploring deep space." },
-    { name: "Mighty Animals 🦁", id: "animal", description: "Apex predator alliances." },
-    { name: "Neon Cyber Hackers 💻", id: "cyber", description: "Consortium of netrunners and coders." },
-    { name: "Classic Numbered Squads 📋", id: "classic", description: "Professional, straightforward naming." }
-  ]
-
-  const THEME_NAMES: Record<string, { names: string[]; mottos: string[]; descriptions: string[] }> = {
-    fantasy: {
-      names: ["Aether Wizards", "Shadow Guild", "Crimson Paladins", "Iron Vanguard", "Dragon Sentinels", "Mystic Nomads"],
-      mottos: ["Through fire and arcane knowledge!", "We strike from the unseen shadows.", "Valiance is our shield.", "Unbreakable like deep mountain stone."],
-      descriptions: ["Esoteric knowledge and strategic planning.", "Agility, deception, and speed.", "Divine defense and support healing."]
-    },
-    scifi: {
-      names: ["Hyperion Crew", "Andromeda Sector", "Nebula Raiders", "Chronos Division", "Solar Sentries"],
-      mottos: ["To the edge of the universe!", "Boundless stars, unbroken vision.", "Collect, adapt, and fly."],
-      descriptions: ["Interstellar intelligence and warp technology.", "Planetary colonization and resource gathering.", "Aggressive tactical squadron equipped with shields."]
-    },
-    animal: {
-      names: ["Apex Panthers", "Grizzly Syndicate", "Viper Strike Force", "Golden Eagles", "Timber Wolves"],
-      mottos: ["Unseen stalkers of the night!", "Raw power, unbreakable resolve.", "One strike, absolute resolve."],
-      descriptions: ["Swift, quiet deployment and adaptation.", "Powerhouse squad built to handle workload.", "Calculated precision operations."]
-    },
-    cyber: {
-      names: ["Netrunners Prime", "Buffer Overlords", "Quantum Daemons", "Circuit Breakers", "Zero-Day Syndicate"],
-      mottos: ["We code the reality.", "Overriding limits in real time.", "Entangled in superior strategy."],
-      descriptions: ["Deep-penetration security and network routing.", "Heavy-compute optimization and pipelines.", "Neural nets and mathematical regressions."]
-    },
-    classic: {
-      names: ["Squad Alpha", "Squad Beta", "Squad Gamma", "Squad Delta", "Squad Epsilon"],
-      mottos: ["First in priority, first in result.", "Synergy through continuous balance.", "The solid foundation of operations."],
-      descriptions: ["Foundational core squad focused on primary execution.", "Secondary strategic squad specializing in modular support.", "Analytics and verification wing."]
-    }
+  async function handleSectionChange(secId: string) {
+    setSelectedSectionId(secId)
+    setSelectedStudentIds([])
+    setGeneratedTeams([])
+    setRoster([])
+    if (!secId) return
+    setLoadingRoster(true)
+    const active = await getSubjectStudentsAction(subject.id, secId).catch(() => null)
+    if (active) setRoster(active)
+    else triggerToast("Could not load current enrolments. Reselect this class to try again.", "warning")
+    setLoadingRoster(false)
   }
 
-  function handleSectionChange(secId: string) {
-    setSelectedSectionId(secId)
-    if (!secId) {
-      setRoster([])
+  async function openGroupEditor(group: CourseGroup, sectionId?: string | null) {
+    if (!sectionId) return
+    const active = await getSubjectStudentsAction(subject.id, sectionId).catch(() => null)
+    if (!active) {
+      triggerToast("Cannot confirm the current class roster. Reload the course.", "warning")
       return
     }
-
-    const filtered = students.filter((s) => s.section_id === secId)
-    const enriched = filtered.map((st, i: number) => ({
-      id: st.id,
-      name: st.name,
-      email: st.email,
-      registration_number: st.registration_number,
-      role: POPULAR_ROLES[i % POPULAR_ROLES.length],
-      skill: (i % 3) + 3,
-      gender: i % 2 === 0 ? "Male" : "Female"
-    }))
-    setRoster(enriched)
-  }
-
-  function getGroupSectionId(group: CourseGroup) {
-    const memberIds = (group.group_members || []).map((member) => member.student_id)
-    const memberSections = memberIds
-      .map((memberId: string) => students.find((student) => student.id === memberId)?.section_id)
-      .filter(Boolean)
-    return memberSections.length > 0 && memberSections.every((sectionId) => sectionId === memberSections[0])
-      ? memberSections[0]
-      : null
-  }
-
-  function openGroupEditor(group: CourseGroup) {
-    setEditingGroup(group)
+    setTeamError("")
+    setEditorRoster(active)
+    setEditingGroup({...group,section_id:sectionId})
     setEditingGroupName(group.group_name || "")
-    setEditingMemberIds((group.group_members || []).map((member) => member.student_id))
+    const previous = group.group_members.map((member) => member.student_id)
+    const current = previous.filter(id => active.some(student => student.id === id))
+    setEditingMemberIds(current)
   }
 
   async function handleUpdateGroup() {
@@ -828,13 +768,15 @@ export function FacultySubjectDetailClient({
       return
     }
 
+    setTeamError("")
     setUpdatingGroup(true)
     const result = await updateProjectGroupAction({
+      revision: editingGroup.revision ?? 0,
       groupId: editingGroup.id,
       groupName: editingGroupName,
       memberIds: editingMemberIds,
       subjectId: subject.id,
-    })
+    }).catch(() => ({success:false as const, error:"Could not confirm this change. Reload to see the latest team."}))
 
     if (result.success) {
       setLocalProjects((prev) => prev.map((project) => ({
@@ -842,10 +784,11 @@ export function FacultySubjectDetailClient({
         project_groups: project.project_groups?.map((group) => group.id === editingGroup.id
           ? {
               ...group,
+              revision: result.revision,
               group_name: editingGroupName.trim(),
               group_members: editingMemberIds.map((studentId) => ({
                 student_id: studentId,
-                users: { name: students.find((student) => student.id === studentId)?.name || "Student" },
+                users: { name: editorRoster.find((student) => student.id === studentId)?.name || "Student" },
               })),
             }
           : group),
@@ -853,7 +796,7 @@ export function FacultySubjectDetailClient({
       setEditingGroup(null)
       triggerToast("Team updated successfully", "success")
     } else {
-      triggerToast(result.error || "Failed to update team", "warning")
+      setTeamError(result.error || "Failed to update team")
     }
     setUpdatingGroup(false)
   }
@@ -864,21 +807,25 @@ export function FacultySubjectDetailClient({
       return
     }
 
+    setTeamError("")
     setSendingGroupUpdate(true)
     const result = await sendProjectGroupUpdateAction({
+      request: noticeRequest.forBody([updateGroup.id, updateGroup.revision, groupUpdateTitle, groupUpdateMessage]),
+      revision: updateGroup.revision ?? 0,
       groupId: updateGroup.id,
       title: groupUpdateTitle,
       message: groupUpdateMessage,
       subjectId: subject.id,
-    })
+    }).catch(() => ({success:false, error:"Could not confirm this message. Try again without changing the contents."}))
 
     if (result.success) {
+      noticeRequest.complete()
       setUpdateGroup(null)
       setGroupUpdateTitle("")
       setGroupUpdateMessage("")
       triggerToast("Update sent to the team", "success")
     } else {
-      triggerToast(result.error || "Failed to send update", "warning")
+      setTeamError(result.error || "Failed to send update")
     }
     setSendingGroupUpdate(false)
   }
@@ -889,170 +836,59 @@ export function FacultySubjectDetailClient({
       return
     }
 
-    const sectionStudents = students.filter((student) => student.section_id === selectedSectionId)
+    const sectionStudents = roster
     if (sectionStudents.length === 0) {
       triggerToast("No students found in the selected section", "warning")
       return
     }
 
     const groupSize = Math.max(2, Math.min(autoGroupSize, sectionStudents.length))
-    const enriched = sectionStudents.map((student, index: number) => ({
-      ...student,
-      role: POPULAR_ROLES[index % POPULAR_ROLES.length],
-      skill: (index % 3) + 3,
-      gender: index % 2 === 0 ? "Male" : "Female",
-    }))
     const teams = []
-
-    for (let index = 0; index < enriched.length; index += groupSize) {
-      const members = enriched.slice(index, index + groupSize)
+    for (let index = 0; index < sectionStudents.length; index += groupSize) {
+      const members = sectionStudents.slice(index, index + groupSize)
       teams.push({
         name: `Team ${teams.length + 1}`,
-        description: `Automatically generated team for Section ${sectionMap.get(selectedSectionId) || "students"}.`,
-        motto: "Learn together, build together.",
+        description: projectDesc,
+        motto: "",
         memberIds: members.map((student) => student.id),
-        synergyScore: 85,
       })
     }
 
-    setRoster(enriched)
     setGeneratedTeams(teams)
     setSelectedStudentIds([])
-    setOverallFeedback(`Created ${teams.length} teams from ${sectionStudents.length} students.`)
     triggerToast(`${teams.length} teams generated successfully`, "success")
   }
 
-  function handleRosterUpdate(id: string, field: "role" | "skill", val: string | number) {
-    setRoster(prev => prev.map(m => m.id === id ? { ...m, [field]: val } : m))
-  }
-
-  function handleOfflineSplit() {
-    if (roster.length === 0) return
-    const theme = THEME_NAMES[themeId] || THEME_NAMES.classic
-    const teams = Array.from({ length: teamCount }, (_, i) => {
-      const presetName = theme.names[i % theme.names.length]
-      const motto = theme.mottos[i % theme.mottos.length]
-      const desc = theme.descriptions[i % theme.descriptions.length]
-      return {
-        name: `${presetName} ${i >= theme.names.length ? Math.floor(i / theme.names.length) + 1 : ""}`.trim(),
-        description: desc,
-        motto,
-        memberIds: [] as string[],
-        synergyScore: 80 + (i % 3) * 5
-      }
-    })
-
-    if (focus === "random") {
-      const shuffled = [...roster].sort(() => Math.random() - 0.5)
-      shuffled.forEach((m, idx) => {
-        teams[idx % teamCount].memberIds.push(m.id)
-      })
-    } else if (focus === "skill_balance") {
-      const sorted = [...roster].sort((a, b) => (b.skill ?? 0) - (a.skill ?? 0))
-      sorted.forEach(m => {
-        let minTeam = teams[0]
-        let minSkill = Infinity
-        for (const t of teams) {
-          const tSkill = t.memberIds.reduce((sum, id) => sum + (roster.find(r => r.id === id)?.skill || 0), 0)
-          if (tSkill < minSkill) {
-            minSkill = tSkill
-            minTeam = t
-          }
-        }
-        minTeam.memberIds.push(m.id)
-      })
-    } else {
-      const rolesMap: Record<string, RosterStudent[]> = {}
-      roster.forEach(m => {
-        if (!rolesMap[m.role ?? "Unassigned"]) rolesMap[m.role ?? "Unassigned"] = []
-        rolesMap[m.role ?? "Unassigned"].push(m)
-      })
-      Object.keys(rolesMap).forEach((role, idx) => {
-        rolesMap[role].forEach((m, mIdx) => {
-          teams[(idx + mIdx) % teamCount].memberIds.push(m.id)
-        })
-      })
-    }
-
-    setGeneratedTeams(teams)
-    setOverallFeedback("Offline structural split completed successfully.")
-  }
-
-  async function handleAISplit() {
-    if (roster.length === 0) return
-    setAllocating(true)
-    const membersData = roster.map(r => ({
-      id: r.id,
-      name: r.name,
-      role: r.role,
-      skill: r.skill,
-      gender: r.gender
-    }))
-
-    const res = (await suggestTeamsAIAction(membersData, {
-      teamCount,
-      theme: themeId,
-      focus
-    }))
-
-    if (res.success && res.data) {
-      setGeneratedTeams(res.data.teams || [])
-      setOverallFeedback(res.data.overallFeedback || "AI split complete.")
-    } else {
-      handleOfflineSplit()
-    }
-    setAllocating(false)
-  }
-
   async function handlePublish() {
-    if (!projectTitle.trim()) {
-      alert("Please enter a project title.")
+    if (!selectedSectionId || !projectTitle.trim() || !generatedTeams.length) {
+      triggerToast("Choose a section, project title and teams before publishing.", "warning")
       return
     }
-    if (generatedTeams.length === 0) {
-      alert("No teams generated to publish.")
-      return
-    }
-
+    const body = {title:projectTitle, description:projectDesc, subject_id:subject.id,
+      section_id:selectedSectionId, groups:generatedTeams}
     setSaving(true)
-    const result = await createProjectWithGroupsAction({
-      title: projectTitle,
-      description: projectDesc,
-      subject_id: subject.id,
-      faculty_id: facultyId,
-      groups: generatedTeams
-    })
-
-    if (result.success) {
+    try {
+      const result = await createProjectWithGroupsAction({...body, request:projectRequest.forBody(body)})
+      if (!result.success) {
+        triggerToast(result.error, "warning")
+        return
+      }
+      projectRequest.complete()
+      setLocalProjects(prev => [result.project, ...prev.filter(row => row.id !== result.project.id)])
       triggerToast("Project groups published successfully!", "success")
       setProjectTitle("")
       setProjectDesc("")
       setGeneratedTeams([])
+      setSelectedStudentIds([])
       setRoster([])
       setSelectedSectionId("")
+      setProjectSectionFilter("all")
       setAllocateTab("projects")
-      // Refetch / update localProjects list
-      setLocalProjects(prev => [
-        {
-          id: result.projectId,
-          title: projectTitle,
-          description: projectDesc,
-          created_at: new Date().toISOString(),
-          project_groups: generatedTeams.map((gt, i) => ({
-            id: `new-g-${i}`,
-            group_name: gt.name,
-            group_members: gt.memberIds.map((mId: string) => ({
-              student_id: mId,
-              users: { name: roster.find(r => r.id === mId)?.name || "Student" }
-            }))
-          }))
-        },
-        ...prev
-      ])
-    } else {
-      alert(`Failed to save: ${result.error}`)
+    } catch {
+      triggerToast("Could not confirm publication. Retry without changing the allocation.", "warning")
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const typeConfig: Record<string, WorksheetPresentation> = {
@@ -2315,7 +2151,7 @@ export function FacultySubjectDetailClient({
                             Generate Teams Automatically
                           </h4>
                           <p className="text-xs text-slate-500 mt-1 mb-5">
-                            Select a section and group size. Every student in that section will be placed into a team.
+                            Choose a class and group size to preview teams for currently enrolled students. Publish only after checking the list.
                           </p>
 
                           <div className="space-y-4">
@@ -2323,13 +2159,13 @@ export function FacultySubjectDetailClient({
                               <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                                 Section
                               </label>
-                              <select
+                              <select aria-label="Team section" disabled={loadingRoster || saving}
                                 value={selectedSectionId}
                                 onChange={(e) => handleSectionChange(e.target.value)}
                                 className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm focus:border-indigo-500 focus:outline-none"
                               >
                                 <option value="">Choose section...</option>
-                                {sections.map((sec) => (
+                                {classroomSections.map((sec) => (
                                   <option key={sec.id} value={sec.id}>
                                     Section {sec.name}
                                   </option>
@@ -2338,22 +2174,38 @@ export function FacultySubjectDetailClient({
                             </div>
 
                             <div>
-                              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                              <label className="mb-4 grid gap-2 text-xs font-semibold">
+                                Project title
+                                <input type="text" value={projectTitle} maxLength={180}
+                                  onChange={e => setProjectTitle(e.target.value)}
+                                  className="rounded-2xl border border-slate-200 p-3 text-sm" />
+                              </label>
+                              <label className="mb-4 grid gap-2 text-xs font-semibold">
+                                Instructions
+                                <textarea rows={3} value={projectDesc} maxLength={6000}
+                                  onChange={e => setProjectDesc(e.target.value)}
+                                  className="rounded-2xl border border-slate-200 p-3 text-sm" />
+                              </label>
+                              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
                                 Students per group
                               </label>
                               <input
                                 type="number"
                                 min={2}
                                 max={roster.length || 100}
+                                aria-label="Students per group"
                                 value={autoGroupSize}
-                                onChange={(e) => setAutoGroupSize(Math.max(2, parseInt(e.target.value) || 2))}
+                                onChange={(e) => {
+                                  setAutoGroupSize(Math.max(2, parseInt(e.target.value) || 2))
+                                  setGeneratedTeams([])
+                                }}
                                 className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm focus:border-indigo-500 focus:outline-none"
                               />
                             </div>
 
                             <button
                               onClick={handleAutoGenerateTeams}
-                              disabled={!selectedSectionId}
+                              disabled={!selectedSectionId || loadingRoster || saving || !roster.length}
                               className="w-full rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-3 text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
                             >
                               <Layers size={16} />
@@ -2369,7 +2221,7 @@ export function FacultySubjectDetailClient({
                               <p className="text-xs text-slate-500 mt-1">Review the allocation before publishing.</p>
                             </div>
                             <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full">
-                              {generatedTeams.length} teams
+                              {generatedTeams.length} {generatedTeams.length === 1 ? "team" : "teams"}
                             </span>
                           </div>
                           {generatedTeams.length === 0 ? (
@@ -2412,13 +2264,13 @@ export function FacultySubjectDetailClient({
                                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                                   Select Target Section
                                 </label>
-                                <select
+                                <select aria-label="Team section" disabled={loadingRoster || saving}
                                   value={selectedSectionId}
                                   onChange={(e) => handleSectionChange(e.target.value)}
                                   className="w-full rounded-2xl border border-slate-200 p-3 text-sm focus:border-indigo-500 focus:outline-none"
                                 >
                                   <option value="">Choose section...</option>
-                                  {sections.map((sec) => (
+                                  {classroomSections.map((sec) => (
                                     <option key={sec.id} value={sec.id}>
                                       Section {sec.name}
                                     </option>
@@ -2514,7 +2366,8 @@ export function FacultySubjectDetailClient({
                               <div className="space-y-2 max-h-[450px] overflow-y-auto">
                                 {roster.map((student) => {
                                   const isSelected = selectedStudentIds.includes(student.id)
-                                  const canSelect = !isSelected || selectedStudentIds.length < maxTeamSize
+                                  const allocated = generatedTeams.some(team => team.memberIds.includes(student.id))
+                                  const canSelect = !allocated && selectedStudentIds.length < maxTeamSize
 
                                   return (
                                     <label
@@ -2540,7 +2393,7 @@ export function FacultySubjectDetailClient({
                                       />
                                       <div className="min-w-0 flex-1">
                                         <p className="text-sm font-semibold text-slate-800 truncate">{student.name}</p>
-                                        <p className="text-xs text-slate-400 truncate">{student.email}</p>
+                                        {allocated && <p className="text-xs text-slate-600">Already allocated</p>}
                                       </div>
                                       {isSelected && (
                                         <span className="text-xs font-bold bg-indigo-600 text-white px-2 py-1 rounded-lg flex-shrink-0">
@@ -2572,13 +2425,17 @@ export function FacultySubjectDetailClient({
                                   return
                                 }
 
+                                if (selectedStudentIds.length > maxTeamSize ||
+                                    generatedTeams.some(team => team.name.toLowerCase() === teamName.trim().toLowerCase())) {
+                                  triggerToast("Check the maximum team size and use a unique team name.", "warning")
+                                  return
+                                }
                                 setSaving(true)
                                 const newTeam = {
                                   name: teamName.trim(),
                                   description: projectDesc.trim() || "Group project work",
                                   motto: `Team: ${teamName}`,
                                   memberIds: selectedStudentIds,
-                                  synergyScore: 85
                                 }
 
                                 setGeneratedTeams(prev => [...prev, newTeam])
@@ -2710,14 +2567,14 @@ export function FacultySubjectDetailClient({
                           </div>
                         ) : (
                           localProjects.map((proj) => {
-                            const visibleGroups = (proj.project_groups || []).filter((group) =>
-                              projectSectionFilter === "all" || getGroupSectionId(group) === projectSectionFilter
+                            const visibleGroups = (proj.project_groups || []).filter(() =>
+                              projectSectionFilter === "all" || proj.section_id === projectSectionFilter
                             )
 
                             if (visibleGroups.length === 0) return null
 
                             return (
-                              <div key={proj.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+                              <article key={proj.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
                                 <div className="mb-4">
                                   <h3 className="text-lg font-bold text-slate-900">{proj.title}</h3>
                                   <p className="mt-1 text-sm text-slate-500">{proj.description}</p>
@@ -2736,13 +2593,18 @@ export function FacultySubjectDetailClient({
                                       </div>
                                       <div className="flex shrink-0 items-center gap-2 pl-9 sm:pl-0">
                                         <button
-                                          onClick={() => openGroupEditor(group)}
+                                          onClick={() => openGroupEditor(group, proj.section_id)}
                                           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
                                         >
                                           <Pencil size={13} /> Edit team
                                         </button>
                                         <button
-                                          onClick={() => setUpdateGroup(group)}
+                                          onClick={() => {
+                                            setTeamError("")
+                                            setGroupUpdateTitle("")
+                                            setGroupUpdateMessage("")
+                                            setUpdateGroup(group)
+                                          }}
                                           className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
                                         >
                                           <Send size={13} /> Send update
@@ -2751,7 +2613,7 @@ export function FacultySubjectDetailClient({
                                     </div>
                                   ))}
                                 </div>
-                              </div>
+                              </article>
                             )
                           })
                         )}
@@ -3229,89 +3091,67 @@ export function FacultySubjectDetailClient({
       )}
 
       {editingGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Edit team</h3>
-                <p className="mt-1 text-xs text-slate-500">Update the team name or its members.</p>
-              </div>
-              <button onClick={() => setEditingGroup(null)} className="text-slate-400 hover:text-slate-700" title="Close edit team">
-                <X size={18} />
-              </button>
-            </div>
-            <input
-              value={editingGroupName}
-              onChange={(e) => setEditingGroupName(e.target.value)}
-              className="mt-5 w-full rounded-xl border border-slate-200 p-3 text-sm font-semibold outline-none focus:border-indigo-500"
-              placeholder="Team name"
-            />
-            <div className="mt-4 max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-100 p-3">
-              {students.map((student) => (
-                <label key={student.id} className="flex items-center gap-3 rounded-lg px-2 py-2 text-sm hover:bg-slate-50">
-                  <input
-                    type="checkbox"
-                    checked={editingMemberIds.includes(student.id)}
-                    onChange={() => setEditingMemberIds((prev) => prev.includes(student.id)
-                      ? prev.filter((id) => id !== student.id)
-                      : [...prev, student.id])}
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span className="font-medium text-slate-700">{student.name}</span>
+        <Dialog open onOpenChange={open => {if (!open && !updatingGroup) setEditingGroup(null)}}>
+          <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+            <DialogTitle>Edit team</DialogTitle>
+            <DialogDescription>Only currently enrolled students can join. Check the names before saving.</DialogDescription>
+            <label className="grid gap-1 text-sm font-medium">
+              Team name
+              <input value={editingGroupName} maxLength={120} placeholder="Team name"
+                onChange={e=>setEditingGroupName(e.target.value)} className="rounded-xl border px-3 py-2" />
+            </label>
+            <fieldset className="grid max-h-60 gap-2 overflow-y-auto rounded-xl border p-3">
+              <legend>Current class</legend>
+              {editorRoster.map(student => (
+                <label key={student.id} className="flex items-center gap-3 p-1">
+                  <input type="checkbox" checked={editingMemberIds.includes(student.id)}
+                    onChange={() => setEditingMemberIds(prev => prev.includes(student.id)
+                      ? prev.filter(id => id !== student.id) : [...prev,student.id])} />
+                  {student.name}
                 </label>
               ))}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setEditingGroup(null)} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100">Cancel</button>
-              <button
-                onClick={handleUpdateGroup}
-                disabled={updatingGroup}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
+              {editorRoster.length === 0 && <p>No active students in this class.</p>}
+            </fieldset>
+            {editingGroup.group_members.some(member => !editorRoster.some(entry=>entry.id === member.student_id)) &&
+              <p role="status">Saving removes members who are no longer in this class.</p>}
+            {teamError && <p role="alert" className="text-rose-800">{teamError}</p>}
+            <div className="flex justify-end gap-3">
+              <button disabled={updatingGroup} onClick={()=>setEditingGroup(null)}>Cancel</button>
+              <button onClick={handleUpdateGroup} disabled={updatingGroup || !editingGroupName.trim() || !editingMemberIds.length}
+                className="rounded-xl bg-indigo-700 px-4 py-2 font-bold text-white disabled:opacity-50">
                 {updatingGroup ? "Saving..." : "Save changes"}
               </button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {updateGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Send team update</h3>
-                <p className="mt-1 text-xs text-slate-500">Send a notification to {updateGroup.group_name}.</p>
-              </div>
-              <button onClick={() => setUpdateGroup(null)} className="text-slate-400 hover:text-slate-700" title="Close team update">
-                <X size={18} />
-              </button>
-            </div>
-            <input
-              value={groupUpdateTitle}
-              onChange={(e) => setGroupUpdateTitle(e.target.value)}
-              className="mt-5 w-full rounded-xl border border-slate-200 p-3 text-sm font-semibold outline-none focus:border-indigo-500"
-              placeholder="Update title"
-            />
-            <textarea
-              rows={5}
-              value={groupUpdateMessage}
-              onChange={(e) => setGroupUpdateMessage(e.target.value)}
-              className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-indigo-500"
-              placeholder="Write your update..."
-            />
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setUpdateGroup(null)} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100">Cancel</button>
-              <button
-                onClick={handleSendGroupUpdate}
-                disabled={sendingGroupUpdate}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
+        <Dialog open onOpenChange={open => {if (!open && !sendingGroupUpdate) setUpdateGroup(null)}}>
+          <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+            <DialogTitle>Send team update</DialogTitle>
+            <DialogDescription>Notify the current members of {updateGroup.group_name} in SkillArc.</DialogDescription>
+            <label className="grid gap-1 text-sm font-medium">
+              Update title
+              <input value={groupUpdateTitle} onChange={e=>setGroupUpdateTitle(e.target.value)} maxLength={180}
+                placeholder="Update title" className="rounded-xl border px-3 py-2" />
+            </label>
+            <label className="grid gap-1 text-sm font-medium">
+              Message
+              <textarea rows={5} value={groupUpdateMessage} maxLength={4000}
+                onChange={e=>setGroupUpdateMessage(e.target.value)} placeholder="Write your update..."
+                className="rounded-xl border px-3 py-2" />
+            </label>
+            {teamError && <p role="alert" className="text-rose-800">{teamError}</p>}
+            <div className="flex justify-end gap-3">
+              <button disabled={sendingGroupUpdate} onClick={()=>setUpdateGroup(null)}>Cancel</button>
+              <button onClick={handleSendGroupUpdate} disabled={sendingGroupUpdate || !groupUpdateTitle.trim() || !groupUpdateMessage.trim()}
+                className="rounded-xl bg-indigo-700 px-4 py-2 font-bold text-white disabled:opacity-50">
                 {sendingGroupUpdate ? "Sending..." : "Send update"}
               </button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Local Toast Alert overlay */}

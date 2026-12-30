@@ -74,6 +74,8 @@ export interface CourseAnnouncement {
 export type CourseMeeting = TableRow<"meetings">
 export interface CourseGroup {
   id: string
+  revision?: number
+  section_id?: string
   group_name: string
   synergy_score?: number | null
   motto?: string | null
@@ -83,6 +85,9 @@ export interface CourseGroup {
 }
 export interface CourseProject {
   id: string
+  subject_id?: string | null
+  section_id?: string | null
+  faculty_id?: string | null
   title: string
   description: string | null
   created_at?: string
@@ -119,9 +124,8 @@ export interface GeneratedTeam {
   description: string
   motto: string
   memberIds: string[]
-  synergyScore: number
 }
-export type RosterStudent = AcademicStudent & { role: string; skill: number; gender: string }
+export type RosterStudent = AcademicStudent
 
 export interface AcademicOption {
   id: string

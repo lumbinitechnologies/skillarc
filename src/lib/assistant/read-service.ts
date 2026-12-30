@@ -16,6 +16,7 @@ export async function readAuthorizedDashboard(
   supabase: SupabaseClient,
   principal: AssistantPrincipal,
   scope: AssistantReadScope = "all",
+  teamSession: SupabaseClient = supabase,
 ): Promise<AssistantReadResult> {
   if (scope === "profile") {
     return {
@@ -46,7 +47,7 @@ export async function readAuthorizedDashboard(
     name: principal.name || "the current user",
   }
   const context = await fetchAcademicContext(supabase, academicProfile, scope, principal)
-  const domain = await readAuthorizedDomainData(supabase, principal, scope)
+  const domain = await readAuthorizedDomainData(supabase, principal, scope, teamSession)
 
   return {
     context: [context, domain.context].filter(Boolean).join("\n").slice(0, 10000) || null,
@@ -67,7 +68,9 @@ async function readAuthorizedDomainData(
   supabase: SupabaseClient,
   principal: AssistantPrincipal,
   scope: AssistantReadScope,
+  teamSession: SupabaseClient,
 ): Promise<AssistantReadResult> {
+  const ownSession = !principal.isImpersonating && principal.actorUserId === principal.userId
   const lines: string[] = []
   const sources: SourceCitation[] = []
   const rows = (value: unknown): Record<string, unknown>[] => Array.isArray(value)
@@ -133,8 +136,8 @@ async function readAuthorizedDomainData(
             .eq("job_post.institution_id", principal.institutionId)
             .limit(12)
         : Promise.resolve({ data: [], error: null }),
-      scope === "all" || scope === "project_groups"
-        ? supabase
+      ownSession && (scope === "all" || scope === "project_groups")
+        ? teamSession
             .from("group_members")
             .select("group_id, project_groups(id, group_name, project:projects(title, faculty_id))")
             .eq("student_id", principal.userId)
@@ -169,8 +172,8 @@ async function readAuthorizedDomainData(
     }
   }
 
-  if (["FACULTY", "HOD", "PROGRAM_HEAD"].includes(principal.role) && (scope === "all" || scope === "project_groups")) {
-    const { data } = await supabase
+  if (ownSession && ["FACULTY", "HOD", "PROGRAM_HEAD"].includes(principal.role) && (scope === "all" || scope === "project_groups")) {
+    const { data } = await teamSession
       .from("projects")
       .select("id, title, description, created_at, project_groups(id, group_name)")
       .eq("faculty_id", principal.userId)
