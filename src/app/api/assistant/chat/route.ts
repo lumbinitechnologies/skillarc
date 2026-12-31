@@ -11,6 +11,7 @@ import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 
 import { getCurrentUserContext } from "@/lib/user-context"
+import { previewFailure, rejectPreview } from "@/modules/administration/preview-access"
 import { toAssistantPrincipal } from "@/lib/assistant/principal"
 import { createAssistantTools } from "@/lib/assistant/tools"
 import {
@@ -84,7 +85,8 @@ function storedMessageResponse(message: AssistantUIMessage): Response {
 
 export async function POST(request: NextRequest) {
   const profile = await getCurrentUserContext()
-  if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!profile) return previewFailure()
+  if (profile.isImpersonating && !profile.preview?.user_id) return rejectPreview()
   if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "The assistant is not configured." }, { status: 503 })
 
   const contentLength = Number(request.headers.get("content-length") ?? 0)

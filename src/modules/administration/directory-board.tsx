@@ -2,6 +2,7 @@
 
 import { useState, type ReactNode } from "react"
 import Link from "next/link"
+import { replacePreview } from "./preview-transition"
 import { Building2, GraduationCap, Users, ShieldCheck, RefreshCw, Plus, ArrowUpRight, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { type Administrator, type Directory, type DirectoryView, featureLabels } from "./directory"
@@ -148,7 +149,7 @@ export default function DirectoryBoard({ initial, view }: { initial: Directory; 
         body: JSON.stringify(selection),
       })
       if (!r.ok) throw new Error()
-      window.location.assign("/dashboard")
+      replacePreview(true)
     } catch {
       setError("Unable to open this preview. Refresh to check current access.")
       setBusy(false)

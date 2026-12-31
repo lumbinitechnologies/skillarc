@@ -1,6 +1,7 @@
 import { createServerClient } from "@supabase/ssr"
 import { NextResponse, type NextRequest } from "next/server"
 import { measureServer } from "@/lib/perf"
+import { previewAccess, previewCookie, previewPage } from "@/modules/administration/preview"
 import { isPrelaunchEnabled, isPrelaunchPublicRequest, prelaunchMessage } from "@/lib/prelaunch"
 
 function cleanIdentityHeaders(request: NextRequest) {
@@ -32,8 +33,16 @@ export async function proxy(request: NextRequest) {
     )
   }
 
-  if (/^\/(?:_next\/static|_next\/image|favicon\.ico)|\.(?:svg|png|jpg|jpeg|gif|webp)$/.test(pathname)) {
-    return NextResponse.next()
+  const preview = request.cookies.has(previewCookie)
+  const previewDenied = () => NextResponse.json({ error: "Exit the role preview first." }, {
+    status: 403, headers: { "Cache-Control": "private, no-store" },
+  })
+  if (preview && request.headers.has("next-action")) return previewDenied()
+
+  const publicAsset = /^\/(?:_next\/(?:static|image)(?:\/|$)|favicon\.ico$)/.test(pathname) ||
+    (!/^\/(?:api|dashboard)(?:\/|$)/.test(pathname) && /\.(?:svg|png|jpg|jpeg|gif|webp)$/.test(pathname))
+  if (publicAsset && (request.method === "GET" || request.method === "HEAD")) {
+    return NextResponse.next({ request: { headers: cleanIdentityHeaders(request) } })
   }
 
   let response = NextResponse.next({ request: { headers: cleanIdentityHeaders(request) } })
@@ -63,6 +72,7 @@ export async function proxy(request: NextRequest) {
   }
 
   if (isPublicApiRoute || isPublicMarketingRoute) {
+    if (preview && !["GET", "HEAD"].includes(request.method)) return previewDenied()
     return response
   }
 
@@ -118,13 +128,26 @@ export async function proxy(request: NextRequest) {
   // Evaluate the actual signed-in user before any impersonated view or
   // handler with a privileged database client can return protected data.
   if (user && pathname !== "/auth/inactive") {
-    const { data: account, error } = await supabase.from("users").select("is_active")
+    const { data: account, error } = await supabase.from("users").select("is_active,role")
       .eq("id", user.id).maybeSingle()
     if (error || !account?.is_active) {
       if (pathname.startsWith("/api/")) {
         return NextResponse.json({ error: "Account unavailable" }, { status: 403 })
       }
       return NextResponse.redirect(new URL("/auth/inactive", request.url))
+    }
+    if (preview && account.role !== "SUPER_ADMIN") {
+      response.cookies.delete(previewCookie)
+    } else if (preview) {
+      const access = previewAccess(pathname, request.method, request.headers.has("next-action"))
+      if (access === "deny") return previewDenied()
+      if (access === "redirect") {
+        const next = NextResponse.redirect(new URL(previewPage, request.url))
+        for (const item of response.cookies.getAll()) next.cookies.set(item)
+        next.headers.set("Cache-Control","private, no-store")
+        return next
+      }
+      response.headers.set("Cache-Control","private, no-store")
     }
   }
 

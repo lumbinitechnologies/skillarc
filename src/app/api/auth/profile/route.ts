@@ -1,11 +1,12 @@
 import { NextResponse } from "next/server"
+import { previewFailure, privateHeaders } from "@/modules/administration/preview-access"
 import { getCurrentUserContext } from "@/lib/user-context"
 
 export async function GET() {
   try {
     const context = await getCurrentUserContext()
     if (!context) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+      return previewFailure()
     }
 
     if (!context.is_active) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
@@ -22,7 +23,7 @@ export async function GET() {
       original_role: context.originalProfile.role,
       original_name: context.originalProfile.name,
       is_super_admin: context.isSuperAdmin,
-    })
+    }, {headers:privateHeaders})
   } catch (err: unknown) {
     console.error("Auth profile API error:", err instanceof Error ? err.message : "unknown")
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })

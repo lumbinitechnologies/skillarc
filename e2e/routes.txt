@@ -137,6 +137,7 @@ dashboard/parent/grades/page.tsx
 dashboard/parent/page.tsx
 dashboard/parent/timetable/page.tsx
 dashboard/placements/page.tsx
+dashboard/preview/page.tsx
 dashboard/program-head/courses/page.tsx
 dashboard/program-head/events/page.tsx
 dashboard/program-head/page.tsx

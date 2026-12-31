@@ -132,3 +132,11 @@ Run `npm run test:website -- -g 'super-admin-(analytics|audit|settings)|platform
 Current profile totals include inactive accounts. The active administrator count requires current access. Daily changes count newly created records in the selected reporting zone. A missing timestamp contributes to the undated count. Activity presents recorded actions with their identifiers, local time and recorded role where available. A missing status remains unspecified. The audit feed cannot establish whether every attempted action was recorded. Confidential notes belong in the authorized workflow that produced them.
 
 The reversible settings affect only these platform reports. The default zone and time windows are review assumptions. Confirm organizational reporting definitions, retention, permitted audiences and any authorized exports before use. Hosting, outages, plan limits, authentication policy, campus clocks and notification delivery are separate decisions. Recheck any direct consumers of audit history for field compatibility before a hosted migration.
+
+### Read-only role previews
+
+Use `npm run test:website -- -g 'preview-(scope|directory|session|switcher|role-bindings|shortcuts)'` against the disposable project. Sign in directly as the platform administrator. Choose a role and its current organization and campus. Select an active matching account for named roles. Registration, assignments and permissions must always be tested separately using direct sign-in.
+
+The preview uses the ordinary menu definitions and feature flags. The session remains elevated at the database. A separate page keeps other dashboard queries and mutation controls out of the preview. The server binds each opaque selection to its operator and verified Auth sign-in. Role-only organization and institution previews have no personal assistant. A named selection keeps the existing read-only support assistant contract with its own operator and effective user. Direct data access tests must never use this mode.
+
+Fifteen minutes is a provisional duration. A stale or invalid selection must be explicitly exited. A change of role, campus, organization or active status ends the selection even if restored. Review support scope, consent and audit retention before any hosted use. No new personal data, delegation authority or operational database rights are granted.
