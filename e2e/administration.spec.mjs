@@ -850,7 +850,8 @@ test("admin-profile-revision preserve an administrator's own edited name and rej
     expect(own.name).toBe("Registry member")
     const next = "Registry member revised"
     const response = await reader.request.put("/api/account/profile", {
-      data: { name: next, phone: own.phone, bio: own.bio, pronouns: own.pronouns, links: own.links },
+      data: { name: next, phone: own.phone, bio: own.bio, pronouns: own.pronouns, links: own.links,
+        request: randomUUID(), revision: own.revision },
     })
     expect(response.status()).toBe(200)
     await page.reload()

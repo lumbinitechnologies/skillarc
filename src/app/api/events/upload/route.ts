@@ -1,3 +1,4 @@
+import { fileFormat } from "@/lib/raster-format"
 import sharp from "sharp"
 import { z } from "zod"
 import { absent, conflict, eventError, eventHeaders, eventBody, forbidden, getEvent, id, invalid,
@@ -14,18 +15,6 @@ const attach = z.strictObject({
   type: z.enum(["cover", "gallery"]), caption: z.string().trim().max(150),
 })
 const remove = z.strictObject({ event_id: id, media_id: id, request: id, version })
-
-// Check the container before decoding. In particular, a vector document
-// renamed to a raster extension must never reach the renderer.
-function fileFormat(file: File, bytes: Buffer) {
-  const hex = bytes.toString("hex", 0, 8)
-  if (file.type === "image/png" && /\.png$/i.test(file.name) && hex === "89504e470d0a1a0a") return "png"
-  if (file.type === "image/jpeg" && /\.jpe?g$/i.test(file.name) && hex.startsWith("ffd8ff")) return "jpeg"
-  if (file.type === "image/gif" && /\.gif$/i.test(file.name) && /^GIF8[79]a/.test(bytes.toString("ascii", 0, 6))) return "gif"
-  if (file.type === "image/webp" && /\.webp$/i.test(file.name) && hex.startsWith("52494646") &&
-      bytes.toString("ascii", 8, 12) === "WEBP") return "webp"
-  return null
-}
 
 async function imageBytes(file: File) {
   const input = Buffer.from(await file.arrayBuffer())

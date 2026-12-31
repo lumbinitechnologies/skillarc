@@ -1,5 +1,6 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { useLocalStorageValue } from "@/hooks/use-local-storage-value"
 
 
@@ -369,7 +370,7 @@ export default function AttendanceClient({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 shrink-0 overflow-hidden rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-sm">
-                            {leave.studentProfileImageUrl ? (
+                            {isPortrait(leave.studentProfileImageUrl) ? (
                               <img
                                 src={leave.studentProfileImageUrl}
                                 alt={leave.studentName}

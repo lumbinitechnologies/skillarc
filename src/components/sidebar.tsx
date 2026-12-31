@@ -1,5 +1,6 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { buildRoleLabels, dashboardNavigation } from "@/lib/dashboard-navigation"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -250,7 +251,7 @@ export default function Sidebar({ profile: initialProfile }: { profile: Dashboar
             <div className="flex items-center gap-3 rounded-2xl border border-slate-200/90 bg-gradient-to-br from-slate-50 to-white p-3 shadow-sm hover:shadow-md hover:border-amber-200/80 hover:bg-amber-50/20 transition-all duration-200">
               <div className="relative shrink-0">
                 <div className="flex h-11 w-11 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-[#E57D37] to-[#EAAD62] text-white shadow-sm font-bold text-sm">
-                  {profile?.profile_image_url ? (
+                  {isPortrait(profile?.profile_image_url) ? (
                     <img
                       src={profile.profile_image_url}
                       alt={profile.name}

@@ -48,6 +48,8 @@ export async function proxy(request: NextRequest) {
   let response = NextResponse.next({ request: { headers: cleanIdentityHeaders(request) } })
 
   const isPublicApiRoute =
+    // Only an acknowledged avatar by its complete address is publicly readable.
+    (pathname === "/api/account/avatar" && request.method === "GET" && request.nextUrl.searchParams.has("image")) ||
     pathname === "/api/assistant/public" ||
     pathname.startsWith("/api/admissions/public-") ||
     pathname === "/api/auth/forgot-password"

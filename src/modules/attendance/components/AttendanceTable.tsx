@@ -1,5 +1,6 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import type { AcademicOption, AttendanceStudent, LeaveApplication, AttendanceSessionStats } from "@/lib/academic-content-types"
 
 
@@ -203,7 +204,7 @@ export default function AttendanceTable({
                         : "bg-indigo-50 text-[#6C63FF] border border-indigo-100"
                     }`}
                   >
-                    {student.profile_image_url ? (
+                    {isPortrait(student.profile_image_url) ? (
                       <img
                         src={student.profile_image_url}
                         alt={student.name}

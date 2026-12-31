@@ -2,6 +2,7 @@
 
 
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { useCurrentTime } from "@/hooks/use-current-time"
 
 import { useState, useRef, useEffect } from "react"
@@ -300,7 +301,7 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
               className={`inline-flex items-center gap-1.5 sm:gap-3 rounded-[16px] border border-gray-200 bg-white p-1 sm:px-3 sm:py-2 transition hover:bg-gray-100 ${dropdownOpen ? "ring-1 ring-gray-300" : ""}`}
             >
               <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-[#E57D37] to-[#EAAD62] text-[#14234B] shadow-md font-semibold text-sm">
-                {profile?.profile_image_url ? (
+                {isPortrait(profile?.profile_image_url) ? (
                   <img
                     src={profile.profile_image_url}
                     alt={profile.name}

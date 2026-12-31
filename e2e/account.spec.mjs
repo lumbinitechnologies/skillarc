@@ -8,6 +8,10 @@ async function save(page, endpoint, button) {
   );
   await button.click();
   expect((await response).ok()).toBe(true);
+  if (endpoint !== 'notifications') {
+    await expect(page.getByRole('status').filter({hasText: endpoint === 'profile' ? 'Profile saved.' : 'Settings saved.'})).toBeVisible();
+    await expect(button).toBeEnabled();
+  }
   await page.reload();
 }
 

@@ -1,209 +1,116 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseServerClient } from "@/lib/supabase-server"
+import sharp from "sharp"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
-import { revalidateTag } from "next/cache"
+import { fileFormat } from "@/lib/raster-format"
+import { pictureChoice, pictureLimit, pictureQuery, pictureRemoval } from "@/modules/account/account"
+import { presetDrawing } from "@/modules/account/presets"
+import {
+  invalid,
+  personalHeaders,
+  readJson,
+  refuse,
+  updateAccount,
+  withOwner,
+} from "@/modules/account/server"
 
 export const dynamic = "force-dynamic"
-
-const BUCKET_NAME = "avatars"
-const MAX_BYTES = 5 * 1024 * 1024 // 5 MB
-const ALLOWED_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/svg+xml",
-])
-
-export async function POST(request: NextRequest) {
+const oversized = () => refuse(413, "Choose a picture up to 5 MiB.")
+const unsupported = () => refuse(415, "Choose a valid JPEG, PNG, WebP or GIF up to 24 megapixels.")
+async function currentBytes(file: File) {
   try {
-    const supabase = await createSupabaseServerClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    const admin = createSupabaseAdminClient()
-    const contentType = request.headers.get("content-type") || ""
-
-    // 1. JSON payload for preset avatars or direct URL
-    if (contentType.includes("application/json")) {
-      const body = await request.json()
-      const { avatar_url } = body
-
-      if (typeof avatar_url !== "string" || !avatar_url.trim()) {
-        return NextResponse.json({ error: "Invalid avatar URL" }, { status: 400 })
-      }
-
-      const cleanUrl = avatar_url.trim()
-
-      // Update public.users table
-      try {
-        await admin
-          .from("users")
-          .update({
-            profile_image_url: cleanUrl,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", user.id)
-      } catch (err) {
-        console.warn("Could not update users table:", err)
-      }
-
-      // Sync auth user metadata
-      try {
-        await admin.auth.admin.updateUserById(user.id, {
-          user_metadata: {
-            ...(user.user_metadata || {}),
-            profile_image_url: cleanUrl,
-            avatar_url: cleanUrl,
-          },
-        })
-      } catch (err) {
-        console.warn("Could not update auth metadata:", err)
-      }
-
-      revalidateTag(`dashboard:user-profile:${user.id}`, "max")
-      return NextResponse.json({ success: true, profile_image_url: cleanUrl })
-    }
-
-    // 2. FormData payload for file upload
-    const formData = await request.formData()
-    const file = formData.get("file")
-
-    if (!(file instanceof File) || !file.size) {
-      return NextResponse.json({ error: "No image file provided" }, { status: 400 })
-    }
-
-    if (file.size > MAX_BYTES) {
-      return NextResponse.json({ error: "File exceeds 5 MB limit" }, { status: 413 })
-    }
-
-    if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      return NextResponse.json(
-        { error: "Only JPG, PNG, WebP, GIF, or SVG images are accepted" },
-        { status: 415 }
-      )
-    }
-
-    // Ensure bucket exists
-    try {
-      await admin.storage.createBucket(BUCKET_NAME, {
-        public: true,
-        fileSizeLimit: MAX_BYTES,
-      })
-    } catch {
-      // Bucket may already exist
-    }
-
-    const fileExt = file.name.split(".").pop()?.toLowerCase() || "jpg"
-    const safeExt = ["jpg", "jpeg", "png", "webp", "gif", "svg"].includes(fileExt) ? fileExt : "jpg"
-    const filePath = `${user.id}/${Date.now()}.${safeExt}`
-
-    const arrayBuffer = await file.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
-
-    const { error: uploadError } = await admin.storage
-      .from(BUCKET_NAME)
-      .upload(filePath, buffer, {
-        contentType: file.type || "image/jpeg",
-        upsert: true,
-      })
-
-    if (uploadError) {
-      console.error("Storage upload error:", uploadError.message)
-      return NextResponse.json({ error: "Failed to upload image to storage" }, { status: 500 })
-    }
-
-    const { data: publicUrlData } = admin.storage.from(BUCKET_NAME).getPublicUrl(filePath)
-    const publicUrl = publicUrlData.publicUrl
-
-    // Update public.users table
-    try {
-      await admin
-        .from("users")
-        .update({
-          profile_image_url: publicUrl,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", user.id)
-    } catch (err) {
-      console.warn("Could not update users table:", err)
-    }
-
-    // Sync auth user metadata
-    try {
-      await admin.auth.admin.updateUserById(user.id, {
-        user_metadata: {
-          ...(user.user_metadata || {}),
-          profile_image_url: publicUrl,
-          avatar_url: publicUrl,
-        },
-      })
-    } catch (err) {
-      console.warn("Could not update auth metadata:", err)
-    }
-
-    revalidateTag(`dashboard:user-profile:${user.id}`, "max")
-    return NextResponse.json({ success: true, profile_image_url: publicUrl })
-  } catch (err: unknown) {
-    console.error("Avatar upload handler error:", err)
-    return NextResponse.json(
-      { error: readErrorMessage(err) || "Internal server error during avatar upload" },
-      { status: 500 }
-    )
+    const input = Buffer.from(await file.arrayBuffer())
+    const format = fileFormat(file, input)
+    if (!format) return null
+    const image = sharp(input, { limitInputPixels: 24000000, failOn: "warning", pages: 1 })
+    const info = await image.metadata()
+    if (info.format !== format || info.width * info.height > 24000000) return null
+    return await image
+      .rotate()
+      .resize(512, 512, { fit: "cover", withoutEnlargement: false })
+      .webp({ quality: 85 })
+      .toBuffer()
+  } catch {
+    return null
   }
 }
 
-export async function DELETE() {
+// Only a complete, random address identifies a picture. This is the
+// existing public avatar audience. Never resolve an owner or list images.
+export async function GET(request: Request) {
+  const absent = () => refuse(404, "No picture available.")
+  const params = new URL(request.url).searchParams
+  const input = pictureQuery.safeParse(Object.fromEntries(params))
+  if (params.size !== 1 || !input.success) return absent()
   try {
-    const supabase = await createSupabaseServerClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    const admin = createSupabaseAdminClient()
-
-    // Update public.users table
-    try {
-      await admin
-        .from("users")
-        .update({
-          profile_image_url: null,
-          updated_at: new Date().toISOString(),
-        })
-        .eq("id", user.id)
-    } catch (err) {
-      console.warn("Could not update users table:", err)
-    }
-
-    // Sync auth user metadata
-    try {
-      const meta = { ...(user.user_metadata || {}) }
-      delete meta.profile_image_url
-      delete meta.avatar_url
-      await admin.auth.admin.updateUserById(user.id, {
-        user_metadata: meta,
-      })
-    } catch (err) {
-      console.warn("Could not update auth metadata:", err)
-    }
-
-    revalidateTag(`dashboard:user-profile:${user.id}`, "max")
-    return NextResponse.json({ success: true, profile_image_url: null })
-  } catch (err: unknown) {
-    console.error("Avatar delete handler error:", err)
-    return NextResponse.json(
-      { error: readErrorMessage(err) || "Internal server error" },
-      { status: 500 }
-    )
+    const { data, error } = await createSupabaseAdminClient().rpc("read_account_picture", {
+      p_image: input.data.image,
+    })
+    if (error) return refuse(503, "Could not load this picture.")
+    if (!data) return absent()
+    return new Response(new Uint8Array(Buffer.from(data, "base64")), {
+      headers: {
+        ...personalHeaders,
+        "Content-Type": "image/webp",
+        "Cross-Origin-Resource-Policy": "same-origin",
+        "X-Robots-Tag": "noindex, noimageindex, noarchive",
+        "Content-Disposition": 'inline; filename="portrait.webp"',
+      },
+    })
+  } catch {
+    return refuse(503, "Could not load this picture.")
   }
+}
+
+export function POST(request: Request) {
+  return withOwner(request, async ({ user }) => {
+    let revision: number, operation: string, bytes: Buffer | null
+    if (request.headers.get("content-type")?.toLowerCase().startsWith("multipart/form-data;")) {
+      const size = Number(request.headers.get("content-length"))
+      if (!Number.isSafeInteger(size) || size < 1 || size > pictureLimit + 8192) return oversized()
+      const form = await request.formData().catch(() => null)
+      if (!form || Array.from(form.keys()).length !== 4 || form.get("acknowledge_public") !== "true")
+        return invalid()
+      const file = form.get("file")
+      const value = form.get("revision")
+      if (
+        !(file instanceof File) ||
+        file.size === 0 ||
+        typeof value !== "string" ||
+        !/^(0|[1-9]\d{0,9})$/.test(value)
+      )
+        return invalid()
+      const change = pictureRemoval.safeParse({ request: form.get("request"), revision: Number(value) })
+      if (!change.success) return invalid()
+      if (file.size > pictureLimit) return oversized()
+      operation = change.data.request
+      revision = change.data.revision
+      bytes = await currentBytes(file)
+    } else {
+      const input = await readJson(request)
+      if (input instanceof Response) return input
+      const selected = pictureChoice.safeParse(input)
+      if (!selected.success) return invalid()
+      operation = selected.data.request
+      revision = selected.data.revision
+      // Only local application constants can reach this SVG renderer.
+      bytes = await sharp(Buffer.from(presetDrawing(selected.data.preset)))
+        .webp({ quality: 90 })
+        .toBuffer()
+    }
+    if (!bytes || bytes.length > 524288) return unsupported()
+    return updateAccount(user, "picture", {
+      request: operation,
+      revision,
+      acknowledge_public: true,
+      content: bytes.toString("base64"),
+    })
+  })
+}
+export function DELETE(request: Request) {
+  return withOwner(request, async ({ user }) => {
+    const input = await readJson(request)
+    if (input instanceof Response) return input
+    const removal = pictureRemoval.safeParse(input)
+    if (!removal.success) return invalid()
+    return updateAccount(user, "picture", { ...removal.data, remove: true })
+  })
 }

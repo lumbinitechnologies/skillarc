@@ -1,5 +1,6 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { motion, AnimatePresence } from "framer-motion"
 import { GraduationCap, Mail, Trash2, Edit2, BookOpen, Users, Send, Phone, BadgeCheck } from "lucide-react"
 import type { FacultyWithStats } from "@/modules/faculty/types/faculty.types"
@@ -204,7 +205,7 @@ export function FacultyList({
 function Avatar({ initials, imageUrl }: { initials: string; imageUrl?: string | null }) {
   return (
     <div className="h-9 w-9 shrink-0 rounded-xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center text-xs font-black overflow-hidden border border-[var(--primary)]/10">
-      {imageUrl ? (
+      {isPortrait(imageUrl) ? (
         <img src={imageUrl} alt="" className="h-full w-full object-cover" />
       ) : (
         initials

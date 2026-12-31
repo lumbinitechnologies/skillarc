@@ -1,5 +1,6 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { relationOne } from "@/lib/academic-content-types"
 import type { AcademicAssignment, RosterStudent, GeneratedTeam, WorksheetPresentation, CourseGroupAllocation, AttendanceEntry, AcademicStudent, AcademicSubmission, CourseAnnouncement, CourseMeeting, CourseProject, CourseGroup, GradebookColumn, GradebookEntry } from "@/lib/academic-content-types"
 
@@ -1791,7 +1792,7 @@ export function FacultySubjectDetailClient({
                             <td className="px-6 py-4">
                               <div className="flex items-center gap-3">
                                 <div className="w-8 h-8 shrink-0 overflow-hidden rounded-full bg-indigo-100 text-indigo-600 font-bold text-xs flex items-center justify-center">
-                                  {student.profile_image_url ? (
+                                  {isPortrait(student.profile_image_url) ? (
                                     <img
                                       src={student.profile_image_url}
                                       alt={student.name}
@@ -2619,7 +2620,7 @@ export function FacultySubjectDetailClient({
                           <td className="px-6 py-4">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 shrink-0 overflow-hidden rounded-full bg-indigo-100 text-indigo-600 font-bold text-xs flex items-center justify-center">
-                                {student.profile_image_url ? (
+                                {isPortrait(student.profile_image_url) ? (
                                   <img
                                     src={student.profile_image_url}
                                     alt={student.name}
