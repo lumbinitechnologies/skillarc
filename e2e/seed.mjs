@@ -306,7 +306,7 @@ export async function seed(directory, env, password) {
       assert.equal(result.count, count, table + ' fixture cardinality');
     }
   }
-  for (const bucket of ['student-documents', 'assignments', 'resumes']) {
+  for (const bucket of ['student-documents', 'assignments', 'resumes', 'event-images']) {
     const { error } = await admin.storage.createBucket(bucket, { public: false });
     if (error && !/already exists/i.test(error.message)) throw error;
     const result = await admin.storage.getBucket(bucket);

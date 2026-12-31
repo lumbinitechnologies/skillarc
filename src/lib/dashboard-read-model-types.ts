@@ -49,34 +49,43 @@ export type PlacementDashboardData = {
   profile: CareersProfile | null
 }
 
+export type CampusActivitySite = {
+  id: string
+  name: string | null
+  zone: string | null
+  can_create: boolean
+  can_attend: boolean
+}
+export type EventPhoto = { id: string; kind: "cover" | "gallery"; caption: string }
 export type DashboardEvent = {
   id: string
-  name: string
-  department: string
-  date: string
-  time: string
-  location: string
+  title: string
+  institution_id: string
+  campus: string | null
+  department_id: string | null
+  department: string | null
+  event_date: string | null
+  zone: string | null
+  starts: string | null
+  future: boolean
+  venue: string | null
   description: string
-  capacity: number
-  filled: number
-  organizer: string
-  organizerRole?: string
-  staff_coord_phone?: string
-  student_coord?: string
-  student_coord_phone?: string
+  capacity: number | null
+  registered: number
   tags: string[]
-  registeredUsers: string[]
-  image_url?: string | null
-  gallery_images?: Array<{
-    url: string
-    caption?: string
-    uploaded_at?: string
-    uploaded_by?: string
-  }>
+  state: "OPEN" | "CLOSED" | "CANCELLED"
+  revision: number
+  ticket: string | null
+  can_attend: boolean
+  can_manage: boolean
+  can_register: boolean
+  photos: EventPhoto[]
 }
 
 export type EventsDashboardData = {
-  campuses?: Array<{ id: string; name: string }>
+  role: string
+  name: string | null
+  campuses: CampusActivitySite[]
   events: DashboardEvent[]
-  departments: Array<{ id: string; name: string }>
+  departments: Array<{ id: string; name: string; institution_id: string }>
 }

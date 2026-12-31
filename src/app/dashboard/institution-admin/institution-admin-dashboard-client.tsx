@@ -55,7 +55,7 @@ interface Period {
 interface Event {
   id: string
   title: string
-  description: string | null
+  zone: string | null
   start_time: string
   location: string | null
 }
@@ -100,7 +100,7 @@ export default function InstitutionAdminDashboardClient({
   }
   recentActivity: Activity[]
   recentInvites: Array<{ id: string; email: string; role: string; created_at?: string }>
-  upcomingEvents: Event[]
+  upcomingEvents: Event[] | null
 }) {
   const router = useRouter()
   const { toast } = useToast()
@@ -762,7 +762,7 @@ export default function InstitutionAdminDashboardClient({
           </div>
 
           <div className="space-y-4">
-            {upcomingEvents.length === 0 ? (
+            {upcomingEvents === null ? <p role="status">Upcoming events are unavailable.</p> : upcomingEvents.length === 0 ? (
               <div className="border border-dashed border-slate-155 rounded-2xl p-8 flex flex-col items-center justify-center text-center space-y-2">
                 <div className="h-8 w-8 rounded-xl bg-slate-50 border border-slate-100 text-slate-400 flex items-center justify-center">
                   <Calendar size={16} />
@@ -771,9 +771,9 @@ export default function InstitutionAdminDashboardClient({
               </div>
             ) : (
               upcomingEvents.map(event => {
-                const eDate = new Date(event.start_time)
-                const dateStr = eDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })
-                const timeStr = eDate.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+                const eDate = new Date(event.start_time + "Z")
+                const dateStr = eDate.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+                const timeStr = event.start_time.slice(11, 16) + " " + event.zone
 
                 return (
                   <div 
@@ -782,10 +782,10 @@ export default function InstitutionAdminDashboardClient({
                   >
                     <div className="flex flex-col items-center justify-center h-12 w-12 rounded-xl bg-slate-100 border border-slate-200/50 text-[#6C63FF] shrink-0 font-['Space_Grotesk']">
                       <span className="text-[10px] font-black tracking-wider uppercase opacity-55">
-                        {eDate.toLocaleDateString("en-US", { weekday: "short" })}
+                        {eDate.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}
                       </span>
                       <span className="text-sm font-black leading-none mt-0.5">
-                        {eDate.getDate()}
+                        {eDate.getUTCDate()}
                       </span>
                     </div>
 

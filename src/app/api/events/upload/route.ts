@@ -1,265 +1,124 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseServerClient } from "@/lib/supabase-server"
+import sharp from "sharp"
+import { z } from "zod"
+import { absent, conflict, eventError, eventHeaders, eventBody, forbidden, getEvent, id, invalid,
+  reply, unavailable, version, withEventUser } from "@/lib/event-api"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
 export const dynamic = "force-dynamic"
+const bucket = "event-images"
+const limit = 10 * 1024 * 1024
+const tooLarge = () => reply({ error: "Choose an image up to 10 MiB." }, 413)
+const invalidImage = () => reply({ error: "Use a valid JPEG, PNG, WebP or GIF image up to 24 megapixels." }, 415)
+const attach = z.strictObject({
+  event_id: id, version: z.string().regex(/^[1-9]\d*$/).transform(Number).pipe(version),
+  type: z.enum(["cover", "gallery"]), caption: z.string().trim().max(150),
+})
+const remove = z.strictObject({ event_id: id, media_id: id, request: id, version })
 
-const BUCKET_NAME = "event-images"
-const MAX_BYTES = 10 * 1024 * 1024 // 10 MB
-const ALLOWED_MIME_TYPES = new Set([
-  "image/jpeg",
-  "image/png",
-  "image/webp",
-  "image/gif",
-  "image/svg+xml",
-])
+// Check the container before decoding. In particular, a vector document
+// renamed to a raster extension must never reach the renderer.
+function fileFormat(file: File, bytes: Buffer) {
+  const hex = bytes.toString("hex", 0, 8)
+  if (file.type === "image/png" && /\.png$/i.test(file.name) && hex === "89504e470d0a1a0a") return "png"
+  if (file.type === "image/jpeg" && /\.jpe?g$/i.test(file.name) && hex.startsWith("ffd8ff")) return "jpeg"
+  if (file.type === "image/gif" && /\.gif$/i.test(file.name) && /^GIF8[79]a/.test(bytes.toString("ascii", 0, 6))) return "gif"
+  if (file.type === "image/webp" && /\.webp$/i.test(file.name) && hex.startsWith("52494646") &&
+      bytes.toString("ascii", 8, 12) === "WEBP") return "webp"
+  return null
+}
 
-export async function POST(request: NextRequest) {
+async function imageBytes(file: File) {
+  const input = Buffer.from(await file.arrayBuffer())
+  const format = fileFormat(file, input)
+  if (!format) return null
   try {
-    const supabase = await createSupabaseServerClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    const admin = createSupabaseAdminClient()
-
-    // Enforce role check: Students cannot upload event photos
-    const { data: dbUser } = await admin
-      .from("users")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle()
-
-    const userRole = (dbUser?.role || "student").toLowerCase()
-    const ALLOWED_ROLES = new Set(["super_admin", "org_admin", "institution_admin", "hod", "program_head", "faculty"])
-
-    if (!ALLOWED_ROLES.has(userRole)) {
-      return NextResponse.json(
-        { error: "Forbidden: Students are not permitted to upload event photos." },
-        { status: 403 }
-      )
-    }
-
-    const formData = await request.formData()
-    const file = formData.get("file")
-    const eventId = formData.get("event_id") as string | null
-    const uploadType = (formData.get("type") as string) || "cover" // "cover" | "gallery"
-    const caption = (formData.get("caption") as string) || ""
-
-    if (!(file instanceof File) || !file.size) {
-      return NextResponse.json({ error: "No image file provided" }, { status: 400 })
-    }
-
-    if (file.size > MAX_BYTES) {
-      return NextResponse.json({ error: "File exceeds 10 MB limit" }, { status: 413 })
-    }
-
-    if (!ALLOWED_MIME_TYPES.has(file.type)) {
-      return NextResponse.json(
-        { error: "Only JPG, PNG, WebP, GIF, or SVG images are accepted" },
-        { status: 415 }
-      )
-    }
-
-    if (eventId) {
-      const { data: event } = await supabase.from("events").select("id").eq("id", eventId).maybeSingle()
-      if (!event) return NextResponse.json({ error: "Event not found" }, { status: 404 })
-    }
-
-    // Ensure storage bucket exists
-    try {
-      await admin.storage.createBucket(BUCKET_NAME, {
-        public: true,
-        fileSizeLimit: MAX_BYTES,
-      })
-    } catch {
-      // Bucket may already exist
-    }
-
-    const fileExt = file.name.split(".").pop()?.toLowerCase() || "jpg"
-    const safeExt = ["jpg", "jpeg", "png", "webp", "gif", "svg"].includes(fileExt) ? fileExt : "jpg"
-    const cleanFileName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_").slice(0, 40)
-    const filePath = `${eventId || "general"}/${uploadType}/${Date.now()}-${cleanFileName}.${safeExt}`
-
-    const arrayBuffer = await file.arrayBuffer()
-    const buffer = Buffer.from(arrayBuffer)
-
-    const { error: uploadError } = await admin.storage
-      .from(BUCKET_NAME)
-      .upload(filePath, buffer, {
-        contentType: file.type || "image/jpeg",
-        upsert: true,
-      })
-
-    if (uploadError) {
-      console.error("Storage upload error:", uploadError.message)
-      return NextResponse.json({ error: "Failed to upload image to storage" }, { status: 500 })
-    }
-
-    const { data: publicUrlData } = admin.storage.from(BUCKET_NAME).getPublicUrl(filePath)
-    const publicUrl = publicUrlData.publicUrl
-
-    // If an eventId was provided, update the event record directly
-    if (eventId) {
-      const { data: currentEvent } = await supabase
-        .from("events")
-        .select("id, description, image_url, gallery_images")
-        .eq("id", eventId)
-        .maybeSingle()
-
-      if (currentEvent) {
-        let descObj: Record<string, unknown> = {}
-        try {
-          descObj = JSON.parse(currentEvent.description || "{}")
-        } catch {
-          descObj = { description: currentEvent.description }
-        }
-
-        if (uploadType === "cover") {
-          descObj.image_url = publicUrl
-          await supabase
-            .from("events")
-            .update({
-              image_url: publicUrl,
-              description: JSON.stringify(descObj),
-            })
-            .eq("id", eventId)
-        } else if (uploadType === "gallery") {
-          const newGalleryItem = {
-            url: publicUrl,
-            caption: caption.trim() || undefined,
-            uploaded_at: new Date().toISOString(),
-            uploaded_by: user.id,
-          }
-
-          const existingGallery = Array.isArray(currentEvent.gallery_images)
-            ? currentEvent.gallery_images
-            : Array.isArray(descObj.gallery_images)
-            ? descObj.gallery_images
-            : []
-
-          const updatedGallery = [...existingGallery, newGalleryItem]
-          descObj.gallery_images = updatedGallery
-
-          await supabase
-            .from("events")
-            .update({
-              gallery_images: updatedGallery,
-              description: JSON.stringify(descObj),
-            })
-            .eq("id", eventId)
-        }
-      }
-    }
-
-    return NextResponse.json({
-      success: true,
-      url: publicUrl,
-      publicUrl,
-    })
-  } catch (err: unknown) {
-    console.error("Event image upload error:", err)
-    return NextResponse.json(
-      { error: readErrorMessage(err) || "Internal server error during image upload" },
-      { status: 500 }
-    )
+    const image = sharp(input, { limitInputPixels: 24000000, failOn: "warning", pages: 1 })
+    const info = await image.metadata()
+    if (info.format !== format || info.width * info.height > 24000000) return null
+    // Keep one still frame and apply orientation before dropping metadata.
+    return await image.rotate().resize(2560, 2560, { fit: "inside", withoutEnlargement: true })
+      .webp({ quality: 85 }).toBuffer()
+  } catch {
+    return null
   }
 }
 
-export async function DELETE(request: NextRequest) {
-  try {
-    const supabase = await createSupabaseServerClient()
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-
-    if (!user) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
+export async function GET(request: Request) {
+  return withEventUser(request, async actor => {
+    const params = new URL(request.url).searchParams
+    const photo = id.safeParse(params.get("photo"))
+    const activity = id.safeParse(params.get("event_id"))
+    if (!activity.success || !photo.success) return invalid()
     const admin = createSupabaseAdminClient()
-
-    // Enforce role check: Students cannot delete event photos
-    const { data: dbUser } = await admin
-      .from("users")
-      .select("role")
-      .eq("id", user.id)
-      .maybeSingle()
-
-    const userRole = (dbUser?.role || "student").toLowerCase()
-    const ALLOWED_ROLES = new Set(["super_admin", "org_admin", "institution_admin", "hod", "program_head", "faculty"])
-
-    if (!ALLOWED_ROLES.has(userRole)) {
-      return NextResponse.json(
-        { error: "Forbidden: Students are not permitted to delete event photos." },
-        { status: 403 }
-      )
-    }
-
-    const { event_id, image_url } = await request.json()
-
-    if (!event_id || !image_url) {
-      return NextResponse.json({ error: "Missing event_id or image_url" }, { status: 400 })
-    }
-
-    const { data: currentEvent } = await supabase
-      .from("events")
-      .select("id, description, image_url, gallery_images")
-      .eq("id", event_id)
-      .maybeSingle()
-
-    if (!currentEvent) {
-      return NextResponse.json({ error: "Event not found" }, { status: 404 })
-    }
-
-    let descObj: Record<string, unknown> = {}
-    try {
-      descObj = JSON.parse(currentEvent.description || "{}")
-    } catch {
-      descObj = { description: currentEvent.description }
-    }
-
-    const existingGallery: Array<string | { url?: string }> = Array.isArray(currentEvent.gallery_images)
-      ? currentEvent.gallery_images
-      : Array.isArray(descObj.gallery_images)
-      ? descObj.gallery_images.filter((item): item is string | { url?: string } => typeof item === "string" || (item != null && typeof item === "object" && typeof item.url === "string"))
-      : []
-
-    const updatedGallery = existingGallery.filter((item) => (typeof item === "string" ? item : item?.url) !== image_url)
-    descObj.gallery_images = updatedGallery
-
-    // Also check if this was the cover image
-    let updatedCover = currentEvent.image_url
-    if (updatedCover === image_url) {
-      updatedCover = null
-      descObj.image_url = null
-    }
-
-    await supabase
-      .from("events")
-      .update({
-        gallery_images: updatedGallery,
-        image_url: updatedCover,
-        description: JSON.stringify(descObj),
-      })
-      .eq("id", event_id)
-
-    return NextResponse.json({
-      success: true,
-      gallery_images: updatedGallery,
-      image_url: updatedCover,
+    const path = () => admin.rpc("event_media_path", {
+      p_actor: actor.id, p_event: activity.data, p_photo: photo.data,
     })
-  } catch (err: unknown) {
-    console.error("Event image delete error:", err)
-    return NextResponse.json(
-      { error: readErrorMessage(err) || "Internal server error during image delete" },
-      { status: 500 }
-    )
-  }
+    const current = await path()
+    if (current.error) return unavailable()
+    if (!current.data) return absent()
+    const result = await admin.storage.from(bucket).download(current.data)
+    if (result.error || !result.data) return absent()
+    const bytes = await result.data.arrayBuffer()
+    // Recheck revocation after the storage round trip.
+    const latest = await path()
+    if (latest.error || latest.data !== current.data) return absent()
+    return new Response(bytes, { headers: {
+      ...eventHeaders, "Content-Type": "image/webp", "Content-Disposition": 'inline; filename="event-photo.webp"',
+      "Cross-Origin-Resource-Policy": "same-origin", "Content-Security-Policy": "default-src 'none'",
+    } })
+  })
 }
 
+export async function POST(request: Request) {
+  return withEventUser(request, async actor => {
+    const length = Number(request.headers.get("content-length"))
+    if (!Number.isSafeInteger(length) || length < 1 || length > limit + 8192) return tooLarge()
+    const form = await request.formData().catch(() => null)
+    if (!form || !form.has("file") || [...form.keys()].some(key => form.getAll(key).length !== 1)) return invalid()
+    const file = form.get("file")
+    form.delete("file")
+    const values = attach.safeParse({ caption: "", ...Object.fromEntries(form) })
+    if (!values.success || !(file instanceof File) || !file.size) return invalid()
+    const event = await getEvent(actor, values.data.event_id)
+    if (event instanceof Response) return event
+    if (!event.can_manage || event.state === "CANCELLED") return forbidden()
+    if (values.data.version !== event.revision) return conflict()
+    if (file.size > limit) return tooLarge()
+    const bytes = await imageBytes(file)
+    if (!bytes || bytes.length > limit) return invalidImage()
+    const admin = createSupabaseAdminClient()
+    const privacy = await admin.storage.getBucket(bucket)
+    if (privacy.error || privacy.data?.public !== false) return unavailable()
+    const path = ["verified", event.institution_id, event.id, crypto.randomUUID() + ".webp"].join("/")
+    const files = admin.storage.from(bucket)
+    const saved = await files.upload(path, bytes, { contentType: "image/webp", upsert: false })
+    if (saved.error) return unavailable()
+    const result = await admin.rpc("set_event_media", {
+      p_actor: actor.id, p_event: event.id, p_version: event.revision, p_kind: values.data.type,
+      p_path: path, p_caption: values.data.caption, p_photo: null,
+    })
+    if (result.error || !result.data) {
+      // Only undo an unlinked upload after a definite database rejection.
+      // On an ambiguous response preserve it for reconciliation.
+      if (["40001", "42501", "23514", "P0002"].includes(result.error?.code ?? "")) await files.remove([path])
+      return eventError(result.error?.code)
+    }
+    return reply(result.data, 201)
+  })
+}
+
+export async function DELETE(request: Request) {
+  return withEventUser(request, async actor => {
+    const form = remove.safeParse(await eventBody(request))
+    if (!form.success) return invalid()
+    const event = await getEvent(actor, form.data.event_id)
+    if (event instanceof Response) return event
+    if (!event.can_manage) return forbidden()
+    const admin = createSupabaseAdminClient()
+    const { data, error } = await admin.rpc("set_event_media", {
+      p_actor: actor.id, p_event: event.id, p_version: form.data.version,
+      p_kind: null, p_path: null, p_caption: null, p_photo: form.data.media_id,
+    })
+    return error || !data ? eventError(error?.code) : reply(data)
+  })
+}
