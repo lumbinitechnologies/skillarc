@@ -4,6 +4,7 @@ api/account/notifications/route.ts
 api/account/notifications/test/route.ts
 api/account/profile/route.ts
 api/account/settings/route.ts
+api/administration/route.ts
 api/admissions/[id]/accept/route.ts
 api/admissions/[id]/agreement/route.ts
 api/admissions/[id]/documents/[documentId]/route.ts

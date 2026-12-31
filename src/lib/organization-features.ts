@@ -19,6 +19,7 @@ const dashboardFeatures: Record<string, (typeof ALL_ORG_FEATURES)[number]> = {
   "Billing Desk": "billing",
   "Fees & Billing": "billing",
   Placements: "placements",
+  "Career Guidance": "placements",
   "Report Card": "report_cards",
   Grades: "report_cards",
   "Intake Cohorts": "intake_cohorts",

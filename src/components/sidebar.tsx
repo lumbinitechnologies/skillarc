@@ -57,6 +57,8 @@ function buildRoleMenus(orgType: OrgType): Record<Role, MenuItem[]> {
   return {
     [ROLES.SUPER_ADMIN]: [
       { name: "Overview", icon: LayoutDashboard, path: "/dashboard/super-admin" },
+      { name: "Events", icon: Calendar, path: "/dashboard/super-admin/events" },
+      { name: t("placement_plural"), icon: Briefcase, path: "/dashboard/super-admin/placements" },
       { name: "Organizations", icon: Building2, path: "/dashboard/super-admin/organizations" },
       { name: "Org Admins", icon: UserCog, path: "/dashboard/super-admin/org-admins" },
       { name: "Institutions", icon: School, path: "/dashboard/super-admin/institutions" },
@@ -67,6 +69,8 @@ function buildRoleMenus(orgType: OrgType): Record<Role, MenuItem[]> {
 
     [ROLES.ORG_ADMIN]: [
       { name: "Overview", icon: LayoutDashboard, path: "/dashboard/org-admin" },
+      { name: "Events", icon: Calendar, path: "/dashboard/org-admin/events" },
+      { name: t("placement_plural"), icon: Briefcase, path: "/dashboard/org-admin/placements" },
     ],
 
     [ROLES.INSTITUTION_ADMIN]: [

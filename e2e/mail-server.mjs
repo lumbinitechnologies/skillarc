@@ -3,6 +3,7 @@ import { simulate } from './simulation.mjs';
 import { randomUUID } from 'node:crypto';
 
 // Process memory only. Never relay a message or log its contents.
+let rejectedFirstOfficeInvite = false
 const endpoint = 'http://127.0.0.1:38524';
 const key = process.env.RESEND_API_KEY;
 if (!key?.startsWith('re_fixture_') || process.env.RESEND_BASE_URL !== endpoint ||
@@ -32,6 +33,10 @@ createServer(async (req, res) => {
     const recipients = [to].flat();
     if (recipients.some(email => typeof email !== 'string' || !/^[^@\s]+@[^@\s]+\.invalid$/i.test(email)))
       return send(400, {});
+    if (!rejectedFirstOfficeInvite && recipients.includes('registry-outage@skillarc-fixtures.invalid')) {
+      rejectedFirstOfficeInvite = true;
+      return send(422, { name: 'validation_error', message: 'Simulated local delivery failure.' });
+    }
     for (const email of recipients) {
       const messages = inbox.get(email) ?? [];
       messages.push({ subject, text });

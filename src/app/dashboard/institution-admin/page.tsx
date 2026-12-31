@@ -38,7 +38,7 @@ export default async function InstitutionAdminPage() {
     assignedFacultyRes,
     programsListRes,
     sectionsListRes,
-    pendingInvitesRes,
+    inactiveStaffRes,
     eventsRes,
     auditLogsRes,
     attendanceRecordsRes,
@@ -83,8 +83,10 @@ export default async function InstitutionAdminPage() {
     supabase.from("programs").select("id, name").eq("institution_id", profile.institution_id),
     supabase.from("sections").select("program_id").eq("institution_id", profile.institution_id),
 
-    // Pending invitations
-    supabase.from("users").select("id, email, role, created_at").eq("institution_id", profile.institution_id).eq("is_active", false),
+    // A revoked administrator or former learner is not a pending invitation.
+    supabase.from("users").select("id", { count: "exact", head: true })
+      .eq("institution_id", profile.institution_id).eq("is_active", false)
+      .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD]),
 
     // Events
     loadEventsDashboardData(profile).catch(() => null),
@@ -148,9 +150,6 @@ export default async function InstitutionAdminPage() {
   const activeProgramIds = new Set(sectionsList.map(s => s.program_id))
   const programsWithoutSections = programsList.filter(p => !activeProgramIds.has(p.id))
 
-  // Pending invites
-  const pendingInvites = pendingInvitesRes.data ?? []
-
   // Format timetable slots to prevent array types issues
   const rawSlots = (timetableSlotsRes.data ?? [])
   const formattedSlots = rawSlots.map(s => {
@@ -189,11 +188,10 @@ export default async function InstitutionAdminPage() {
       attendanceRate={attendanceRate}
       attentionMetrics={{
         unassignedFacultyCount: unassignedFaculty.length,
-        pendingInvitesCount: pendingInvites.length,
+        inactiveStaffCount: inactiveStaffRes.count ?? 0,
         programsWithoutSectionsCount: programsWithoutSections.length,
       }}
       recentActivity={auditLogs}
-      recentInvites={pendingInvites.slice(0, 5)}
       upcomingEvents={mappedEvents}
     />
   )

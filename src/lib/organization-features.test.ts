@@ -66,7 +66,7 @@ test("optional navigation stays consistent across the sidebar and command search
   for (const [item, feature] of [
     ["Admissions", "admissions_workflow"], ["Intake Cohorts", "intake_cohorts"], ["Interventions", "interventions"],
     ["Billing Desk", "billing"], ["Fees & Billing", "billing"], ["Grades", "report_cards"],
-    ["Report Card", "report_cards"], ["Placements", "placements"],
+    ["Report Card", "report_cards"], ["Placements", "placements"], ["Career Guidance", "placements"],
   ]) {
     assert.equal(canShowDashboardItem(item, undefined), false)
     assert.equal(canShowDashboardItem(item, []), false)

@@ -23,6 +23,8 @@ export async function PUT(
       .from("users")
       .select("id, institution_id")
       .eq("id", id)
+      .eq("institution_id", profile.institution_id)
+      .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
       .maybeSingle()
 
     if (!existingFaculty || existingFaculty.institution_id !== profile.institution_id) {
@@ -56,6 +58,7 @@ export async function PUT(
       .from("users")
       .update(updateData)
       .eq("id", id)
+      .eq("institution_id", profile.institution_id)
       .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
       .select(`
         *,

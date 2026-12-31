@@ -85,7 +85,6 @@ export default function InstitutionAdminDashboardClient({
   attendanceRate,
   attentionMetrics,
   recentActivity,
-  recentInvites,
   upcomingEvents,
 }: {
   institution: Institution | null
@@ -95,11 +94,10 @@ export default function InstitutionAdminDashboardClient({
   attendanceRate: number | null
   attentionMetrics: {
     unassignedFacultyCount: number
-    pendingInvitesCount: number
+    inactiveStaffCount: number
     programsWithoutSectionsCount: number
   }
   recentActivity: Activity[]
-  recentInvites: Array<{ id: string; email: string; role: string; created_at?: string }>
   upcomingEvents: Event[] | null
 }) {
   const router = useRouter()
@@ -345,11 +343,11 @@ export default function InstitutionAdminDashboardClient({
       desc: `Educators are registered but haven't been linked to any subjects.`,
       link: "/dashboard/institution-admin/faculty-subjects"
     }] : []),
-    ...(attentionMetrics.pendingInvitesCount > 0 ? [{
-      id: "invites",
+    ...(attentionMetrics.inactiveStaffCount > 0 ? [{
+      id: "inactive-staff",
       priority: "MEDIUM" as const,
-      title: `${attentionMetrics.pendingInvitesCount} Member invitations are still pending`,
-      desc: "Invites sent to emails that haven't registered passwords yet.",
+      title: `${attentionMetrics.inactiveStaffCount} inactive teaching accounts`,
+      desc: "Review current staff assignments before making changes.",
       link: "/dashboard/institution-admin/faculty"
     }] : []),
     ...(attentionMetrics.programsWithoutSectionsCount > 0 ? [{
