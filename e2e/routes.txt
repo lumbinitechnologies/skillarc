@@ -69,6 +69,7 @@ api/subjects/route.ts
 api/super-admin/impersonate-options/route.ts
 api/super-admin/impersonate/route.ts
 api/super-admin/impersonated-users/route.ts
+api/super-admin/reports/route.ts
 api/timetable/settings/route.ts
 apply/[institutionId]/page.tsx
 apply/page.tsx
