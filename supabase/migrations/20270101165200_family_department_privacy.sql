@@ -1,7 +1,7 @@
 -- Validate both sides of a family link before applying the caller's authority.
--- Administrators can still review or remove valid links for suspended parents.
+-- Administrators can review or remove a valid link while either portal is inactive.
 CREATE FUNCTION skillarc_private.family_relation_access(
-  p_parent uuid, p_student uuid, p_admin_only boolean, p_require_active_parent boolean DEFAULT false
+  p_parent uuid, p_student uuid, p_admin_only boolean, p_require_active_members boolean DEFAULT false
 ) RETURNS boolean
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = ''
 AS $$
@@ -12,17 +12,17 @@ AS $$
     JOIN public.institutions AS campus ON campus.id = parent.institution_id
       AND campus.organization_id = parent.organization_id
     JOIN public.users AS learner ON learner.id = p_student AND learner.role = 'STUDENT'
-      AND learner.is_active IS TRUE AND learner.institution_id = campus.id
+      AND learner.institution_id = campus.id
       AND learner.organization_id = campus.organization_id
     JOIN public.students AS placement ON placement.id = learner.id AND placement.institution_id = campus.id
     WHERE actor.id = (SELECT auth.uid()) AND actor.is_active IS TRUE
-      AND (NOT p_require_active_parent OR parent.is_active IS TRUE)
+      AND (NOT p_require_active_members OR (parent.is_active IS TRUE AND learner.is_active IS TRUE))
       AND (
         actor.role = 'SUPER_ADMIN'
         OR (actor.role = 'ORG_ADMIN' AND actor.organization_id = campus.organization_id)
         OR (actor.institution_id = campus.id AND actor.organization_id = campus.organization_id AND (
           actor.role = 'INSTITUTION_ADMIN'
-          OR (NOT p_admin_only AND parent.is_active IS TRUE AND CASE actor.role
+          OR (NOT p_admin_only AND parent.is_active IS TRUE AND learner.is_active IS TRUE AND CASE actor.role
             WHEN 'PARENT' THEN actor.id = parent.id
             WHEN 'STUDENT' THEN actor.id = learner.id
             WHEN 'HOD' THEN skillarc_private.hod_learner(learner.id, campus.id)

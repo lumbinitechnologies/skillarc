@@ -100,9 +100,13 @@ export function ParentList({ parents, isLoading = false, onChangeAccess }: Paren
                 </div>
 
                 {/* Students count */}
-                <div className="hidden md:flex items-center gap-2">
+                <div className="flex items-center gap-2">
                   <GraduationCap className="h-3.5 w-3.5 shrink-0 text-slate-300" />
                   <button
+                    type="button"
+                    aria-label={`Linked students for ${parent.name}`}
+                    aria-expanded={isExpanded}
+                    disabled={students.length === 0}
                     onClick={() => setExpanded(isExpanded ? null : parent.id)}
                     className="flex items-center gap-1 text-sm font-semibold text-[#6C63FF] hover:underline"
                   >

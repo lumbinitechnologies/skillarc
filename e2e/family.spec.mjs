@@ -1,3 +1,4 @@
+import { fixtures, rows } from './local.mjs';
 import { test, expect, signIn } from './roles.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
@@ -95,6 +96,8 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
   const child = process.env.WEB_NEIGHBOR;
   const data = { parent_id: parent, student_id: child, relationship: 'guardian' };
   const endpoint = '/dashboard/parent/grades';
+  const db = fixtures();
+  const setChildActive = active => rows(db.from('users').update({ is_active: active }).eq('id', child));
   await login('admin');
   const guardian = await browser.newPage();
   const outside = await browser.newPage();
@@ -142,7 +145,14 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
     const foreign = await page.request.post(relations, { data: { ...data, student_id: process.env.WEB_AU } });
     expect.soft(foreign.status()).toBe(403);
     expect.soft(await links()).toMatchObject([{ id: second }]);
+    await setChildActive(false);
+    expect(await readLinks(guardian, { parent_id: parent })).toEqual([]);
+    expect(await links()).toMatchObject([{ id: second }]);
+    expect((await unlink(page, second)).status()).toBe(200);
+    await setChildActive(true);
+    expect(await readLinks(guardian, { parent_id: parent })).toEqual([]);
   } finally {
+    await setChildActive(true);
     // Only this test uses the otherwise unlinked parent during this run.
     for (const { id } of await links()) await page.request.delete(relations, { params: { id } });
     await Promise.all([guardian.close(), outside.close(), head.close()]);

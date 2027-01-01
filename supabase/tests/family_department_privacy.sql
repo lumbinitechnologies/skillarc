@@ -149,5 +149,23 @@ SELECT is((SELECT array_agg(user_id ORDER BY user_id) FROM user_permissions WHER
   ARRAY[pg_temp.k(12), pg_temp.k(13)], 'destination HOD receives learner permissions despite stale user cache');
 
 RESET ROLE;
+UPDATE users SET is_active=false WHERE id=pg_temp.k(12);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(15);
+SELECT ok(NOT public.user_is_linked_student(pg_temp.k(12)),'dormant learner link grants the parent no access');
+SELECT pg_temp.actor(17);
+SELECT is((SELECT count(*) FROM parent_student_relations WHERE id=pg_temp.k(30)),1::bigint,
+  'current campus administrator can review a dormant learner link');
+WITH removed AS (DELETE FROM parent_student_relations WHERE id=pg_temp.k(30) RETURNING id)
+SELECT is((SELECT count(*) FROM removed),1::bigint,'current campus administrator can remove a dormant learner link');
+SELECT throws_ok($$INSERT INTO parent_student_relations(parent_id,student_id) VALUES(pg_temp.k(15),pg_temp.k(12))$$,
+  '42501',NULL,'active guardian cannot be linked to a dormant learner');
+RESET ROLE;
+UPDATE users SET is_active=true WHERE id=pg_temp.k(12);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(15);
+SELECT ok(NOT public.user_is_linked_student(pg_temp.k(12)),'reactivation cannot restore the removed relationship');
+
+RESET ROLE;
 SELECT * FROM finish();
 ROLLBACK;

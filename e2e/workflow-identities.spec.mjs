@@ -48,9 +48,10 @@ test('invitation-role-boundaries deny unrelated requests and preserve enrolment 
   expect.soft(await student(profile.id)).toEqual(before);
   const foreign = sample('faculty-au');
   const previous = await users(foreign);
+  const inboxBeforeDeniedInvite = await messages(foreign);
   expect.soft((await invite(page, foreign)).status()).toBe(409);
   expect.soft(await users(foreign)).toEqual(previous);
-  expect.soft(await sent(foreign)).toBe(0);
+  expect.soft(await messages(foreign)).toEqual(inboxBeforeDeniedInvite);
   const restricted = sample('blocked-invite');
   expect.soft((await invite(page, restricted, 'INSTITUTION_ADMIN')).status()).toBe(403);
   expect.soft((await invite(page, restricted, 'FACULTY', { institutionId: fixtureId(200), organizationId: fixtureId(2) })).status()).toBe(403);
@@ -315,8 +316,15 @@ test('institution-admin-parent-access suspend and restore the same parent accoun
   try {
     await signIn(family, 'guardian', '/dashboard/parent');
     await expect(family).toHaveURL('/dashboard/parent');
+    await page.setViewportSize({ width: 390, height: 844 });
     await login('admin', '/dashboard/institution-admin/parents');
     await page.getByPlaceholder('Search by name or email…').fill(sample('guardian'));
+    const department = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'All Departments' }) });
+    await department.selectOption(fixtureId(101));
+    const children = page.getByRole('button', { name: /^Linked students for / });
+    await children.click();
+    const learner = page.getByText('[Synthetic v1] student', { exact: true });
+    await expect(learner).toBeVisible();
     const suspend = page.getByRole('button', { name: /^Suspend access for / });
     const restore = page.getByRole('button', { name: /^Restore access for / });
     await expect(suspend).toHaveCount(1);
@@ -324,6 +332,8 @@ test('institution-admin-parent-access suspend and restore the same parent accoun
     await suspend.click();
     await page.getByRole('dialog').getByRole('button', { name: 'Suspend', exact: true }).click();
     await expect(restore).toBeVisible();
+    await expect(department).toHaveValue(fixtureId(101));
+    await expect(learner).toBeVisible();
     const disabled = await profile();
     expect(disabled).toEqual({ ...original, is_active: false, membership_revision: original.membership_revision + 1 });
     expect(await links()).toEqual(relationships);
@@ -332,6 +342,10 @@ test('institution-admin-parent-access suspend and restore the same parent accoun
     await restore.click();
     await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
     await expect(suspend).toBeVisible();
+    await expect(department).toHaveValue(fixtureId(101));
+    await expect(learner).toBeVisible();
+    await signIn(family, 'guardian', '/dashboard/parent');
+    await expect(family).toHaveURL('/dashboard/parent');
     expect(await profile()).toEqual({ ...original, membership_revision: original.membership_revision + 2 });
     expect(await links()).toEqual(relationships);
     expect((await db.auth.admin.getUserById(parent)).data.user?.id).toBe(parent);
