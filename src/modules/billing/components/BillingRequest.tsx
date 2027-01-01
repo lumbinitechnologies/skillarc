@@ -60,7 +60,7 @@ export default function BillingRequest({ entry, close, refresh }: Props) {
   const validReference = /^[A-Za-z0-9][A-Za-z0-9/_-]{2,63}$/.test(reference.trim())
   const valid = entry.kind === "plan"
     ? student && preview.length > 0 && confirmed
-    : validReference && minor && minor <= Math.round((entry.invoice.remaining ?? 0) * 100)
+    : entry.plan.currency === "INR" && validReference && minor && minor <= Math.round((entry.invoice.remaining ?? 0) * 100)
 
   useEffect(() => {
     if (entry.kind !== "plan") return
@@ -148,7 +148,7 @@ export default function BillingRequest({ entry, close, refresh }: Props) {
                 <ol className="space-y-2 rounded-xl bg-slate-50 p-4 text-sm tabular-nums" aria-label="Payment schedule">
                   {preview.map(item => (
                     <li key={item.due} className="flex justify-between gap-2">
-                      <time dateTime={item.due}>{displayDate(item.due)}</time><span>{money(item.amount)}</span>
+                      <time dateTime={item.due}>{displayDate(item.due)}</time><span>{money(item.amount, "INR")}</span>
                     </li>
                   ))}
                 </ol>
@@ -161,7 +161,7 @@ export default function BillingRequest({ entry, close, refresh }: Props) {
             </> : <>
               <p className="break-words rounded-xl bg-slate-50 p-3">
                 {entry.plan.studentName} · {entry.plan.registration || entry.plan.studentId}<br />
-                Installment {entry.index + 1} · {money(entry.invoice.remaining)} outstanding
+                Installment {entry.index + 1} · {money(entry.invoice.remaining, entry.plan.currency)} outstanding
               </p>
               <label className="block">
                 Amount received (INR)

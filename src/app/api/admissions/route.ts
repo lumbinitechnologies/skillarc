@@ -21,7 +21,7 @@ export async function GET() {
     const { actor, admin } = auth
     const { data, error } = await admin
       .from("admissions_applications")
-      .select("*, programs(id,name), intakes(id,name,start_date,end_date), admission_documents(id,document_name,status), offer_letters(id,version,status,course_fees,currency,term_start,rendered_html,agreement_document_id,signed_at,acceptance_reference)")
+      .select("*, programs(id,name), intakes(id,name,start_date,end_date), admission_documents(id,document_name,status), agreement_uploads:admission_documents_v2!admission_documents_v2_application_id_fkey(id,version,document_type,status), offer_letters(id,version,status,course_fees,currency,term_start,term_end,rendered_html,agreement_document_id,signed_at,acceptance_reference)")
       .eq("institution_id", actor.institution_id)
       .order("created_at", { ascending: false })
     if (error) throw error

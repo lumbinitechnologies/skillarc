@@ -15,6 +15,7 @@ export async function GET(request: Request) {
   const destination = requested === "/auth/reset-password" || requested === "/auth/set-password" ? requested : null
   const next = destination || defaultNext
   const inviteEmail = searchParams.get("inviteEmail")
+  const portalSetup = searchParams.get("portal_setup")
 
   // Build query parameter for the final destination
   const callbackQuery = inviteEmail ? `?inviteEmail=${encodeURIComponent(inviteEmail)}` : ""
@@ -50,16 +51,21 @@ export async function GET(request: Request) {
 
     const sessionEmail = session.user.email
     if (inviteEmail && sessionEmail.toLowerCase() !== inviteEmail.toLowerCase()) {
-      await supabase.auth.signOut()
+      await supabase.auth.signOut({ scope: "local" })
       return NextResponse.redirect(
         `${origin}/auth/login?error=${encodeURIComponent("Signed in account does not match the invited email.")}`
       )
     }
 
-    // A successful invite callback is the supported activation boundary. The
-    // callback receives no token persistence responsibility; Auth owns it.
-    if (inviteEmail) {
-      if (session.user.id) await markStudentPortalActive(session.user.id)
+    if (portalSetup) {
+      try {
+        if (!session.user.id || (await markStudentPortalActive(session.user.id, portalSetup))?.status !== "ACTIVE") {
+          throw new Error("Portal setup could not be completed")
+        }
+      } catch {
+        await supabase.auth.signOut({ scope: "local" })
+        return NextResponse.redirect(`${origin}/auth/login?error=${encodeURIComponent("Portal setup link is invalid or expired. Request a new invitation.")}`)
+      }
     }
 
     return NextResponse.redirect(`${origin}${next}${callbackQuery}`)
@@ -97,5 +103,6 @@ export async function GET(request: Request) {
   if (destination) finishUrl.searchParams.set("next", destination)
   if (type) finishUrl.searchParams.set("type", type)
   if (inviteEmail) finishUrl.searchParams.set("inviteEmail", inviteEmail)
+  if (portalSetup) finishUrl.searchParams.set("portal_setup", portalSetup)
   return NextResponse.redirect(finishUrl.toString())
 }

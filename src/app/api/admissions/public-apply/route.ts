@@ -1,6 +1,6 @@
 import { hasInstitutionFeature } from "@/lib/institution-feature"
 import { z } from "zod"
-import { parseApplicationFiles, submitApplication } from "@/modules/admissions/application-files"
+import { ApplicantUploadError, applicationSlotResult, parseApplicationFiles, submitApplication, submitApplicationSlot } from "@/modules/admissions/application-files"
 import { applicationBatchLimit } from "@/modules/admissions/file-rules"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
@@ -119,6 +119,7 @@ export async function POST(request: NextRequest) {
       visa_expiry,
       english_evidence_type,
       documents = [],
+      upload_slot,
     } = body
 
     // 0. Resolve institution_id if slug provided
@@ -140,6 +141,29 @@ export async function POST(request: NextRequest) {
         { error: "Institution, qualification, first name, last name, and email are required." },
         { status: 400 }
       )
+    }
+
+    const slot = z.object({ id: z.uuid(), secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).safeParse(upload_slot)
+    if (upload_slot && !slot.success) return NextResponse.json({ error: "Invalid upload." }, { status: 400 })
+    if (slot.success) {
+      const previous = await applicationSlotResult(slot.data.id, slot.data.secret)
+      if (previous.result) {
+        const application = await admin.from("admissions_applications").select("institution_id,program_id,intake_id")
+          .eq("id", slot.data.id).maybeSingle()
+        if (application.error || !application.data || application.data.institution_id !== finalInstId) {
+          return NextResponse.json({ error: "Invalid upload." }, { status: 400 })
+        }
+        const [programResult, intakeResult] = await Promise.all([
+          admin.from("programs").select("name").eq("id", application.data.program_id).maybeSingle(),
+          application.data.intake_id
+            ? admin.from("intakes").select("name,start_date,end_date").eq("id", application.data.intake_id).maybeSingle()
+            : Promise.resolve({ data: null }),
+        ])
+        return NextResponse.json({ success: true, referenceCode: previous.result.reference_number, applicationId: previous.result.id,
+          application: { program_name: programResult.data?.name ?? "Selected qualification", intake_name: intakeResult.data?.name ?? "Standard Academic Intake",
+            start_date: intakeResult.data?.start_date ?? null, end_date: intakeResult.data?.end_date ?? null } },
+          { status: 201, headers: { "Cache-Control": "private, no-store" } })
+      }
     }
 
     if (!(await hasInstitutionFeature(finalInstId, "admissions_workflow"))) {
@@ -232,7 +256,12 @@ export async function POST(request: NextRequest) {
       english_evidence: applicantEnglishEvidence,
     }
 
-    const saved = await submitApplication(fullPayload, files)
+    if (slot.success && files.length) {
+      return NextResponse.json({ error: "Invalid upload." }, { status: 400 })
+    }
+    const saved = slot.success
+      ? await submitApplicationSlot(fullPayload, slot.data.id, slot.data.secret)
+      : await submitApplication(fullPayload, files)
     return NextResponse.json({
       success: true,
       referenceCode: saved.reference_number,
@@ -243,6 +272,9 @@ export async function POST(request: NextRequest) {
       },
     }, { status: 201, headers: { "Cache-Control": "private, no-store" } })
   } catch (err: unknown) {
+    if (err instanceof ApplicantUploadError) {
+      return NextResponse.json({ error: err.message }, { status: err.status })
+    }
     if (err && typeof err === "object" && "code" in err && err.code === "23514") {
       return NextResponse.json({ error: "Intake or application details changed. Refresh and retry." }, { status: 409 })
     }

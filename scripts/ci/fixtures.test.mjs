@@ -30,7 +30,7 @@ function runFixture(serviceKey, initialBucket, credentials = {}) {
         assert.equal(options.method, 'POST');
         assert.equal(bucket, null);
         bucket = JSON.parse(options.body);
-        assert.deepEqual(bucket, { id: 'student-documents', name: 'student-documents', public: false });
+        assert.deepEqual(bucket, { id: 'student-documents', name: 'student-documents', public: false, file_size_limit: 20 * 1024 * 1024 });
         console.log('Created private bucket');
         return Response.json({ name: bucket.name });
       }
@@ -67,13 +67,17 @@ test('staging uses environment Auth keys only against the verified child, withou
 });
 
 test('staging reuses a private document bucket and rejects a public one', () => {
-  const privateBucket = runFixture('synthetic-service-key', { id: 'student-documents', public: false });
+  const privateBucket = runFixture('synthetic-service-key', { id: 'student-documents', public: false, file_size_limit: 20 * 1024 * 1024 });
   assert.match(privateBucket.stderr, /Fixture Auth account inventory failed \(HTTP 403\)/);
   assert.doesNotMatch(privateBucket.stdout, /Created private bucket/);
   const publicBucket = runFixture('synthetic-service-key', { id: 'student-documents', public: true });
   assert.equal(publicBucket.status, 1);
   assert.match(publicBucket.stderr, /The student documents Storage bucket must be private/);
   assert.doesNotMatch(publicBucket.stdout, /Created private bucket/);
+  const mismatchedCap = runFixture('synthetic-service-key', { id: 'student-documents', public: false, file_size_limit: null });
+  assert.equal(mismatchedCap.status, 1);
+  assert.match(mismatchedCap.stderr, /The student documents Storage bucket needs the reviewed 20 MiB limit/);
+  assert.doesNotMatch(mismatchedCap.stdout, /Created private bucket/);
 });
 
 test('staging with a missing Auth key stops without using another credential', () => {
@@ -118,7 +122,7 @@ test('optional staging Android credentials create and verify only their dedicate
     globalThis.fetch = async (target, options) => {
       const url = new URL(target);
       if (url.pathname.endsWith('/branches')) return Response.json([branch]);
-      if (url.pathname === '/storage/v1/bucket') return Response.json([{id: 'student-documents', public: false}]);
+      if (url.pathname === '/storage/v1/bucket') return Response.json([{id: 'student-documents', public: false, file_size_limit: 20 * 1024 * 1024}]);
       if (url.pathname.endsWith('/database/query')) {
         const {query} = JSON.parse(options.body);
         for (const user of optionalUsers) {

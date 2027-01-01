@@ -1,4 +1,5 @@
 import { emailCode } from './mail.mjs';
+import { fixtures, rows } from './local.mjs';
 import { test, expect, signIn } from './roles.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
@@ -42,9 +43,18 @@ test('PUB-02 application validation and authorized review queue', async ({
   browser,
 }) => {
   const path = '/api/admissions/public-apply';
+  const campus = fixtureId(100);
+  const intake = fixtureId(1716);
+  const db = fixtures();
+  const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
+  await rows(db.from('intakes').insert({
+    id: intake, institution_id: campus, name: 'Public tracking fixture',
+    start_date: day(-2), end_date: day(30), capacity: 2, admissions_open: true,
+  }));
   const data = {
-    institution_id: fixtureId(100),
+    institution_id: campus,
     program_id: fixtureId(102),
+    intake_id: intake,
     first_name: 'Synthetic',
     last_name: 'Applicant',
     email: 'candidate@skillarc-fixtures.invalid',
@@ -87,11 +97,6 @@ test('PUB-02 application validation and authorized review queue', async ({
       if (account === 'student') expect(body.applications).toBeUndefined();
       else {
         expect(Array.isArray(body.applications)).toBe(true);
-        // The separate wizard journey may already have submitted its Sydney fixture.
-        expect(
-          body.applications.filter((app) => app.email !== 'wizard@skillarc-fixtures.invalid'),
-        ).toEqual([]);
-        expect(body.applications.length).toBeLessThanOrEqual(1);
         expect(body.applications.some((app) => app.id === applicationId)).toBe(false);
         expect(body.applications.every((app) => app.institution_id === fixtureId(200))).toBe(true);
       }
@@ -103,6 +108,7 @@ test('PUB-02 application validation and authorized review queue', async ({
   const list = await page.request.get('/api/admissions');
   expect(list.status()).toBe(200);
   const { applications } = await list.json();
-  expect(applications).toHaveLength(1);
-  expect(applications[0]).toMatchObject({ ...data, id: applicationId, status: 'APPLIED' });
+  const matching = applications.filter(app => app.id === applicationId);
+  expect(matching).toHaveLength(1);
+  expect(matching[0]).toMatchObject({ ...data, id: applicationId, status: 'APPLIED' });
 });

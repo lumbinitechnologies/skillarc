@@ -84,10 +84,12 @@ test('PUB-03 application wizard with synthetic documents', async ({ page, login,
   const queue = await page.request.get('/api/admissions');
   expect(queue.status()).toBe(200);
   const { applications } = await queue.json();
-  expect(applications).toHaveLength(1);
-  const docs = applications[0].admission_documents;
+  const submittedRows = applications.filter(row => row.id === applicationId);
+  expect(submittedRows).toHaveLength(1);
+  const [submittedRow] = submittedRows;
+  const docs = submittedRow.admission_documents;
   expect(docs).toHaveLength(2);
-  expect(JSON.stringify(applications[0])).not.toMatch(/base64|removed\.png|applications\//);
+  expect(JSON.stringify(submittedRow)).not.toMatch(/base64|removed\.png|applications\//);
   const read = doc => '/api/admissions/' + applicationId + '/documents/' + doc.id;
   const identity = docs.find(doc => doc.document_name.includes('identity.png'));
   const document = await page.request.get(read(identity));
@@ -102,7 +104,7 @@ test('PUB-03 application wizard with synthetic documents', async ({ page, login,
   } finally {
     await primary.close();
   }
-  expect(applications[0]).toMatchObject({
+  expect(submittedRow).toMatchObject({
     id: applicationId,
     email,
     institution_id: fixtureId(200),

@@ -20,7 +20,8 @@ INSERT INTO offer_letters(id,application_id,term_start,status)
 
 INSERT INTO admission_documents_v2(id,application_id,institution_id,document_type,version,rendered_html,created_by)
   VALUES(pg_temp.k(61),pg_temp.k(1),pg_temp.k(11),'AGREEMENT',1,'Reviewed terms',pg_temp.k(52));
-UPDATE offer_letters SET rendered_html='Reviewed offer', agreement_document_id=pg_temp.k(61) WHERE id=pg_temp.k(101);
+UPDATE offer_letters SET rendered_html='Reviewed offer', agreement_document_id=pg_temp.k(61),
+  term_end=current_date+40,course_fees=725 WHERE id=pg_temp.k(101);
 SELECT ok(NOT has_table_privilege('anon','skillarc_private.applicant_codes','SELECT'), 'no public proof reads');
 SELECT ok(NOT has_table_privilege('authenticated','skillarc_private.applicant_codes','INSERT'), 'no user proof forgery');
 SELECT ok(NOT has_function_privilege('anon','public.issue_applicant_code(text,text,uuid,text)','EXECUTE'), 'no public address lookup');
@@ -87,6 +88,9 @@ SELECT is((SELECT count(*) FROM admission_status_history h JOIN admissions_appli
 SELECT is((SELECT status FROM admission_documents_v2 WHERE id=pg_temp.k(61)),'SIGNED','only accepted version is signed');
 SELECT is(issue_applicant_code('APP-2026-1011','accept',pg_temp.k(111),repeat('a',64)),'case11@example.invalid','issue before agreement check');
 SELECT is(verify_applicant_code('APP-2026-1011','accept',pg_temp.k(111),repeat('a',64),'signature'),NULL,'do not sign absent terms');
+SELECT is(issue_applicant_code('APP-2026-1014','track',NULL,repeat('a',64)),'case14@example.invalid','old offer tracker remains available');
+SELECT is((verify_applicant_code('APP-2026-1014','track',NULL,repeat('a',64),NULL)
+  #>>'{application,offer,can_sign}')::boolean,false,'incomplete legacy terms need a renewed offer before signing');
 SELECT is(issue_applicant_code('APP-2026-1012','track',NULL,repeat('a',64)),'case12@example.invalid','issue before flag change');
 UPDATE organizations SET features='{}' WHERE id=pg_temp.k(1);
 SELECT is(verify_applicant_code('APP-2026-1012','track',NULL,repeat('a',64),NULL),NULL,'flag checked again at redemption');

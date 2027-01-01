@@ -265,6 +265,16 @@ test('admissions-disabled disabled feature protects public submissions, staff re
   await login('admin');
   const setup = await configure(page, 944);
   const app = await apply(request, setup, 'paused-tracker');
+  const offered = await apply(request, setup, 'paused-offer');
+  const offer = await sendOffer(page, offered);
+  const proof = { reference: offered.reference_number, purpose: 'accept', offerId: offer.id };
+  const status = data => request.post(api + '/public-status', { data: { ...proof, ...data } });
+  expect((await status({ action: 'request' })).status()).toBe(202);
+  const code = await emailCode(offered.email, 'accept');
+  const decision = { action: 'verify', code, agreed: true, signature: 'data:image/png;base64,' + png };
+  const offerState = () => rows(db.from('offer_letters')
+    .select('status,signed_at,signature_url,acceptance_reference').eq('id', offer.id).single());
+  const beforeOffer = await offerState();
   const org = fixtureId(1);
   const flags = await rows(db.from('organizations').select('features').eq('id', org).single());
   const student = await browser.newPage();
@@ -276,6 +286,7 @@ test('admissions-disabled disabled feature protects public submissions, staff re
     expect.soft((await page.request.get(api)).status()).toBe(403);
     expect.soft((await page.request.get(api + '/configuration')).status()).toBe(403);
     expect.soft((await act(page, app.id, 'UNDER_REVIEW')).status()).toBe(403);
+    expect.soft((await status(decision)).status()).toBe(403);
     expect.soft((await student.request.get(api + '/my')).status()).toBe(403);
     expect.soft((await request.get(api + '/public-apply?institution_id=' + campus)).status()).toBe(404);
     const result = await request.post(api + '/public-apply', { data: {
@@ -294,11 +305,16 @@ test('admissions-disabled disabled feature protects public submissions, staff re
     await expect.soft(student.getByText('Admissions is unavailable for this institution.')).toBeVisible({ timeout: 3000 });
     expect.soft((await messages(app.email)).length).toBe(0);
     expect.soft(await saved(app.id)).toMatchObject({ status: 'APPLIED' });
+    expect.soft(await saved(offered.id)).toMatchObject({ status: 'OFFER_SENT' });
+    expect.soft(await offerState()).toEqual(beforeOffer);
   } finally {
     await rows(db.from('organizations').update(flags).eq('id', org));
     await student.close();
   }
   expect((await page.request.get(api)).status()).toBe(200);
+  expect((await status(decision)).status()).toBe(200);
+  expect((await saved(offered.id)).status).toBe('OFFER_ACCEPTED');
+  expect(await offerState()).toMatchObject({ status: 'ACCEPTED' });
 });
 
 test('admission-existing-role a confirmed application cannot replace staff responsibilities with a student record', async ({
@@ -398,4 +414,79 @@ test('admissions-new-portal create one matching Auth identity for a new enrolmen
   } finally {
     await Promise.all([tab.close(), other.close()]);
   }
+});
+
+test('admissions-accepted-terms sign the exact private agreement and renew changed dates and fees', async ({ page, login, request }) => {
+  await login('admin');
+  const settings = await configure(page, 946);
+  const applicant = await apply(request, settings, 'verified-replacement');
+  for (const status of ['UNDER_REVIEW', 'APPROVED']) {
+    expect((await act(page, applicant.id, status)).status()).toBe(200);
+  }
+  const agreementEndpoint = `${api}/${applicant.id}/agreement`;
+  const offerEndpoint = `${api}/${applicant.id}/offer`;
+  const pdf = Buffer.from('%PDF-1.4\n% Synthetic agreement for browser checks\n%%EOF\n');
+  const uploaded = await page.request.post(agreementEndpoint, {
+    multipart: { file: { name: 'agreement.pdf', mimeType: 'application/pdf', buffer: pdf } },
+  });
+  expect(uploaded.status()).toBe(201);
+  const { agreement: original } = await uploaded.json();
+  const issued = await page.request.post(offerEndpoint, { data: { agreementId: original.id } });
+  expect(issued.status()).toBe(201);
+  const { offer } = await issued.json();
+  expect(offer).toMatchObject({ agreement_document_id: original.id, course_fees: 937, currency: 'INR' });
+  const tracker = data => request.post(api + '/public-status', { data: { reference: applicant.reference_number, ...data } });
+  expect((await tracker({ action: 'request', purpose: 'track' })).status()).toBe(202);
+  const viewed = await tracker({ action: 'verify', purpose: 'track', code: await emailCode(applicant.email) });
+  expect(viewed.status()).toBe(200);
+  const trackedOffer = (await viewed.json()).application.offer;
+  expect(trackedOffer).not.toHaveProperty('agreement_file');
+  const authorizedPdf = await request.get(trackedOffer.agreement_download);
+  expect(authorizedPdf.status()).toBe(200);
+  expect((await authorizedPdf.body()).equals(pdf)).toBe(true);
+  async function acceptance(offerId, delivery = 0) {
+    expect((await tracker({ action: 'request', purpose: 'accept', offerId })).status()).toBe(202);
+    return { action: 'verify', purpose: 'accept', offerId,
+      code: await emailCode(applicant.email, 'accept', delivery), agreed: true, signature: 'data:image/png;base64,' + png };
+  }
+  const firstDecision = await acceptance(offer.id);
+  expect((await tracker(firstDecision)).status()).toBe(200);
+
+  const secondUpload = await page.request.post(agreementEndpoint, {
+    data: { rendered_html: '<h1>Replacement terms</h1><p>Synthetic replacement agreement.</p>' },
+  });
+  expect(secondUpload.status()).toBe(201);
+  const { agreement: replacement } = await secondUpload.json();
+  expect(replacement.version).toBe(original.version + 1);
+  const fee = await page.request.post(api + '/configuration', { data: {
+    type: 'fee', program_id: program, intake_id: settings.intake_id, amount: 964, currency: 'INR',
+  } });
+  expect(fee.status()).toBe(201);
+  const feeId = (await fee.json()).fee.id;
+  const revised = { expected_offer_id: offer.id, fee_configuration_id: feeId,
+    course_start_date: day(0), course_end_date: day(80) };
+  const subject = fixtureId(104);
+  const conversion = data => page.request.post(`${api}/${applicant.id}/enrolment`, { data });
+  const enrolment = { ...settings, section_id: fixtureId(103), trainer_id: process.env.WEB_FACULTY,
+    semester: 1, course_start: revised.course_start_date, course_end: revised.course_end_date,
+    units: [{ subject_id: subject, planned_start: revised.course_start_date, planned_end: revised.course_end_date }],
+    timetable: [{ subject_id: subject, slot_id: fixtureId(120) }] };
+  expect((await conversion(enrolment)).status()).toBe(409);
+  const db = fixtures();
+  expect(await rows(db.from('invoices').select('id').eq('source_application_id', applicant.id))).toEqual([]);
+  const renewal = await page.request.post(offerEndpoint, { data: { agreementId: replacement.id, renewal: revised } });
+  expect(renewal.status()).toBe(201);
+  const { offer: next } = await renewal.json();
+  expect(next).toMatchObject({ version: offer.version + 1, status: 'SENT', course_fees: 964, agreement_document_id: replacement.id });
+  expect((await conversion(enrolment)).status()).toBe(400);
+  expect((await tracker(firstDecision)).status()).toBe(403);
+  expect((await tracker(await acceptance(next.id, 1))).status()).toBe(200);
+  expect(await rows(db.from('admission_documents_v2').select('id,version,status')
+    .eq('application_id', applicant.id).order('version'))).toEqual([
+    { id: original.id, version: original.version, status: 'SIGNED' },
+    { id: replacement.id, version: replacement.version, status: 'SIGNED' },
+  ]);
+  expect((await conversion(enrolment)).status()).toBe(201);
+  expect(await rows(db.from('payment_plans').select('total_amount,currency').eq('source_application_id', applicant.id)))
+    .toEqual([{ total_amount: 964, currency: 'INR' }]);
 });

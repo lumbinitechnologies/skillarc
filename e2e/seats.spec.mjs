@@ -36,7 +36,13 @@ test('intake-last-seat simultaneous confirmations, retry, withdrawal and existin
       first_name: 'Synthetic', last_name: key, status: 'OFFER_ACCEPTED',
       course_start_date: start, course_end_date: end,
     }));
-    await rows(db.from('offer_letters').insert({ application_id: id, term_start: start, status: 'ACCEPTED', course_fees: 1500 }));
+    const { id: agreement } = await rows(db.from('admission_documents_v2').insert({
+      application_id: id, institution_id, document_type: 'AGREEMENT', version: 1,
+      rendered_html: '<p>Synthetic signed agreement</p>', status: 'SIGNED', created_by: process.env.WEB_FACULTY,
+    }).select('id').single());
+    await rows(db.from('offer_letters').insert({ application_id: id, term_start: start, term_end: end,
+      status: 'ACCEPTED', course_fees: 1500, signed_at: new Date().toISOString(),
+      acceptance_reference: 'SYNTHETIC-SEAT-' + i, agreement_document_id: agreement }));
     applications.push({ id, student: user.id, key });
   }
   expect(await cohort()).toEqual({ confirmed_count: 0, admissions_open: true });

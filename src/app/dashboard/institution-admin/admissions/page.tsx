@@ -58,6 +58,7 @@ type Application = {
   status: "APPLIED" | "UNDER_REVIEW" | "APPROVED" | "OFFER_SENT" | "OFFER_ACCEPTED" | "DECLINED" | "REJECTED" | "EXPIRED" | "ENROLLED"
   program_id?: string
   intake_id?: string
+  fee_configuration_id?: string
   course_start_date?: string
   course_end_date?: string
   created_at?: string
@@ -68,6 +69,7 @@ type Application = {
     document_name: string
     status: string
   }>
+  agreement_uploads?: Array<{ id: string; version: number; document_type: string; status: string }>
   offer_letters?: Array<{
     id: string
     version: number
@@ -75,7 +77,8 @@ type Application = {
     currency: string
     course_fees: number
     term_start: string
-    term_end: string
+    term_end: string | null
+    agreement_document_id?: string | null
     rendered_html?: string | null
     signed_at?: string | null
     acceptance_reference?: string | null
@@ -84,6 +87,7 @@ type Application = {
 
 type EnrolmentOptions = {
   application: Application
+  accepted_offer_id: string
   sections: Array<Option & { semester: number; program_id: string }>
   trainers: Array<Option & { email: string }>
   subjects: Array<Option & { code?: string; semester?: number }>
@@ -130,6 +134,8 @@ export default function AdmissionsPage() {
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState("")
   const [selectedApp, setSelectedApp] = useState<Application | null>(null)
+  const [agreementChoice, setAgreementChoice] = useState<{ application: string; id: string } | null>(null)
+  const [renewing, setRenewing] = useState<string | null>(null)
   const [previewDoc, setPreviewDoc] = useState<{ name: string; url: string } | null>(null)
 
   // Modals
@@ -254,11 +260,10 @@ export default function AdmissionsPage() {
     setBusy(true)
     setActionError("")
     try {
-      const generate = actionName === "OFFER"
-      const res = await fetch("/api/admissions/" + id + (generate ? "/offer" : ""), {
-        method: generate ? "POST" : "PATCH",
+      const res = await fetch("/api/admissions/" + id, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: generate ? undefined : JSON.stringify({ status: actionName }),
+        body: JSON.stringify({ status: actionName }),
       })
       if (!res.ok) {
         const data = await res.json()
@@ -279,7 +284,7 @@ export default function AdmissionsPage() {
       const res = await fetch(`/api/admissions/${id}/enrolment`)
       const data = await res.json()
       if (!res.ok) {
-        setEnrolmentError(data.error || "Unable to load enrolment options")
+        setActionError(data.error || "Unable to load enrolment options")
         return
       }
 
@@ -325,6 +330,50 @@ export default function AdmissionsPage() {
     }
   }
 
+  async function uploadAgreement(application: string, file: File) {
+    setBusy(true)
+    setActionError("")
+    try {
+      const form = new FormData()
+      form.set("file", file)
+      const response = await fetch(`/api/admissions/${application}/agreement`, { method: "POST", body: form })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || "Could not upload the agreement.")
+      setAgreementChoice({ application, id: data.agreement.id })
+      await loadData()
+    } catch (error) {
+      setActionError(readErrorMessage(error) || "Could not upload the agreement.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function issueOffer(application: string, renewal?: {
+    expected_offer_id: string
+    fee_configuration_id: string
+    course_start_date: string
+    course_end_date: string
+  }) {
+    setBusy(true)
+    setActionError("")
+    try {
+      const agreementId = agreementChoice?.application === application ? agreementChoice.id || undefined : undefined
+      const response = await fetch(`/api/admissions/${application}/offer`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agreementId, renewal }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || "Could not issue the offer.")
+      setAgreementChoice(null)
+      setRenewing(null)
+      await loadData()
+    } catch (error) {
+      setActionError(readErrorMessage(error) || "Could not confirm issuance. Refresh before retrying.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submitEnrolment(e: FormEvent) {
     e.preventDefault()
     if (
@@ -354,6 +403,7 @@ export default function AdmissionsPage() {
           trainer_id: enrolmentForm.trainer_id,
           course_start: enrolmentForm.course_start,
           course_end: enrolmentForm.course_end,
+          expected_offer_id: enrolment.accepted_offer_id,
           semester: selectedSection?.semester || 1,
           units: enrolmentForm.units,
           timetable: enrolmentForm.timetable,
@@ -882,6 +932,73 @@ export default function AdmissionsPage() {
                 </div>
               )}
 
+              {["APPROVED", "OFFER_SENT", "OFFER_ACCEPTED"].includes(selectedApp.status) && (
+                <section className="space-y-3 rounded-2xl border border-slate-200 p-4">
+                  <label className="block text-sm font-semibold">
+                    Agreement for the next offer
+                    <select className="mt-1 block w-full rounded-lg border p-2"
+                      value={agreementChoice?.application === selectedApp.id ? agreementChoice.id : ""}
+                      disabled={busy}
+                      onChange={event => setAgreementChoice({ application: selectedApp.id, id: event.target.value })}>
+                      <option value="">Generate from the current template</option>
+                      {selectedApp.agreement_uploads?.filter(item => item.document_type === "AGREEMENT" &&
+                        item.status === "UPLOADED" && !selectedApp.offer_letters?.some(o => o.agreement_document_id === item.id))
+                        .map(item => <option key={item.id} value={item.id}>Uploaded agreement version {item.version}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-sm font-semibold">
+                    Upload an agreement PDF
+                    <input type="file" accept="application/pdf,.pdf" className="mt-1 block"
+                      disabled={busy} onChange={event => {
+                        const file = event.target.files?.[0]
+                        if (file) void uploadAgreement(selectedApp.id, file)
+                        event.target.value = ""
+                      }} />
+                  </label>
+                  {latestOffer && selectedApp.status !== "APPROVED" && (
+                    renewing === selectedApp.id ? (
+                      <form className="grid gap-3 sm:grid-cols-2" onSubmit={event => {
+                        event.preventDefault()
+                        const fields = new FormData(event.currentTarget)
+                        void issueOffer(selectedApp.id, {
+                          expected_offer_id: latestOffer.id,
+                          fee_configuration_id: String(fields.get("fee")),
+                          course_start_date: String(fields.get("start")),
+                          course_end_date: String(fields.get("end")),
+                        })
+                      }}>
+                        <p className="text-sm text-slate-600 sm:col-span-2">
+                          The previous offer stays in history. The applicant must accept the new version before enrolment.
+                        </p>
+                        <label className="text-sm">Start date
+                          <input name="start" type="date" required className="block w-full rounded-lg border p-2"
+                            defaultValue={latestOffer.term_start} />
+                        </label>
+                        <label className="text-sm">End date
+                          <input name="end" type="date" required className="block w-full rounded-lg border p-2"
+                            defaultValue={latestOffer.term_end ?? selectedApp.course_end_date} />
+                        </label>
+                        <label className="text-sm sm:col-span-2">Fee version
+                          <select name="fee" required className="block w-full rounded-lg border p-2"
+                            defaultValue={selectedApp.fee_configuration_id}>
+                            <option value="">Choose an active fee configuration</option>
+                            {fees.filter(fee => fee.program_id === selectedApp.program_id && fee.intake_id === selectedApp.intake_id)
+                              .map(fee => <option key={fee.id} value={fee.id}>{fee.currency} {fee.amount.toLocaleString()}</option>)}
+                          </select>
+                        </label>
+                        <button disabled={busy} className="rounded-xl bg-indigo-700 px-3 py-2 text-sm font-semibold text-white">Issue replacement offer</button>
+                        <button type="button" onClick={() => setRenewing(null)} className="rounded-xl border px-3 py-2 text-sm">Cancel</button>
+                      </form>
+                    ) : (
+                      <button type="button" disabled={busy} onClick={() => setRenewing(selectedApp.id)}
+                        className="rounded-xl border px-3 py-2 text-sm font-semibold">
+                        Renew offer terms
+                      </button>
+                    )
+                  )}
+                </section>
+              )}
+
               {/* Action Toolbar Footer */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-5 border-t border-slate-100">
                 <button
@@ -917,7 +1034,7 @@ export default function AdmissionsPage() {
                   {selectedApp.status === "APPROVED" && (
                     <button
                       disabled={busy}
-                      onClick={() => handleAction(selectedApp.id, "OFFER")}
+                      onClick={() => void issueOffer(selectedApp.id)}
                       className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#6C63FF] to-[#8B5CF6] px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-indigo-200 hover:opacity-95 transition-all"
                     >
                       <Send className="h-3.5 w-3.5" /> Issue Formal Offer Letter
@@ -1031,9 +1148,8 @@ export default function AdmissionsPage() {
                 </label>
                 <input
                   type="date"
-                  required
+                  readOnly
                   value={enrolmentForm.course_start}
-                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, course_start: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#6C63FF]"
                 />
               </div>
@@ -1044,9 +1160,8 @@ export default function AdmissionsPage() {
                 </label>
                 <input
                   type="date"
-                  required
+                  readOnly
                   value={enrolmentForm.course_end}
-                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, course_end: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#6C63FF]"
                 />
               </div>

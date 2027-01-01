@@ -40,7 +40,11 @@ export async function POST(request: NextRequest) {
   if (type === "fee") {
     const amount = Number(body.amount)
     const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "AUD"
-    if (!Number.isFinite(amount) || amount <= 0 || typeof body.program_id !== "string" || typeof body.intake_id !== "string" || !/^[A-Z]{3}$/.test(currency)) return NextResponse.json({ error: "A positive amount, program, intake, and ISO currency are required" }, { status: 400 })
+    if (!Number.isFinite(amount) || amount < 0.03 || amount > 9999999999.99 ||
+      !/^\d+(?:\.\d{1,2})?$/.test(String(amount)) ||
+      typeof body.program_id !== "string" || typeof body.intake_id !== "string" || !/^[A-Z]{3}$/.test(currency)) {
+      return NextResponse.json({ error: "Enter a fee from 0.03 to 9,999,999,999.99 with at most two decimal places, a program, an intake, and a currency." }, { status: 400 })
+    }
     const [program, intake] = await Promise.all([
       admin.from("programs").select("id").eq("id", body.program_id).eq("institution_id", actor.institution_id).maybeSingle(),
       admin.from("intakes").select("id").eq("id", body.intake_id).eq("institution_id", actor.institution_id).maybeSingle(),

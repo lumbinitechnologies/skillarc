@@ -9,9 +9,9 @@ test("INR amounts must already be valid in whole paise", () => {
   assert.equal(paise("0.01"), 1)
   assert.equal(paise(" 900.1 "), 90010)
   assert.equal(paise("9999999999.99"), 999999999999)
-  assert.equal(money(123456.7), "₹1,23,456.70")
-  assert.equal(money(975), "₹975")
-  assert.equal(money(null), "—")
+  assert.equal(money(123456.7, "INR"), "₹1,23,456.70")
+  assert.equal(money(975, "INR"), "₹975")
+  assert.equal(money(null, "INR"), "—")
 })
 
 test("all schedule previews reconcile and keep the original calendar anchor", () => {
@@ -36,7 +36,7 @@ test("all schedule previews reconcile and keep the original calendar anchor", ()
 test("include all plans and withhold aggregate balances if one needs reconciliation", () => {
   const record: Plan = {
     id: "A", campus: "Fixture", studentId: "S", studentName: "Learner",
-    total: 101.05, paid: 0.1, balance: 100.95, reconciled: true,
+    currency: "INR", total: 101.05, paid: 0.1, balance: 100.95, reconciled: true,
     registration: null, program: null, installments: [],
   }
   const other = { ...record, id: "B", paid: 0.2, balance: 100.85 }
@@ -48,4 +48,25 @@ test("include all plans and withhold aggregate balances if one needs reconciliat
   assert.equal(pending.balance, null)
   assert.equal(pending.paid, null)
   assert.equal(pending.percent, null)
+})
+
+test("currency labels preserve accepted amounts and never combine unlike or unknown currency", () => {
+  assert.equal(money(123456.78, "AUD"), "AUD 123,456.78")
+  assert.equal(money(100, undefined), "100 (currency unknown)")
+  assert.equal(money(123456.78, null), "123,456.78 (currency unknown)")
+  assert.equal(money(123.45, "USD"), "USD 123.45")
+  const plan: Plan = {
+    id: "A", campus: "Fixture", studentId: "S", studentName: "Learner", currency: "INR",
+    total: 101.05, paid: 0.1, balance: 100.95, reconciled: true,
+    registration: null, program: null, installments: [],
+  }
+  for (const currency of ["AUD", null]) {
+    const result = summary([plan, { ...plan, id: "B", currency }])
+    assert.equal(result.total, null)
+    assert.equal(result.paid, null)
+    assert.equal(result.balance, null)
+    assert.equal(result.percent, null)
+  }
+  assert.equal(summary([{ ...plan, currency: null }]).total, null)
+  assert.equal(summary([{ ...plan, currency: "AUD" }]).total, 101.05)
 })

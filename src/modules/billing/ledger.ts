@@ -25,6 +25,7 @@ export type Plan = {
   campus: string
   registration: string | null
   program: string | null
+  currency: string | null
   total: number
   paid: number | null
   balance: number | null
@@ -36,8 +37,12 @@ export type Candidate = { id: string; name: string; registration: string | null 
 
 export const installmentOptions = [1, 2, 3, 4, 6]
 
-export function money(amount: number | null) {
+export function money(amount: number | null, currency: string | null | undefined) {
   if (amount == null || !Number.isFinite(amount)) return "—"
+  if (currency !== "INR") {
+    const value = new Intl.NumberFormat("en-AU", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 }).format(amount)
+    return currency ? `${currency} ${value}` : `${value} (currency unknown)`
+  }
   return new Intl.NumberFormat("en-IN", {
     style: "currency", currency: "INR",
     minimumFractionDigits: Number.isInteger(amount) ? 0 : 2,
@@ -71,15 +76,17 @@ export function schedule(total: string, count: number, first: string, today: str
 }
 
 export function summary(plans: Plan[]) {
-  const consistent = plans.every(p => p.reconciled && p.paid != null && p.balance != null)
+  const currencies = new Set(plans.map(p => p.currency))
+  const comparable = plans.every(p => p.currency != null) && currencies.size <= 1
+  const consistent = comparable && plans.every(p => p.reconciled && p.paid != null && p.balance != null)
   const sum = (field: "total" | "paid" | "balance") =>
     plans.reduce((value, p) => value + Math.round((p[field] ?? 0) * 100), 0)
-  const total = sum("total")
-  const paid = sum("paid")
+  const total = comparable ? sum("total") : 0
+  const paid = consistent ? sum("paid") : 0
   const bills = plans.flatMap(p => p.installments).filter(i => i.state !== "CANCELLED")
   return {
     consistent,
-    total: total / 100,
+    total: comparable ? total / 100 : null,
     paid: consistent ? paid / 100 : null,
     balance: consistent ? sum("balance") / 100 : null,
     percent: consistent && total > 0 ? (paid < total ? Math.min(99, Math.round(paid * 100 / total)) : 100) : null,

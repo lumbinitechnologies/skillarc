@@ -68,10 +68,10 @@ export default function BillingDesk({ plans, campus, today }: Props) {
                         <span className="mt-1 block text-xs font-normal text-slate-600">{[p.registration, p.program].filter(Boolean).join(" · ")}</span>
                         <span className="text-xs font-normal text-slate-600">Plan {p.id.slice(0, 8)}</span>
                       </th>
-                      <td className="px-4">{money(p.total)}</td>
+                      <td className="px-4">{money(p.total, p.currency)}</td>
                       {p.reconciled ? <>
-                        <td className="px-4 text-emerald-800">{money(p.paid)}</td>
-                        <td className="px-4 font-medium">{money(p.balance)}</td>
+                        <td className="px-4 text-emerald-800">{money(p.paid, p.currency)}</td>
+                        <td className="px-4 font-medium">{money(p.balance, p.currency)}</td>
                       </> : <td className="p-4 font-semibold text-amber-800" colSpan={2}>Review needed</td>}
                     </tr>
                   ))}

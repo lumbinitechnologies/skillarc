@@ -51,10 +51,25 @@ export function validSignature(signature?: string) {
 
 export async function verifyCode(input: Input, key: string) {
   if (!input.code || !/^\d{8}$/.test(input.code) || !referenceFormat.test(input.reference)) return null
-  const { data, error } = await createSupabaseAdminClient().rpc("verify_applicant_code", {
+  const admin = createSupabaseAdminClient()
+  const { data, error } = await admin.rpc("verify_applicant_code", {
     ...parameters(input, input.code, key),
     p_signature: input.purpose === "accept" ? input.signature : null,
   })
   if (error) throw new Error("Verification failed")
+  if (input.purpose === "track" && data?.application?.offer) {
+    const { agreement_file, ...offer } = data.application.offer
+    const path = agreement_file?.path
+    if (typeof path === "string" && typeof data.id === "string" &&
+      path.startsWith(`agreements/${data.id}/`) &&
+      /^[a-f0-9-]{36}\.pdf$/.test(path.slice(`agreements/${data.id}/`.length))) {
+      const signed = await admin.storage.from("student-documents").createSignedUrl(path, 600, {
+        download: "student-agreement.pdf",
+      })
+      if (signed.error || !signed.data?.signedUrl) throw new Error("Agreement unavailable")
+      offer.agreement_download = signed.data.signedUrl
+    }
+    data.application.offer = offer
+  }
   return data
 }

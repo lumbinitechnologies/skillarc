@@ -15,8 +15,11 @@ export default function PaymentSchedule({ plan, record }: Props) {
   return (
     <section className="min-w-0 rounded-3xl border border-slate-200 bg-white px-5 shadow-sm">
       <div className="border-b py-4">
-        <h2 className="font-semibold">{plan.studentName || "Student"} · {money(plan.total)}</h2>
+        <h2 className="font-semibold">{plan.studentName || "Student"} · {money(plan.total, plan.currency)}</h2>
         <p className="break-all text-xs text-slate-600">Plan {plan.id}</p>
+        {record && plan.currency !== "INR" && <p role="status" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
+          Recording transfers is on hold until the billing office confirms the currency and operating policy.
+        </p>}
         {!plan.reconciled && (
           <p role="alert" className="mt-3 rounded-xl bg-amber-50 p-3 text-sm text-amber-950">
             {record
@@ -40,10 +43,10 @@ export default function PaymentSchedule({ plan, record }: Props) {
               </div>
               <p className="text-slate-600">Due {displayDate(invoice.due)}</p>
               <dl className="grid grid-cols-1 gap-2 tabular-nums sm:grid-cols-3">
-                <div><dt className="text-xs text-slate-600">Billed</dt><dd>{money(invoice.amount)}</dd></div>
+                <div><dt className="text-xs text-slate-600">Billed</dt><dd>{money(invoice.amount, plan.currency)}</dd></div>
                 {available && <>
-                  <div><dt className="text-xs text-slate-600">Received</dt><dd>{money(invoice.paid)}</dd></div>
-                  <div><dt className="text-xs text-slate-600">Still due</dt><dd>{money(invoice.remaining)}</dd></div>
+                  <div><dt className="text-xs text-slate-600">Received</dt><dd>{money(invoice.paid, plan.currency)}</dd></div>
+                  <div><dt className="text-xs text-slate-600">Still due</dt><dd>{money(invoice.remaining, plan.currency)}</dd></div>
                 </>}
               </dl>
               {record && invoice.transactions.length > 0 && (
@@ -54,7 +57,7 @@ export default function PaymentSchedule({ plan, record }: Props) {
                       <li key={t.id} className="py-2">
                         <div className="flex flex-wrap justify-between gap-2">
                           <span className="break-all font-mono">{t.reference || t.id}</span>
-                          <span>{money(t.amount)}</span>
+                          <span>{money(t.amount, plan.currency)}</span>
                         </div>
                         <span className="text-xs text-slate-600">{t.method.replaceAll("_", " ")} · {timestamp(t.at)}</span>
                       </li>
@@ -63,7 +66,7 @@ export default function PaymentSchedule({ plan, record }: Props) {
                 </div>
               )}
               {available && <div className="flex flex-wrap gap-2">
-                {record && Number(invoice.remaining) > 0 && (
+                {record && plan.currency === "INR" && Number(invoice.remaining) > 0 && (
                   <Button onClick={() => record(invoice, index)} aria-label={"Record payment for installment " + (index + 1)}>
                     Record payment
                   </Button>

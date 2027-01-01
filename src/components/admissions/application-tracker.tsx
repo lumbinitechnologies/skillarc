@@ -22,6 +22,8 @@ type Application = {
     currency: string
     rendered_html: string | null
     agreement: string | null
+    agreement_download?: string
+    can_sign: boolean
     acceptance_reference: string | null
   } | null
 }
@@ -195,6 +197,11 @@ export function ApplicationTracker({ initialReference = "" }: { initialReference
               <p>Offer version {offer.version} · Course fees <strong>{offer.currency} {Number(offer.course_fees).toLocaleString("en")}</strong></p>
               {offer.rendered_html && <DocumentView title="Letter of offer" html={offer.rendered_html} />}
               {offer.agreement && <DocumentView title="Student agreement" html={offer.agreement} />}
+              {offer.agreement_download && (
+                <a className={secondary} href={offer.agreement_download} referrerPolicy="no-referrer">
+                  Download the student agreement PDF
+                </a>
+              )}
               {offer.acceptance_reference && <p className="break-all" role="status">
                 Offer {offer.status === "ACCEPTED" ? "accepted" : "declined"}. Receipt {receipt || offer.acceptance_reference}
               </p>}
@@ -203,7 +210,7 @@ export function ApplicationTracker({ initialReference = "" }: { initialReference
               )}
               {canRespond && (
                 <>
-                  {offer.rendered_html && offer.agreement ? (
+                  {offer.can_sign && offer.rendered_html && (offer.agreement || offer.agreement_download) ? (
                     <SignaturePad signerName={name} onSignatureChange={setSigning} disabled={pending || Boolean(purpose)} />
                   ) : <p>Contact admissions for the complete offer and agreement before signing.</p>}
                   {!purpose && (

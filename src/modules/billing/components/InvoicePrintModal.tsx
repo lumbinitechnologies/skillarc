@@ -35,10 +35,10 @@ export default function InvoicePrintModal({ plan, index, onClose }: Props) {
         </div>
         <dl className="grid grid-cols-[1fr_auto] gap-3 border-y py-4 text-right tabular-nums [&>dt]:text-left">
           <dt>Due date</dt><dd>{displayDate(invoice.due)}</dd>
-          <dt>Amount billed</dt><dd>{money(invoice.amount)}</dd>
-          <dt>Received</dt><dd>{money(invoice.paid)}</dd>
-          <dt>Still due on invoice</dt><dd>{money(invoice.remaining)}</dd>
-          <dt>Plan balance</dt><dd>{money(plan.balance)}</dd>
+          <dt>Amount billed</dt><dd>{money(invoice.amount, plan.currency)}</dd>
+          <dt>Received</dt><dd>{money(invoice.paid, plan.currency)}</dd>
+          <dt>Still due on invoice</dt><dd>{money(invoice.remaining, plan.currency)}</dd>
+          <dt>Plan balance</dt><dd>{money(plan.balance, plan.currency)}</dd>
         </dl>
         {invoice.paid != null && invoice.paid > 0 && <p>Last payment recorded {timestamp(invoice.lastPaid)}</p>}
         <Button onClick={() => window.print()}><Printer aria-hidden /> Print {settled ? "receipt" : "invoice"}</Button>
