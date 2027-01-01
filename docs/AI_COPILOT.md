@@ -1,6 +1,6 @@
 # SkillArc AI Copilot
 
-The canonical assistant boundary is `POST /api/assistant/chat`. It authenticates the Supabase user, resolves the effective role (including super-admin impersonation), loads server-owned thread history, and exposes only read-only, role-scoped tools to Groq through the AI SDK.
+The canonical assistant boundary is `POST /api/assistant/chat`. It authenticates the Supabase user, requires a direct active account and resolves its current role, loads server-owned thread history, and exposes only read-only, role-scoped tools to Groq through the AI SDK.
 
 `POST /api/assistant/public` is the signed-out product-guide stream. It uses a curated FAQ and cannot access dashboard or academic data.
 
@@ -16,7 +16,7 @@ UPSTASH_REDIS_REST_URL=...
 UPSTASH_REDIS_REST_TOKEN=...
 ```
 
-`SUPABASE_SERVICE_ROLE_KEY` is needed for impersonated thread persistence and must never be exposed through `NEXT_PUBLIC_*` variables. Local development proceeds without a limiter when Redis is unset; production should configure Redis. A configured but unavailable Redis limiter fails closed.
+`SUPABASE_SERVICE_ROLE_KEY` is needed for server-owned thread persistence and must never be exposed through `NEXT_PUBLIC_*` variables. Local development proceeds without a limiter when Redis is unset; production should configure Redis. A configured but unavailable Redis limiter fails closed.
 
 Apply `migrations/024_ai_copilot.sql` and then `migrations/027_canonical_knowledge_ingestion.sql` before enabling the canonical widget. The second migration adds source/version identity, leased jobs, server-only lifecycle/search RPCs, and the 384-dimensional vector contract. The complete migration and rollout procedure is in `docs/KNOWLEDGE_MIGRATION_RUNBOOK.md`.
 
