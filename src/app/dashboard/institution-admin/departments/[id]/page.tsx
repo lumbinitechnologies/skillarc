@@ -99,12 +99,14 @@ export default async function DepartmentDetailPage({ params }: PageProps) {
     .select("id")
     .eq("name", "timetable_builder")
     .maybeSingle()
+    .throwOnError()
 
   const { data: userPerms = [] } = perm
     ? await adminClient
         .from("user_permissions")
         .select("user_id")
         .eq("permission_id", perm.id)
+        .throwOnError()
     : { data: [] }
 
   const builderUserIds = new Set((userPerms || []).map((up) => up.user_id))

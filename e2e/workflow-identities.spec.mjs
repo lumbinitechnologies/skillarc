@@ -344,8 +344,9 @@ test('institution-admin-parent-access suspend and restore the same parent accoun
     await expect(suspend).toBeVisible();
     await expect(department).toHaveValue(fixtureId(101));
     await expect(learner).toBeVisible();
-    await signIn(family, 'guardian', '/dashboard/parent');
+    await family.goto('/dashboard/parent');
     await expect(family).toHaveURL('/dashboard/parent');
+    expect((await family.request.get('/api/auth/profile')).status()).toBe(200);
     expect(await profile()).toEqual({ ...original, membership_revision: original.membership_revision + 2 });
     expect(await links()).toEqual(relationships);
     expect((await db.auth.admin.getUserById(parent)).data.user?.id).toBe(parent);
