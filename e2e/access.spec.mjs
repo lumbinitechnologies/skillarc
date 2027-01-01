@@ -1,5 +1,5 @@
 import { test, expect, signIn } from './roles.mjs';
-import { fixtures, rows } from './local.mjs';
+import { asUser, fixtures, rows } from './local.mjs';
 import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
 test('shared-approved-recovery-boundaries recovery link, invalid session and single use', async ({
@@ -54,6 +54,8 @@ test('faculty-reject-leave current advisor rejection persists for the applicant'
   expect(before.status).toBe('PENDING');
   await login('faculty-unconfigured', '/dashboard/faculty/attendance');
   await page.getByRole('button', { name: /Student Leave Requests/ }).click();
+  await expect(page.getByText('[Synthetic v1] student-unconfigured', { exact: true })).toBeVisible();
+  await expect(page.getByText('SYN-student-unconfigured', { exact: true })).toBeVisible();
   await page.getByRole('button', { name: 'Reject Leave' }).click();
   await expect(page.getByRole('status').filter({ hasText: /leave application rejected/i })).toBeVisible();
   await page.reload();
@@ -72,5 +74,44 @@ test('faculty-reject-leave current advisor rejection persists for the applicant'
     await expect(student.getByText(/Example leave/)).toBeVisible();
   } finally {
     await student.close();
+  }
+});
+
+test('faculty-advisor-leave-identities distinguish two learners without granting teaching roster access', async ({ page, login }) => {
+  const db = fixtures();
+  const section = fixtureId(103);
+  const campus = fixtureId(100);
+  const advisor = process.env.WEB_UNASSIGNED;
+  const learners = [process.env.WEB_JUNIOR, process.env.WEB_SENIOR];
+  const ids = [fixtureId(1851), fixtureId(1852)];
+  const reason = 'Synthetic identical advisor request';
+  const day = new Date(Date.now() + 2 * 86400000).toISOString().slice(0,10);
+  const previous = await rows(db.from('sections').select('faculty_advisor_id').eq('id',section).single());
+  const appointment = id => rows(db.from('sections').update({faculty_advisor_id:id}).eq('id',section));
+  const review = () => page.getByRole('button', {name:/Student Leave Requests/}).click();
+
+  try {
+    await appointment(advisor);
+    await rows(db.from('leave_applications').insert(learners.map((student_id,index) => ({
+      id:ids[index],institution_id:campus,section_id:section,student_id,advisor_id:advisor,from_date:day,to_date:day,reason,status:'PENDING',
+    }))));
+    const teacher = await asUser('unassigned');
+    expect(await rows(teacher.from('students').select('id').in('id',learners))).toEqual([]);
+    await login('unassigned','/dashboard/faculty/attendance');
+    await review();
+    for (const name of ['junior','senior']) {
+      await expect(page.getByRole('heading',{name:'[Synthetic] '+name,exact:true})).toBeVisible();
+      await expect(page.getByText('SYN-'+name,{exact:true})).toBeVisible();
+    }
+    await expect(page.getByText(reason,{exact:true})).toHaveCount(2);
+    await appointment(previous.faculty_advisor_id);
+    await page.reload();
+    await review();
+    await expect(page.getByText(reason,{exact:true})).toHaveCount(0);
+    const pending = await rows(db.from('leave_applications').select('status').in('id',ids));
+    expect(pending).toEqual([{status:'PENDING'},{status:'PENDING'}]);
+  } finally {
+    await appointment(previous.faculty_advisor_id);
+    await rows(db.from('leave_applications').delete().in('id',ids));
   }
 });

@@ -436,7 +436,10 @@ export default function AttendanceClient({
                       </div>
 
                       {/* Action Buttons for Pending */}
-                      {isPending && mayReviewLeave && (
+                      {isPending && mayReviewLeave && !leave.identityResolved && (
+                        <p className="text-xs text-amber-700">Student identity is unavailable. Refresh or contact an administrator before reviewing.</p>
+                      )}
+                      {isPending && mayReviewLeave && leave.identityResolved && (
                         <div className="flex items-center justify-end gap-2.5 pt-1">
                           <button
                             type="button"

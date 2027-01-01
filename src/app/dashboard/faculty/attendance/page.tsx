@@ -110,17 +110,30 @@ export default async function AttendancePage() {
     }
   })
 
+  // The advisor can have no teaching assignment. Resolve only identities for
+  // these visible requests, and never populate the attendance roster with them.
+  const canReview = profile.role === ROLES.FACULTY && !profile.isImpersonating
+  const identityRes = canReview && rawLeaves.length
+    ? await supabase.rpc("advisor_leave_identities", { p_leave_ids: rawLeaves.map((leave) => leave.id) })
+    : { data: [] }
+  type LeaveIdentity = { leave_id: string; student_name: string | null; registration_number: string | null }
+  const identities = (identityRes.data ?? []) as LeaveIdentity[]
+  const leaveIdentities = new Map(identities.map((identity) => [identity.leave_id, identity]))
+
   const studentMap = new Map(students.map((s) => [s.id, s]))
   const sectionMap = new Map((sections ?? []).map((sec) => [sec.id, sec.name]))
 
   const leaveApplications = (rawLeaves ?? []).map((leave) => {
     const st = studentMap.get(leave.student_id)
+    const identity = leaveIdentities.get(leave.id)
+    const identityResolved = !!identity?.student_name?.trim() && !!identity?.registration_number?.trim()
     return {
       ...leave,
-      studentName: st?.name || "Student",
+      identityResolved,
+      studentName: identity?.student_name || st?.name || "Student",
       studentEmail: st?.email || "",
       studentProfileImageUrl: st?.profile_image_url || null,
-      registrationNumber: st?.registration_number || "—",
+      registrationNumber: identity?.registration_number || st?.registration_number || "—",
       sectionName: sectionMap.get(leave.section_id) || "—",
     }
   })
@@ -140,7 +153,7 @@ export default async function AttendancePage() {
       programs={programs ?? []}
       sections={sections ?? []}
       subjects={subjects ?? []}
-      mayReviewLeave={profile.role === ROLES.FACULTY && !profile.isImpersonating}
+      mayReviewLeave={canReview}
       initialLeaveApplications={leaveApplications ?? []}
     />
   )

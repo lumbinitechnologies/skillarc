@@ -4463,6 +4463,7 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      advisor_leave_identities: { Args: { p_leave_ids: string[] }; Returns: { leave_id: string; student_name: string | null; registration_number: string | null }[] }
       admissions_convert_to_enrolment: {
         Args: { p_actor_id: string; p_application_id: string; p_payload: Json }
         Returns: Json

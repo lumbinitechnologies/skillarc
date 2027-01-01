@@ -148,6 +148,7 @@ export interface AttendanceStudent extends AcademicStudent {
 }
 export type LeaveApplication = Pick<TableRow<"leave_applications">, "id" | "from_date" | "to_date" | "reason" | "notes" | "status" | "created_at" | "approved_at" | "approved_by"> & Partial<TableRow<"leave_applications">> & {
   studentName?: string
+  identityResolved?: boolean
   studentProfileImageUrl?: string | null
   registrationNumber?: string
   sectionName?: string
