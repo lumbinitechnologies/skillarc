@@ -154,4 +154,14 @@ if (process.env.WEB_DIFF_BASE) {
   );
   if (changed)
     console.warn('Review changed behavior against #100, including existing routes:\n' + changed);
+  // Inventory candidate handlers only: a name match does not prove assertions or coverage.
+  for (const path of changed.trim().split('\n').filter(p => /^src\/app\/.*\/route\.ts$/.test(p))) {
+    const methods = (source) => [...source.matchAll(/export\s+(?:async\s+)?function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g)].map(m => m[1]);
+    let before = '';
+    try { before = execFileSync('git', ['show', `${process.env.WEB_DIFF_BASE}:${path}`], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }); } catch { /* added route */ }
+    const current = existsSync(path) ? readFileSync(path, 'utf8') : '';
+    const candidates = rows.filter(row => row.source === path || path.startsWith(row.source + '/') || row.source.startsWith(path.replace(/\/route\.ts$/, '') + '/')).map(row => row.id);
+    console.warn(`Route review candidate ${path}: base direct exports [${methods(before)}]; current direct exports [${methods(current)}]; scenario candidates [${candidates}]. Inspect changed behavior and re-exports manually; this is not coverage evidence.`);
+  }
+
 }
