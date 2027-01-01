@@ -1,6 +1,23 @@
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { Resend } from "resend"
 import { createSupabaseAdminClient } from "./supabase-admin"
+import { notificationDestination } from "./notification-destination"
+import { resolveAppOrigin } from "./invite-user"
+
+function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+}
+
+function emailDestination(link: unknown): string | null {
+  const destination = notificationDestination(link)
+  if (!destination || ![process.env.NEXT_PUBLIC_APP_URL, process.env.VERCEL_URL, process.env.NEXTAUTH_URL, process.env.URL].some(value => value?.trim())) return null
+  try {
+    return new URL(destination, resolveAppOrigin()).toString()
+  } catch {
+    return null
+  }
+}
 
 export type NotificationCategory =
   | "due_date"
@@ -142,6 +159,7 @@ export async function dispatchNotification({
 
     if (resend) {
       try {
+        const emailLink = emailDestination(link)
         const response = await resend.emails.send({
           from: fromEmail,
           to: userEmail,
@@ -151,11 +169,11 @@ export async function dispatchNotification({
               <div style="margin-bottom: 24px; display: flex; align-items: center; gap: 8px;">
                 <span style="font-size: 20px; font-weight: 900; color: #E57D37; letter-spacing: -0.5px;">SkillArc</span>
               </div>
-              <h2 style="font-size: 18px; font-weight: 800; color: #0f172a; margin-bottom: 12px; line-height: 1.4;">${title}</h2>
-              <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 24px;">${message}</p>
+              <h2 style="font-size: 18px; font-weight: 800; color: #0f172a; margin-bottom: 12px; line-height: 1.4;">${escapeHtml(title)}</h2>
+              <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 24px;">${escapeHtml(message)}</p>
               ${
-                link
-                  ? `<div style="margin-bottom: 28px;"><a href="${link}" style="display: inline-block; background: #E57D37; color: #ffffff; padding: 12px 24px; border-radius: 12px; text-decoration: none; font-size: 13px; font-weight: 700;">Open in Dashboard →</a></div>`
+                emailLink
+                  ? `<div style="margin-bottom: 28px;"><a href="${escapeHtml(emailLink)}" style="display: inline-block; background: #E57D37; color: #ffffff; padding: 12px 24px; border-radius: 12px; text-decoration: none; font-size: 13px; font-weight: 700;">Open in Dashboard →</a></div>`
                   : ""
               }
               <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0;" />

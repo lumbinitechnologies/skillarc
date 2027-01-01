@@ -16,14 +16,16 @@ let prefError = false
 let active = true
 let inserts = 0
 let emails = 0
+let emailPayload: { subject: string; html: string } | undefined
+let insertPayload: { link?: string } | undefined
 let insertError: { code: string; message: string } | null = null
-stub("resend", { Resend: class { emails = { send: async () => { emails++; return { data: { id: "simulated" }, error: null } } } } })
+stub("resend", { Resend: class { emails = { send: async (payload: { subject: string; html: string }) => { emailPayload = payload; emails++; return { data: { id: "simulated" }, error: null } } } } })
 stub("./supabase-admin", { createSupabaseAdminClient: () => ({ from: (table: string) => ({
   select() { return this }, eq() { return this },
   maybeSingle: async () => table === "notification_preferences"
     ? { data: pref, error: prefError ? { code: "fixture" } : null }
     : { data: { email: "synthetic@example.invalid", is_active: active }, error: null },
-  insert: async () => { inserts++; const error = insertError; insertError = null; return { error } },
+  insert: async (payload: { link?: string }) => { insertPayload = { ...payload }; inserts++; const error = insertError; insertError = null; return { error } },
 }) }) })
 const { dispatchNotification } = load("./notification-service") as typeof import("./notification-service")
 const input = { userId: "synthetic", category: "announcements" as const, title: "Test", message: "Test" }
@@ -82,5 +84,41 @@ test("an inactive account receives neither channel", async () => {
     assert.deepEqual({ inserts, emails }, before)
   } finally {
     active = true
+  }
+})
+
+test("email escapes content and only links to a dashboard at a configured trusted origin", async () => {
+  const keys = ["RESEND_API_KEY", "NEXT_PUBLIC_APP_URL", "VERCEL_URL", "NEXTAUTH_URL", "URL"] as const
+  const previous = Object.fromEntries(keys.map(key => [key, process.env[key]]))
+  for (const key of keys) delete process.env[key]
+  process.env.RESEND_API_KEY = "fixture_only"
+  process.env.NEXT_PUBLIC_APP_URL = "https://campus.example.invalid/base"
+  pref = null
+  const title = `<Faculty & "title">`
+  const message = `A <script> & 'message'`
+  const link = "/dashboard/courses?one=1&two=2"
+  try {
+    await dispatchNotification({ ...input, title, message, link })
+    assert.equal(emailPayload?.subject, `${title} | SkillArc`)
+    assert.match(emailPayload!.html, /&lt;Faculty &amp; &quot;title&quot;&gt;/)
+    assert.match(emailPayload!.html, /A &lt;script&gt; &amp; &#39;message&#39;/)
+    assert.match(emailPayload!.html, /href="https:\/\/campus\.example\.invalid\/dashboard\/courses\?one=1&amp;two=2"/)
+    assert.equal(insertPayload?.link, link)
+    for (const unsafe of ["https://evil.invalid/dashboard", "//evil.invalid/dashboard", "/dashboard\\@evil.invalid", "/other"]) {
+      await dispatchNotification({ ...input, link: unsafe })
+      assert.doesNotMatch(emailPayload!.html, /href=/)
+      assert.equal(insertPayload?.link, unsafe)
+    }
+    process.env.NEXT_PUBLIC_APP_URL = "http://evil.invalid"
+    await dispatchNotification({ ...input, link })
+    assert.doesNotMatch(emailPayload!.html, /href=/)
+    delete process.env.NEXT_PUBLIC_APP_URL
+    await dispatchNotification({ ...input, link })
+    assert.doesNotMatch(emailPayload!.html, /href=/)
+  } finally {
+    for (const key of keys) {
+      if (previous[key] === undefined) delete process.env[key]
+      else process.env[key] = previous[key]
+    }
   }
 })
