@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
-import { fixtureId, fixtureVersion } from '../fixtures/academic.mjs';
-import { verifyPrivateFileSmoke } from './private-file-smoke.mjs';
+import { fixtureId, fixtureVersion } from '../../fixtures/academic.mjs';
+import { verifyPrivateFileSmoke } from '../private-file-smoke.mjs';
 
 const origin = 'https://staging.theskillarc.com';
 const authOrigin = 'https://kzbplqwcammuytqjwdge.supabase.co';
