@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { test, expect, signIn } from './roles.mjs'
-import { fixtures, rows } from './local.mjs'
+import { asUser, fixtures, rows } from './local.mjs'
 
 const turn = (text, clientTurnId = randomUUID()) => ({
   clientTurnId,
@@ -14,6 +14,10 @@ test('shared-assistant direct student chat persists, replays and denies another 
   expect(response.status()).toBe(200)
   const threadId = response.headers()['x-arca-thread-id']
   expect(threadId).toBeTruthy()
+  const direct = await asUser('student')
+  const storedUnderLegacyPolicy = await direct.from('assistant_threads').select('id').eq('id', threadId);
+  expect(storedUnderLegacyPolicy.data).toBeNull();
+  expect(storedUnderLegacyPolicy.error?.code).toBe('42501');
   expect(await response.text()).toContain('SIMULATED_ASSISTANT_RESPONSE')
   await expect.poll(async () => (await (await page.request.get(`/api/assistant/threads/${threadId}`)).json()).messages?.length).toBe(2)
   const original = await (await page.request.get(`/api/assistant/threads/${threadId}`)).json()

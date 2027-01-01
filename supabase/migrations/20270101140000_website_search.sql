@@ -20,7 +20,10 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path = '' AS $$
     WHERE u.is_active AND u.institution_id=a.institution_id
       AND u.role IN ('STUDENT','FACULTY','HOD','PROGRAM_HEAD')
       AND (strpos(lower(u.name),t.q)>0 OR strpos(lower(u.email),t.q)>0)
-      AND (a.role='INSTITUTION_ADMIN' OR (a.role='HOD' AND u.department_id=a.department_id AND a.department_id IS NOT NULL)
+      AND (a.role='INSTITUTION_ADMIN' OR (a.role='HOD' AND (
+          (u.role='STUDENT' AND EXISTS (SELECT FROM public.students s WHERE s.id=u.id
+            AND s.institution_id=u.institution_id AND skillarc_private.hod_program(s.program_id,s.institution_id)))
+          OR (u.role<>'STUDENT' AND u.department_id=a.department_id)))
         OR (a.role='PROGRAM_HEAD' AND u.role='STUDENT' AND EXISTS (
           SELECT FROM public.students s WHERE s.id=u.id AND skillarc_private.head_program(s.program_id))))
   ), people AS (
