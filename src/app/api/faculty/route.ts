@@ -39,30 +39,33 @@ export async function GET(request: NextRequest) {
     if (error) throw error
 
     // Load timetable builder permissions
-    const { data: perm } = await supabase
+    const { data: perm, error: permissionError } = await supabase
       .from("permissions")
       .select("id")
       .eq("name", "timetable_builder")
       .maybeSingle()
+    if (permissionError) throw permissionError
 
-    const { data: userPerms = [] } = perm
+    const { data: userPerms = [], error: grantError } = perm
       ? await supabase
           .from("user_permissions")
           .select("user_id")
           .eq("permission_id", perm.id)
-      : { data: [] }
+      : { data: [], error: null }
+    if (grantError) throw grantError
 
     const builderUserIds = new Set((userPerms || []).map(up => up.user_id))
 
     // Fetch employee IDs from staff table
     const facultyIds = (data || []).map((u) => u.id)
     const adminSupabase = createSupabaseAdminClient()
-    const { data: staffRecords = [] } = facultyIds.length
+    const { data: staffRecords = [], error: staffError } = facultyIds.length
       ? await adminSupabase
           .from("staff")
           .select("id, employee_id")
           .in("id", facultyIds)
-      : { data: [] }
+      : { data: [], error: null }
+    if (staffError) throw staffError
 
     const staffMap = new Map((staffRecords || []).map((s) => [s.id, s.employee_id]))
 

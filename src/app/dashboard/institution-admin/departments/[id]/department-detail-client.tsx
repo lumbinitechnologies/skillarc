@@ -6,7 +6,7 @@ import type { ComponentProps } from "react"
 import type { CatalogSubject, SubjectFormValues } from "@/lib/catalog-types"
 
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import Link from "next/link"
 import { useToast } from "@/components/ui/use-toast"
 import { Button } from "@/components/ui/button"
@@ -186,7 +186,7 @@ export function DepartmentDetailClient({
   const deleteConfig = getDeleteConfig()
 
   // Wrap department object into array for single selection locking in create dialogs
-  const lockedDepartment = [{ id: department.id, name: department.name }]
+  const lockedDepartment = useMemo(() => [{ id: department.id, name: department.name }], [department.id, department.name])
 
   // --- API Loaders ---
   const loadPrograms = async () => {
@@ -594,7 +594,7 @@ export function DepartmentDetailClient({
             "Content-Type": "application/json",
           },
           body: JSON.stringify(
-            isEdit ? { ...data, revision: selectedFaculty?.membership_revision } : { ...data, institution_id: institutionId }
+            isEdit ? data : { ...data, institution_id: institutionId }
           ),
         }
       )
@@ -1091,6 +1091,7 @@ export function DepartmentDetailClient({
                 parents={parents}
                 isLoading={isLoading}
                 onChangeAccess={setParentAccessTarget}
+                onRefresh={loadParents}
               />
             </Card>
           </div>
