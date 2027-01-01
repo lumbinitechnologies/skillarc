@@ -137,6 +137,7 @@ export function ParentsClientPage({ initialParents, institutionId, departments, 
           parents={filtered}
           isLoading={isLoading}
           onChangeAccess={setAccessTarget}
+          onRefresh={loadParents}
         />
       </motion.div>
 

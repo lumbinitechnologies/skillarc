@@ -321,12 +321,12 @@ test('institution-admin-parent-access suspend and restore the same parent accoun
     await page.getByPlaceholder('Search by name or email…').fill(sample('guardian'));
     const department = page.getByRole('combobox').filter({ has: page.getByRole('option', { name: 'All Departments' }) });
     await department.selectOption(fixtureId(101));
-    const children = page.getByRole('button', { name: /^Linked students for / });
+    const children = page.getByRole('button', { name: 'Linked students for [Synthetic] guardian', exact: true });
     await children.click();
     const learner = page.getByText('[Synthetic v1] student', { exact: true });
     await expect(learner).toBeVisible();
-    const suspend = page.getByRole('button', { name: /^Suspend access for / });
-    const restore = page.getByRole('button', { name: /^Restore access for / });
+    const suspend = page.getByRole('button', { name: 'Suspend access for [Synthetic] guardian', exact: true });
+    const restore = page.getByRole('button', { name: 'Restore access for [Synthetic] guardian', exact: true });
     await expect(suspend).toHaveCount(1);
     expect((await family.request.patch(request, { data: { active: false, revision: original.membership_revision } })).status()).toBe(403);
     await suspend.click();

@@ -9,6 +9,7 @@ export type Parent = {
   membership_revision?: number
   students?: Array<{
     id: string
+    relationId?: string
     name: string
     registration_number?: string | null
     relationship?: string | null

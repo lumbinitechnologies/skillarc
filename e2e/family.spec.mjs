@@ -134,7 +134,16 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
       .toMatchObject({ students: [{ id: child, relationId: first }] });
     expect((await readParentDirectory(page, { department_id: fixtureId(101) })).some((row) => row.id === parent)).toBe(false);
     const unlink = (who, id) => who.request.delete(relations, { params: { id } });
-    expect((await unlink(page, first)).ok()).toBe(true);
+    const directoryParent = (await readParentDirectory(page)).find((row) => row.id === parent);
+    await page.goto('/dashboard/institution-admin/parents');
+    await page.getByPlaceholder('Search by name or email…').fill(directoryParent.email);
+    await page.getByRole('button', { name: `Linked students for ${directoryParent.name}` }).click();
+    await page.getByRole('button', { name: `Unlink [Synthetic] neighbor from ${directoryParent.name}` }).click();
+    const confirmation = page.getByRole('dialog', { name: 'Unlink student?' });
+    await expect(confirmation).toContainText('This removes the parent’s portal access to this student.');
+    await confirmation.getByRole('button', { name: 'Unlink', exact: true }).click();
+    await expect(page.getByRole('button', { name: `Linked students for ${directoryParent.name}` })).toBeDisabled();
+    expect(await links()).toEqual([]);
     await guardian.reload();
     await expect(empty).toBeVisible();
     await expect(name).toHaveCount(0);
@@ -145,12 +154,25 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
     const foreign = await page.request.post(relations, { data: { ...data, student_id: process.env.WEB_AU } });
     expect.soft(foreign.status()).toBe(403);
     expect.soft(await links()).toMatchObject([{ id: second }]);
+    const sibling = process.env.WEB_STUDENT;
+    const additional = await page.request.post(relations, {data:{...data,student_id:sibling}});
+    expect(additional.ok()).toBe(true);
     await setChildActive(false);
-    expect(await readLinks(guardian, { parent_id: parent })).toEqual([]);
-    expect(await links()).toMatchObject([{ id: second }]);
-    expect((await unlink(page, second)).status()).toBe(200);
+    expect((await readLinks(guardian, { parent_id: parent })).map(link => link.student_id)).toEqual([sibling]);
+    expect(await links()).toEqual(expect.arrayContaining([expect.objectContaining({id:second,student_id:child})]));
+
+    await page.reload();
+    await page.getByPlaceholder('Search by name or email…').fill(directoryParent.email);
+    const children = page.getByRole('button', {name:`Linked students for ${directoryParent.name}`,exact:true});
+    await children.click();
+    const dormantUnlink = page.getByRole('button', {name:`Unlink [Synthetic] neighbor from ${directoryParent.name}`,exact:true});
+    await dormantUnlink.click();
+    await page.getByRole('dialog', {name:'Unlink student?'}).getByRole('button', {name:'Unlink',exact:true}).click();
+    await expect(dormantUnlink).toHaveCount(0);
+    await expect(children).toHaveText('1');
+
     await setChildActive(true);
-    expect(await readLinks(guardian, { parent_id: parent })).toEqual([]);
+    expect((await readLinks(guardian, { parent_id: parent })).map(link => link.student_id)).toEqual([sibling]);
   } finally {
     await setChildActive(true);
     // Only this test uses the otherwise unlinked parent during this run.

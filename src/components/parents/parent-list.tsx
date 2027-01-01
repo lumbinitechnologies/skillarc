@@ -4,16 +4,40 @@ import { motion, AnimatePresence } from "framer-motion"
 import { UserCheck, UserX, Users, Mail, Phone, GraduationCap, ChevronDown, ChevronUp } from "lucide-react"
 import type { Parent } from "@/modules/parents"
 import { useState } from "react"
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
+import { useToast } from "@/components/ui/use-toast"
 
 interface ParentListProps {
   parents: Parent[]
   isLoading?: boolean
   onChangeAccess?: (parent: Parent) => void
-  onRefresh?: () => void
+  onRefresh?: () => void | Promise<void>
 }
 
-export function ParentList({ parents, isLoading = false, onChangeAccess }: ParentListProps) {
+export function ParentList({ parents, isLoading = false, onChangeAccess, onRefresh }: ParentListProps) {
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [unlinkTarget, setUnlinkTarget] = useState<{ id: string; parent: string; student: string } | null>(null)
+  const [unlinking, setUnlinking] = useState(false)
+  const { toast } = useToast()
+
+  const confirmUnlink = async () => {
+    if (!unlinkTarget || !onRefresh) return
+    setUnlinking(true)
+    try {
+      const response = await fetch(`/api/parents/relations?id=${encodeURIComponent(unlinkTarget.id)}`, { method: "DELETE" })
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(data.error || "Could not unlink this student. Please retry.")
+      }
+      setUnlinkTarget(null)
+      await onRefresh()
+      toast({ title: "Student unlinked" })
+    } catch (error) {
+      toast({ title: "Could not unlink student", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" })
+    } finally {
+      setUnlinking(false)
+    }
+  }
 
   if (isLoading) {
     return (
@@ -40,6 +64,7 @@ export function ParentList({ parents, isLoading = false, onChangeAccess }: Paren
   }
 
   return (
+    <>
     <div className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm">
       {/* Table header */}
       <div className="hidden md:grid grid-cols-[2fr_2fr_1fr_1fr_auto] gap-4 border-b border-slate-100 bg-slate-50/80 px-6 py-3">
@@ -171,6 +196,13 @@ export function ParentList({ parents, isLoading = false, onChangeAccess }: Paren
                             <span className="ml-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 shrink-0">
                               {stud.relationship}
                             </span>
+                            {onRefresh && stud.relationId && (
+                              <button type="button" onClick={() => setUnlinkTarget({ id: stud.relationId!, parent: parent.name, student: stud.name })}
+                                aria-label={`Unlink ${stud.name} from ${parent.name}`}
+                                className="rounded-md px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">
+                                Unlink
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -190,5 +222,16 @@ export function ParentList({ parents, isLoading = false, onChangeAccess }: Paren
         </p>
       </div>
     </div>
+    <DeleteConfirmDialog
+      open={unlinkTarget !== null}
+      onOpenChange={(open) => { if (!open && !unlinking) setUnlinkTarget(null) }}
+      onConfirm={confirmUnlink}
+      title="Unlink student?"
+      description={`Remove the link between ${unlinkTarget?.parent ?? "this parent"} and ${unlinkTarget?.student ?? "this student"}? This removes the parent’s portal access to this student.`}
+      confirmLabel="Unlink"
+      loadingLabel="Unlinking…"
+      loading={unlinking}
+    />
+    </>
   )
 }
