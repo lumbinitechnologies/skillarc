@@ -40,8 +40,11 @@ test('quiz-recovery reload and alternate links preserve answers and the original
   await page.reload();
   await expect(button(page,'North')).toHaveAttribute('aria-pressed','true');
   await expect(page.getByRole('button',{name:/Start Quiz/})).toHaveCount(0);
-  await page.goto('/dashboard/student/subjects/'+subject+'/quizzes/'+key);
-  await expect(button(page,'North')).toHaveAttribute('aria-pressed','true');
+  for (const link of [assignmentPage(key), '/dashboard/student/assignments/'+key,
+    '/dashboard/student/quizzes/'+key, '/dashboard/student/subjects/'+subject+'/quizzes/'+key]) {
+    await page.goto(link);
+    await expect(button(page,'North')).toHaveAttribute('aria-pressed','true');
+  }
   const restored=await rows(attempt(learner,key));
   expect(restored.expires_at).toBe(original.expires_at);
   expect(restored.seconds_left).toBeLessThanOrEqual(original.seconds_left);
@@ -62,7 +65,7 @@ test('quiz-recovery reload and alternate links preserve answers and the original
   expect(await response(key,student)).toEqual(complete);
 });
 
-test('quiz-attempt-isolation only the learner can save an active attempt, stale and foreign writes fail',async ()=>{
+test('quiz-attempt-isolation only the learner can save an active attempt, stale and foreign writes fail',async ({page,login,browser})=>{
   const key=await quiz(1581);
   const a=await asUser('lab-reader'), b=await asUser('lab-reader');
   const {db,reader}=await course();
@@ -99,8 +102,26 @@ test('quiz-attempt-isolation only the learner can save an active attempt, stale 
     const edit=await staff.from('assignments').update(change).eq('id',key).select('id');
     expect(edit.error || !edit.data.length).toBeTruthy();
   }
+  const links = ['/dashboard/student/quiz/'+key, '/dashboard/student/quizzes/'+key,
+    '/dashboard/student/assignments/'+key, assignmentPage(key),
+    '/dashboard/student/subjects/'+subject+'/quizzes/'+key];
+  const visitor=await browser.newPage();
+  try {
+    await signIn(visitor,'lab-visitor');
+    for (const link of links) {
+      await visitor.goto(link);
+      await expect(visitor).not.toHaveURL(new RegExp(key+'$'));
+      await expect(button(visitor,'North')).toHaveCount(0);
+    }
+  } finally {await visitor.close();}
+  await login('lab-reader');
   await rows(db.from('enrolment_units').update({status:'WITHDRAWN'}).eq('id',id(1510)));
   try {
+    for (const link of links) {
+      await page.goto(link);
+      await expect(page).not.toHaveURL(new RegExp(key+'$'));
+      await expect(button(page,'North')).toHaveCount(0);
+    }
     expect((await attempt(a,key)).error).toBeTruthy();
     expect((await choose(a,[1,1],saved.revision)).error).toBeTruthy();
     expect((await direct(key,a,saved.answers)).error).toBeTruthy();

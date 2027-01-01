@@ -163,6 +163,8 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null)
   const [showMeetingSummary, setShowMeetingSummary] = useState(false)
   const [joined, setJoined] = useState(false)
+  const [videoAttempt, setVideoAttempt] = useState(0)
+  const [videoUnavailable, setVideoUnavailable] = useState(false)
   const joinRecordedRef = useRef(false)
   const leaveRecordedRef = useRef(false)
 
@@ -267,9 +269,22 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     if (!joined) return
     let isDisposed = false
     const scriptSrc = `https://${JAAS_DOMAIN}/${JAAS_APP_ID}/external_api.js`
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${scriptSrc}"]`)
+    const timeout = window.setTimeout(onVideoError, 15000)
+
+    function onVideoError() {
+      window.clearTimeout(timeout)
+      if (isDisposed) return
+      if (!window.JitsiMeetExternalAPI) script?.remove()
+      setVideoUnavailable(true)
+    }
 
     function initJaaS() {
-      if (isDisposed || !window.JitsiMeetExternalAPI) return
+      if (isDisposed) return
+      if (!window.JitsiMeetExternalAPI) {
+        onVideoError()
+        return
+      }
       const container = document.getElementById("jaas-container")
       if (!container) return
 
@@ -307,6 +322,8 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
 
       try {
         const api = new window.JitsiMeetExternalAPI(JAAS_DOMAIN, options)
+        jitsiApiRef.current = api
+        window.clearTimeout(timeout)
 
         api.addEventListener("videoMuteStatusChanged", (e) => {
           setIsVideoOn(e.muted === false)
@@ -331,36 +348,39 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
           handleEndCall()
         })
 
-        jitsiApiRef.current = api
       } catch (err) {
         console.error("Failed to initialize 8x8 JaaS:", err)
+        onVideoError()
       }
     }
 
-    const existingScript = document.querySelector(`script[src="${scriptSrc}"]`)
     if (window.JitsiMeetExternalAPI) {
       initJaaS()
-    } else if (existingScript) {
-      existingScript.addEventListener("load", initJaaS)
     } else {
-      const script = document.createElement("script")
-      script.src = scriptSrc
-      script.async = true
-      script.onload = () => {
-        initJaaS()
+      if (!script) {
+        script = document.createElement("script")
+        script.src = scriptSrc
+        script.async = true
       }
-      document.body.appendChild(script)
+      script.addEventListener("load", initJaaS)
+      script.addEventListener("error", onVideoError)
+      if (!script.isConnected) document.body.appendChild(script)
     }
 
     return () => {
       isDisposed = true
+      window.clearTimeout(timeout)
+      script?.removeEventListener("load", initJaaS)
+      script?.removeEventListener("error", onVideoError)
+      if (!window.JitsiMeetExternalAPI) script?.remove()
       if (jitsiApiRef.current) {
         try {
           jitsiApiRef.current.dispose()
         } catch {}
+        jitsiApiRef.current = null
       }
     }
-  }, [joined, meeting.meeting_code, user.name, user.email])
+  }, [joined, meeting.meeting_code, user.name, user.email, videoAttempt])
 
   // Custom Toolbar Controls linked to Jitsi Meet Commands
   const toggleCamera = () => {
@@ -682,6 +702,15 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
           >
             {/* JaaS 8x8 Meet Mount Node */}
             <div id="jaas-container" className="w-full h-full" />
+            {videoUnavailable && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950 p-4 text-center text-white">
+                <p role="alert">Video is unavailable. You can retry while staying in the classroom.</p>
+                <button type="button" className="rounded-lg border border-white/30 px-4 py-2 text-sm font-semibold"
+                  onClick={() => { setVideoUnavailable(false); setVideoAttempt(attempt => attempt + 1) }}>
+                  Retry video
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Whiteboard in Fullscreen Mode or on Mobile */}
@@ -1241,5 +1270,3 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     </div>
   )
 }
-
-

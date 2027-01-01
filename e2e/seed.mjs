@@ -307,10 +307,13 @@ export async function seed(directory, env, password) {
     }
   }
   for (const bucket of ['student-documents', 'assignments', 'resumes', 'event-images']) {
-    const { error } = await admin.storage.createBucket(bucket, { public: false });
+    const options = { public: false };
+    if (bucket === 'student-documents') options.fileSizeLimit = 20 * 1024 * 1024;
+    const { error } = await admin.storage.createBucket(bucket, options);
     if (error && !/already exists/i.test(error.message)) throw error;
     const result = await admin.storage.getBucket(bucket);
     assert.equal(result.data?.public, false);
+    if (bucket === 'student-documents') assert.equal(result.data?.file_size_limit, options.fileSizeLimit);
   }
   return ids;
 }

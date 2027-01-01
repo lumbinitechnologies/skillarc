@@ -120,6 +120,8 @@ test('classroom-disabled no video classroom or direct join when video is off', a
     title: 'Disabled synthetic classroom', is_active: true,
   };
   await rows(rooms().insert(disabled));
+  const org = fixtureId(2);
+  const flags = await rows(fixtures().from('organizations').select('features').eq('id', org).single());
   try {
     for (const role of ['faculty', 'student']) {
       const tab = await browser.newPage();
@@ -138,7 +140,100 @@ test('classroom-disabled no video classroom or direct join when video is off', a
     }
     expect(await rows(fixtures().from('meeting_participants').select('id').eq('meeting_id', disabled.id))).toEqual([]);
     expect(await rows(host.from('meetings').select('id').eq('id', disabled.id))).toEqual([]);
+    // Plant a previously present host so message denial is not just a missing participant.
+    await rows(fixtures().from('meeting_participants').insert({
+      meeting_id: disabled.id, user_id: teacher, is_present: true,
+    }));
+    const retainedRoom = () => rows(rooms().select('is_active,ended_at').eq('id', disabled.id).single());
+    const retainedParticipants = () => rows(fixtures().from('meeting_participants')
+      .select('user_id,is_present,left_at').eq('meeting_id', disabled.id));
+    const savedRoom = await retainedRoom();
+    const savedParticipants = await retainedParticipants();
+    const createdTitle = 'Disabled creation attempt';
+    const created = await host.from('meetings').insert({
+      institution_id: disabled.institution_id, subject_id: disabled.subject_id,
+      section_id: disabled.section_id, faculty_id: teacher, meeting_code: 'disabled-create-attempt',
+      title: createdTitle, meeting_provider: 'jitsi', meeting_type: 'instant', is_active: true,
+    }).select();
+    expect(created.error).toBeTruthy();
+    expect((await host.from('meeting_messages').insert({
+      meeting_id: disabled.id, message: 'Denied synthetic message',
+    })).error).toBeTruthy();
+    const ended = await host.from('meetings').update({ is_active: false }).eq('id', disabled.id).select('id');
+    expect(ended.error).toBeNull();
+    expect(ended.data).toEqual([]);
+    expect(await rows(rooms().select('id').eq('title', createdTitle))).toEqual([]);
+    expect(await rows(fixtures().from('meeting_messages').select('id').eq('meeting_id', disabled.id))).toEqual([]);
+    expect(await retainedRoom()).toEqual(savedRoom);
+    expect(await retainedParticipants()).toEqual(savedParticipants);
+
+    await rows(fixtures().from('organizations').update({ features: [...flags.features, 'video_call'] }).eq('id', org));
+    const restored = await browser.newPage();
+    try {
+      await isolate(restored.context());
+      await signIn(restored, 'faculty-au', '/meetings/' + disabled.meeting_code);
+      await expect(restored.getByRole('heading', { name: disabled.title })).toBeVisible();
+      await expect(restored.getByText(/Local conference skillarc-lecture/)).toBeVisible();
+      await restored.getByRole('button', { name: /^(Chat|Live Lecture Chat)$/ }).click();
+      const input = restored.getByPlaceholder('Type a message...');
+      await input.fill('Restored synthetic message');
+      await input.press('Enter');
+      await expect(restored.getByText('Restored synthetic message', { exact: true })).toBeVisible();
+      await expect.poll(() => rows(fixtures().from('meeting_messages').select('message')
+        .eq('meeting_id', disabled.id))).toEqual([{ message: 'Restored synthetic message' }]);
+      await restored.locator('[title="Leave Class"]:visible, [title="Leave Meeting Room"]:visible').first().click();
+      await expect(restored).toHaveURL('/dashboard/faculty/subjects/' + disabled.subject_id);
+      expect((await retainedRoom()).is_active).toBe(false);
+    } finally {
+      await restored.close();
+    }
   } finally {
+    await rows(fixtures().from('organizations').update(flags).eq('id', org));
     await rows(rooms().delete().eq('id', disabled.id));
+  }
+});
+
+test('classroom-provider-recovery retry a failed video connection without duplicating participation', async ({ page, login }) => {
+  const meeting = {
+    id: fixtureId(1760), institution_id: fixtureId(100), subject_id: fixtureId(104),
+    section_id: fixtureId(103), faculty_id: process.env.WEB_FACULTY,
+    meeting_code: 'room-video-recovery', title: 'Synthetic video recovery', is_active: true,
+  };
+  await rows(rooms().insert(meeting));
+  const db = fixtures();
+  const participation = () => rows(db.from('meeting_participants').select('id,user_id,is_present').eq('meeting_id', meeting.id));
+  let videoAttempts = 0;
+  try {
+    await page.context().route('https://**/*', route => {
+      if (!new URL(route.request().url()).pathname.endsWith('/external_api.js')) return route.abort();
+      videoAttempts++;
+      if (videoAttempts === 1) return route.abort();
+      return route.fulfill({ status: 200, contentType: 'application/javascript', body: `
+        window.JitsiMeetExternalAPI = class {
+          constructor(domain, options) {
+            this.frame = document.createElement('div');
+            this.frame.textContent = 'Recovered local video';
+            options.parentNode.appendChild(this.frame);
+          }
+          addEventListener() {}
+          executeCommand() {}
+          dispose() { this.frame.remove() }
+        };
+      ` });
+    });
+    await login('student', '/meetings/' + meeting.meeting_code);
+    await expect(page.getByRole('heading', { name: meeting.title })).toBeVisible();
+    const unavailable = page.getByRole('alert').filter({ hasText: 'Video is unavailable.' });
+    await expect(unavailable).toBeVisible();
+    await expect.poll(participation).toMatchObject([{ user_id: process.env.WEB_STUDENT, is_present: true }]);
+    const initial = await participation();
+    await page.getByRole('button', { name: 'Retry video' }).click();
+    await expect(page.getByText('Recovered local video', { exact: true })).toBeVisible();
+    await expect(unavailable).toHaveCount(0);
+    expect(videoAttempts).toBe(2);
+    expect(await participation()).toEqual(initial);
+    expect((await rows(rooms().select('is_active').eq('id', meeting.id).single())).is_active).toBe(true);
+  } finally {
+    await rows(rooms().delete().eq('id', meeting.id));
   }
 });

@@ -24,11 +24,12 @@ async function received(page,url,bytes) {
   expect(result.status()).toBe(200);
   expect((await result.body()).equals(bytes)).toBe(true);
 }
-async function denied(page,url) {
+async function denied(page,url,privateBytes) {
   const res = await resolve(page,url);
   expect(res.status()).toBe(404);
   expect(res.headers().location).toBeUndefined();
   expect(res.headers()['cache-control']).toMatch(/no-store/);
+  if (privateBytes) expect((await res.body()).includes(privateBytes)).toBe(false);
 }
 const record = (client,key) => rows(client.from('assignments').select('id,title,description,files,section_ids').eq('id',key));
 const post = (client,key) => rows(client.from('subject_announcements').select('id,description,section_ids,faculty_id').eq('id',key));
@@ -135,7 +136,7 @@ test('student-download-resources reject old links, private storage and another s
     await rows(db.from('enrolment_units').update({status:'WITHDRAWN'}).eq('id',id(1510)).select().single());
     expect(await record(reader,key)).toEqual([]);
     await denied(page,url);
-    await denied(page,outstanding);
+    await denied(page,outstanding,bytes);
     await page.reload();
     await expect(page.getByRole('link',{name:/field-1520/})).toHaveCount(0);
   } finally {
@@ -153,7 +154,7 @@ test('shared-private-file-expiry only the active requesting user can redeem a cu
   try {
     await signIn(other,'lab-partner');
     const link = await ticket(page,url);
-    await denied(other,link);
+    await denied(other,link,bytes);
     const [a,b] = await Promise.all([resolve(page,link),resolve(page,link)]);
     expect([a.status(),b.status()].sort()).toEqual([200,404]);
     expect((await (a.ok()?a:b).body()).equals(bytes)).toBe(true);
@@ -167,7 +168,9 @@ test('shared-private-file-expiry only the active requesting user can redeem a cu
     await denied(page,expired+'&path=elsewhere');
     await rows(db.from('private_file_tickets').update({expires_at:new Date(Date.now()-10_000).toISOString()})
       .eq('id',key).select('id').single());
-    await denied(page,expired);
+    await denied(page,expired,bytes);
+    const expiredRecord = await rows(db.from('private_file_tickets').select('expires_at').eq('id',key).single());
+    expect(Date.parse(expiredRecord.expires_at)).toBeLessThan(Date.now());
     await received(page,url,bytes);
   } finally { await other.close(); }
 });

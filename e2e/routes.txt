@@ -4,6 +4,7 @@ api/account/notifications/route.ts
 api/account/notifications/test/route.ts
 api/account/profile/route.ts
 api/account/settings/route.ts
+api/administration/recovery/route.ts
 api/administration/route.ts
 api/admissions/[id]/accept/route.ts
 api/admissions/[id]/agreement/route.ts
@@ -14,6 +15,7 @@ api/admissions/[id]/route.ts
 api/admissions/configuration/route.ts
 api/admissions/my/route.ts
 api/admissions/public-apply/route.ts
+api/admissions/public-apply/uploads/route.ts
 api/admissions/public-status/route.ts
 api/admissions/route.ts
 api/ai/chat/route.ts
@@ -63,6 +65,7 @@ api/students/[id]/placement/route.ts
 api/students/[id]/portal-access/route.ts
 api/students/[id]/profile/route.ts
 api/students/[id]/route.ts
+api/students/portal-setup/route.ts
 api/students/route.ts
 api/subjects/[id]/route.ts
 api/subjects/route.ts
