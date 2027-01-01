@@ -6,7 +6,7 @@ import {
   stepCountIs,
   type UIMessage,
 } from "ai"
-import { groq } from "@ai-sdk/groq"
+import { assistantModel, assistantConfigured } from "@/lib/assistant/model"
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 
@@ -24,6 +24,7 @@ import {
   persistToolRuns,
 } from "@/lib/assistant/persistence"
 import type { AssistantUIMessage, SourceCitation } from "@/lib/assistant/types"
+import { actorHasFeature } from "@/lib/institution-feature"
 import { rateLimit } from "@/lib/assistant/rate-limit"
 
 export const runtime = "nodejs"
@@ -34,6 +35,8 @@ const requestSchema = z.object({
   clientTurnId: z.string().uuid(),
   messages: z.array(z.unknown()).min(1).max(40),
 })
+
+const responseErrorText = () => "Arca could not complete that response. Please try again."
 
 const assistantSystem = `You are Arca, SkillArc's read-only dashboard copilot.
 
@@ -86,8 +89,9 @@ function storedMessageResponse(message: AssistantUIMessage): Response {
 export async function POST(request: NextRequest) {
   const profile = await getCurrentUserContext()
   if (!profile) return previewFailure()
-  if (profile.isImpersonating && !profile.preview?.user_id) return rejectPreview()
-  if (!process.env.GROQ_API_KEY) return NextResponse.json({ error: "The assistant is not configured." }, { status: 503 })
+  if (profile.isImpersonating) return rejectPreview()
+  if (!profile.is_active) return NextResponse.json({ error: "This account is not eligible for the assistant." }, { status: 403 })
+  if (!assistantConfigured()) return NextResponse.json({ error: "The assistant is not configured." }, { status: 503 })
 
   const contentLength = Number(request.headers.get("content-length") ?? 0)
   if (contentLength > 128_000) return NextResponse.json({ error: "Assistant request is too large." }, { status: 413 })
@@ -109,7 +113,12 @@ export async function POST(request: NextRequest) {
 
   let principal
   try {
-    principal = toAssistantPrincipal(profile)
+    principal = {
+      ...toAssistantPrincipal(profile),
+      features: (await Promise.all(["admissions_workflow", "placements"].map(async (feature) =>
+        await actorHasFeature(profile, feature as "admissions_workflow" | "placements") ? feature : null,
+      ))).filter((feature): feature is string => feature !== null),
+    }
   } catch {
     return NextResponse.json({ error: "This account is not eligible for the assistant." }, { status: 403 })
   }
@@ -134,7 +143,7 @@ export async function POST(request: NextRequest) {
       execute: async ({ writer }) => {
         const tools = createAssistantTools(principal, writer, (toolName) => toolNames.add(toolName))
         const result = streamText({
-          model: groq(process.env.GROQ_MODEL || "openai/gpt-oss-120b"),
+          model: assistantModel(),
           system: `${assistantSystem}\n\nEffective role: ${principal.role}. Effective institution scope: ${principal.institutionId ?? "none"}.`,
           messages: await convertToModelMessages([...history, userMessage], { tools }),
           tools,
@@ -143,9 +152,9 @@ export async function POST(request: NextRequest) {
           timeout: { totalMs: 90000 },
           abortSignal: request.signal,
         })
-        writer.merge(result.toUIMessageStream({ sendSources: false }))
+        writer.merge(result.toUIMessageStream({ sendSources: false, onError: responseErrorText }))
       },
-      onError: () => "Arca could not complete that response. Please try again.",
+      onError: responseErrorText,
       onEnd: async ({ responseMessage, isAborted, finishReason }) => {
         const hasVisibleContent = Boolean(responseMessage?.parts.some((part) =>
           (part.type === "text" && part.text.trim().length > 0) ||
@@ -163,7 +172,7 @@ export async function POST(request: NextRequest) {
           latencyMs: Date.now() - startedAt,
           tools: [...toolNames],
         }))
-        if (!isAborted && responseMessage && hasVisibleContent) {
+        if (!isAborted && finishReason !== "error" && responseMessage && hasVisibleContent) {
           try {
             await persistMessage(client, threadId, responseMessage, parsed.data.clientTurnId)
             const sources = responseMessage.parts.flatMap((part) => part.type === "data-sources" ? part.data as SourceCitation[] : [])

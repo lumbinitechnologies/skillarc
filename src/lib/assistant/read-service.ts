@@ -18,6 +18,8 @@ export async function readAuthorizedDashboard(
   scope: AssistantReadScope = "all",
   dashboardSession?: SupabaseClient,
 ): Promise<AssistantReadResult> {
+  if (principal.isImpersonating) return { context: null, sources: [] }
+
   if (scope === "profile") {
     return {
       context: [
@@ -46,11 +48,13 @@ export async function readAuthorizedDashboard(
     department_id: principal.departmentId,
     name: principal.name || "the current user",
   }
-  const context = await fetchAcademicContext(supabase, academicProfile, scope, principal)
+  const context = dashboardSession && principal.actorUserId === principal.userId
+    ? await fetchAcademicContext(dashboardSession, academicProfile, scope, principal)
+    : null
   const domain = await readAuthorizedDomainData(supabase, principal, scope, dashboardSession)
 
   return {
-    context: [context, domain.context].filter(Boolean).join("\n").slice(0, 10000) || null,
+    context: [context, (scope === "timetable" || scope === "all") ? "For the current timetable and campus closures, open the timetable in your dashboard." : null, domain.context].filter(Boolean).join("\n").slice(0, 10000) || null,
     sources: [...(context
       ? [
           {
@@ -77,8 +81,8 @@ async function readAuthorizedDomainData(
     ? value.filter((row): row is Record<string, unknown> => Boolean(row && typeof row === "object"))
     : []
 
-  if (["FACULTY", "HOD", "PROGRAM_HEAD"].includes(principal.role) && scope === "faculty_submission_counts") {
-    const { data: assignmentData } = await supabase
+  if (ownSession && ["FACULTY", "HOD", "PROGRAM_HEAD"].includes(principal.role) && scope === "faculty_submission_counts") {
+    const { data: assignmentData } = await dashboardSession
       .from("assignments")
       .select("id, title, subjects(name)")
       .eq("faculty_id", principal.userId)
@@ -86,7 +90,7 @@ async function readAuthorizedDomainData(
     const assignments = rows(assignmentData)
     const assignmentIds = assignments.map((assignment) => String(assignment.id)).filter(Boolean)
     const { data: submissionData } = assignmentIds.length
-      ? await supabase
+      ? await dashboardSession
           .from("submissions")
           .select("assignment_id")
           .in("assignment_id", assignmentIds)
@@ -118,17 +122,12 @@ async function readAuthorizedDomainData(
   }
 
   if (principal.role === "STUDENT" && (scope === "all" || ["admissions", "placements", "project_groups"].includes(scope))) {
-    const [admissionResult, placementResult, groupResult] = await Promise.all([
-      scope === "all" || scope === "admissions"
-        ? supabase
-            .from("admissions_applications")
-            .select("id, status, program_id, created_at")
-            .eq("student_id", principal.userId)
-            .eq("institution_id", principal.institutionId)
-            .order("created_at", { ascending: false })
-            .limit(3)
-        : Promise.resolve({ data: [], error: null }),
-      ownSession && (scope === "all" || scope === "placements")
+    if ((scope === "all" || scope === "admissions") && principal.features?.includes("admissions_workflow")) {
+      lines.push("\nAdmissions: Use the application tracker to verify your registered email and view your application status.")
+      sources.push({ id: "student-admissions", title: "Application tracker", sourceType: "dashboard", href: "/dashboard/student/admissions" })
+    }
+    const [placementResult, groupResult] = await Promise.all([
+      ownSession && principal.features?.includes("placements") && (scope === "all" || scope === "placements")
         ? dashboardSession
             .from("applications")
             .select("status, job_post:job_post_id!inner(title, deadline, institution_id, company:company_id(name))")
@@ -144,11 +143,6 @@ async function readAuthorizedDomainData(
             .limit(12)
         : Promise.resolve({ data: [], error: null }),
     ])
-    const admissions = rows(admissionResult.data)
-    if (admissions.length) {
-      lines.push("\nAdmissions:", ...admissions.map((row) => `- Application ${String(row.id)}: ${String(row.status ?? "status unavailable")}`))
-      sources.push({ id: "student-admissions", title: "Your SkillArc admissions", sourceType: "dashboard", href: "/dashboard/student" })
-    }
     const placements = rows(placementResult.data).filter((row) => {
       const job = row.job_post && typeof row.job_post === "object" ? row.job_post as Record<string, unknown> : null
       return job?.institution_id === principal.institutionId
@@ -191,14 +185,14 @@ async function readAuthorizedDomainData(
 
   if (["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(principal.role) && (scope === "all" || ["admissions", "placements"].includes(scope))) {
     const [admissionResult, jobsResult] = await Promise.all([
-      scope === "all" || scope === "admissions"
+      principal.institutionId && principal.features?.includes("admissions_workflow") && (scope === "all" || scope === "admissions")
         ? supabase
             .from("admissions_applications")
             .select("status")
             .eq("institution_id", principal.institutionId)
             .limit(100)
         : Promise.resolve({ data: [], error: null }),
-      ownSession && (scope === "all" || scope === "placements")
+      ownSession && principal.features?.includes("placements") && (scope === "all" || scope === "placements")
         ? dashboardSession
             .from("job_posts")
             .select("title, deadline, companies(name)")
@@ -237,10 +231,9 @@ export async function searchPermittedDocuments(
   searchClient: SupabaseClient = supabase,
   embedQuery: (value: string) => Promise<number[]> = defaultQueryEmbedding,
 ): Promise<AssistantReadResult> {
-  if (!knowledgeSearchEnabled() || !principal.organizationId || !principal.institutionId) return { context: null, sources: [] }
+  if (principal.isImpersonating || !knowledgeSearchEnabled() || !principal.organizationId || !principal.institutionId) return { context: null, sources: [] }
   if (!query.trim()) return { context: null, sources: [] }
 
-  const relationships = await getPermittedDocumentRelationships(supabase, principal)
   let queryEmbedding: number[]
   try {
     queryEmbedding = await embedQuery(query.trim())
@@ -258,8 +251,9 @@ export async function searchPermittedDocuments(
     p_institution_id: principal.institutionId,
     p_department_id: principal.departmentId,
     p_role: principal.role,
-    p_subject_ids: [...relationships.subjectIds],
-    p_section_ids: [...relationships.sectionIds],
+    // Compatibility parameters only; the RPC derives relationships from current data.
+    p_subject_ids: [],
+    p_section_ids: [],
     p_embedding_profile: knowledgeEmbeddingProfile(),
   })
   if (error || !Array.isArray(data)) return { context: null, sources: [] }
@@ -295,93 +289,4 @@ async function defaultQueryEmbedding(value: string): Promise<number[]> {
   // libonnxruntime.so through @huggingface/transformers only when needed.
   const { embedKnowledgeQuery } = await import("@/lib/knowledge/embeddings")
   return embedKnowledgeQuery(value)
-}
-
-type DocumentRelationships = {
-  isBroad: boolean
-  subjectIds: Set<string>
-  sectionIds: Set<string>
-}
-
-/** Resolve relationship markers before document rows reach the model. */
-async function getPermittedDocumentRelationships(
-  supabase: SupabaseClient,
-  principal: AssistantPrincipal,
-): Promise<DocumentRelationships> {
-  const broadRoles = new Set(["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"])
-  if (broadRoles.has(principal.role)) return { isBroad: true, subjectIds: new Set(), sectionIds: new Set() }
-
-  const subjectIds = new Set<string>()
-  const sectionIds = new Set<string>()
-  const addRows = (rows: unknown, subjectKey = "subject_id", sectionKey = "section_id") => {
-    if (!Array.isArray(rows)) return
-    for (const row of rows) {
-      if (!row || typeof row !== "object") continue
-      const record = row as Record<string, unknown>
-      if (record[subjectKey]) subjectIds.add(String(record[subjectKey]))
-      if (record[sectionKey]) sectionIds.add(String(record[sectionKey]))
-    }
-  }
-
-  if (principal.role === "FACULTY" || principal.role === "HOD" || principal.role === "PROGRAM_HEAD") {
-    const { data } = await supabase
-      .from("faculty_subjects")
-      .select("subject_id, section_id")
-      .eq("faculty_id", principal.userId)
-      .eq("institution_id", principal.institutionId)
-      .limit(100)
-    addRows(data)
-    return { isBroad: false, subjectIds, sectionIds }
-  }
-
-  if (principal.role === "STUDENT") {
-    const { data: student } = await supabase
-      .from("students")
-      .select("program_id, section_id, semester")
-      .eq("id", principal.userId)
-      .eq("institution_id", principal.institutionId)
-      .maybeSingle()
-    if (student?.section_id) sectionIds.add(String(student.section_id))
-    if (student?.program_id) {
-      const subjectQuery = supabase
-        .from("subjects")
-        .select("id")
-        .eq("institution_id", principal.institutionId)
-        .eq("program_id", student.program_id)
-      const { data: subjects } = student.semester == null ? await subjectQuery : await subjectQuery.eq("semester", student.semester)
-      if (Array.isArray(subjects)) subjects.forEach((subject) => subject?.id && subjectIds.add(String(subject.id)))
-    }
-    return { isBroad: false, subjectIds, sectionIds }
-  }
-
-  if (principal.role === "PARENT") {
-    const { data: relations } = await supabase
-      .from("parent_student_relations")
-      .select("student_id")
-      .eq("parent_id", principal.userId)
-      .limit(20)
-    const childIds = (relations ?? []).map((row) => row.student_id).filter(Boolean)
-    if (childIds.length) {
-      const { data: children } = await supabase
-        .from("students")
-        .select("program_id, section_id, semester")
-        .in("id", childIds)
-        .eq("institution_id", principal.institutionId)
-        .limit(20)
-      for (const child of children ?? []) {
-        if (child?.section_id) sectionIds.add(String(child.section_id))
-        if (!child?.program_id) continue
-        let subjectQuery = supabase
-          .from("subjects")
-          .select("id")
-          .eq("institution_id", principal.institutionId)
-          .eq("program_id", child.program_id)
-        if (child.semester != null) subjectQuery = subjectQuery.eq("semester", child.semester)
-        const { data: subjects } = await subjectQuery
-        for (const subject of subjects ?? []) if (subject?.id) subjectIds.add(String(subject.id))
-      }
-    }
-  }
-
-  return { isBroad: false, subjectIds, sectionIds }
 }

@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { simulate } from './simulation.mjs';
 import { randomUUID } from 'node:crypto';
+import { assistantSimulation } from './assistant-simulator.mjs';
 
 // Process memory only. Never relay a message or log its contents.
 let rejectedFirstOfficeInvite = false
@@ -18,6 +19,7 @@ createServer(async (req, res) => {
   };
   if (req.url === '/health') return send(200, {});
   try {
+    if (req.url.startsWith('/assistant/')) return await assistantSimulation(req, res, send);
     if (req.url.startsWith('/simulation/')) return await simulate(req,send);
     if (req.headers.authorization !== 'Bearer ' + key) return send(403, {});
     const url = new URL(req.url, endpoint);

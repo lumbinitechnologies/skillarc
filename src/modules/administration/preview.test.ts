@@ -1,5 +1,6 @@
 import { strict as assert } from "node:assert"
 import test from "node:test"
+import { readFileSync } from "node:fs"
 import {
   lookupFilter,
   needsAccount,
@@ -57,7 +58,9 @@ test("a role preview has no route to ordinary dashboard data or action handlers"
   assert.equal(previewAccess(previewEndpoint, "POST", false), "allowed")
   assert.equal(previewAccess(previewEndpoint, "GET", false), "deny")
   assert.equal(previewAccess("/api/auth/profile", "PATCH", false), "deny")
-  assert.equal(previewAccess("/api/assistant/threads/" + person, "GET", false), "allowed")
+  for (const path of ["/api/assistant/chat", "/api/assistant/thread", "/api/assistant/threads", "/api/assistant/threads/" + person]) {
+    for (const method of ["GET", "HEAD", "POST", "DELETE"]) assert.equal(previewAccess(path, method, false), "deny")
+  }
   assert.equal(previewAccess("/api/assistant/threads/" + person, "DELETE", false), "deny")
 })
 test("preview menus use the same role, terminology, modules and teaching permissions as the dashboard", () => {
@@ -75,4 +78,25 @@ test("preview menus use the same role, terminology, modules and teaching permiss
   assert.equal(builder.filter((item) => item.name === "Timetable Builder").length, 1)
   const withBilling = dashboardNavigation("school", { ...settings, role: "STUDENT", features: ["billing"] })
   assert(withBilling.find((item) => item.path === "/dashboard/student/billing"))
+})
+
+ test("report cards menu honors the feature for college and school terminology", () => {
+  for (const orgType of ["college", "school"] as const) for (const role of ["STUDENT", "PARENT"] as const) {
+    const profile = { role, features: [] as string[], is_timetable_builder: false }
+    const path = role === "STUDENT" ? "/dashboard/student/report-card" : "/dashboard/parent/grades"
+    assert.equal(dashboardNavigation(orgType, profile).some((item) => item.path === path), false)
+    assert.equal(dashboardNavigation(orgType, { ...profile, features: ["report_cards"] }).some((item) => item.path === path), true)
+  }
+})
+
+test("assistant route handlers reject named and unnamed previews before provider or stored threads", () => {
+  for (const file of ["chat/route.ts", "thread/route.ts", "threads/route.ts", "threads/[threadId]/route.ts"]) {
+    const source = readFileSync(`src/app/api/assistant/${file}`, "utf8")
+    const guard = source.indexOf("if (profile.isImpersonating) return rejectPreview()")
+    assert.ok(guard >= 0, file)
+    for (const operation of ["createOrVerifyThread(", "listThreads(", "getThread(", "GROQ_API_KEY"]) {
+      const index = source.indexOf(operation, guard)
+      if (index >= 0) assert.ok(guard < index, `${file}: ${operation}`)
+    }
+  }
 })

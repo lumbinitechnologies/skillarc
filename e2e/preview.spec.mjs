@@ -410,6 +410,9 @@ test("preview-role-bindings match every supported lower role, invalidate outdate
     })
     await page.goto(landing)
     await expect(button(page, "Exit preview")).toBeVisible()
+    expect((await page.request.get("/api/assistant/threads")).status()).toBe(403)
+    expect((await page.request.post("/api/assistant/chat", { data: {} })).status()).toBe(403)
+    expect((await page.request.post("/api/assistant/thread", { data: {} })).status()).toBe(403)
     expect((await clear(page)).status()).toBe(200)
     await owner(page)
   }

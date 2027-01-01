@@ -1,6 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import { NextRequest } from "next/server"
+import { previewCookie } from "@/modules/administration/preview"
 import { proxy } from "./proxy"
 
 test("mobile routes reach Bearer-authenticated handlers without web cookies", async () => {
@@ -46,4 +47,20 @@ test("non-mobile protected APIs and similarly named paths still require a web se
     assert.equal(response.status, 401)
     assert.deepEqual(await response.json(), { error: "Unauthorized" })
   }
+})
+
+test("only the existing knowledge worker methods reach their bearer-token handler", async () => {
+  const url = "https://example.test/api/internal/knowledge/worker"
+  for (const method of ["GET", "POST"]) {
+    const response = await proxy(new NextRequest(url, {
+      method, headers: { authorization: "Bearer synthetic-cron-token", "x-user-role": "SUPER_ADMIN" },
+    }))
+    assert.equal(response.headers.get("x-middleware-next"), "1")
+    assert.equal(response.headers.get("x-middleware-request-authorization"), "Bearer synthetic-cron-token")
+    assert.equal(response.headers.has("x-middleware-request-x-user-role"), false)
+  }
+  assert.equal((await proxy(new NextRequest(url + "-other"))).status, 401)
+  assert.equal((await proxy(new NextRequest(url, { method: "PUT" }))).status, 401)
+  const preview = new NextRequest(url, { headers: { cookie: `${previewCookie}=synthetic` } })
+  assert.equal((await proxy(preview)).status, 403)
 })

@@ -57,12 +57,11 @@ export function previewAccess(path: string, method: string, nextAction: boolean)
   if (nextAction) return "deny"
   if (
     method === "POST" &&
-    (path === previewEndpoint || path === "/api/assistant/chat" || path === "/api/assistant/thread")
+    path === previewEndpoint
   )
     return "allowed"
   if (method !== "GET" && method !== "HEAD") return "deny"
-  if ([previewPage, "/api/auth/profile", "/api/assistant/thread", "/api/assistant/threads"].includes(path))
+  if ([previewPage, "/api/auth/profile"].includes(path))
     return "allowed"
-  if (/^\/api\/assistant\/threads\/[a-f0-9-]{36}$/i.test(path)) return "allowed"
   return path.startsWith("/api/") ? "deny" : "redirect"
 }

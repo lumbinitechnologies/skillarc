@@ -3,6 +3,7 @@ import { useInteractive } from "@/lib/use-interactive"
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { LogOut, Eye } from "lucide-react"
+import { getPreviewWorkflows } from "@/lib/assistant/workflows"
 import { dashboardNavigation } from "@/lib/dashboard-navigation"
 import { previewEndpoint, previewLabels, type Preview } from "./preview"
 import { replacePreview } from "./preview-transition"
@@ -81,6 +82,7 @@ export default function RolePreview({ preview, features }: { preview: Preview | 
           is_timetable_builder: preview.is_timetable_builder,
         })
       : []
+  const workflows = preview && !expired ? getPreviewWorkflows(preview.role, menu.map((item) => item.path)) : []
   return (
     <main className="min-h-screen bg-slate-50 px-4 py-8 text-slate-900 sm:px-8 sm:py-12">
       <div className="mx-auto max-w-4xl space-y-6">
@@ -156,6 +158,20 @@ export default function RolePreview({ preview, features }: { preview: Preview | 
                 ))}
               </ul>
             </section>
+            {workflows.length > 0 && (
+              <section aria-label="Curated help" className="space-y-4">
+                <h2 className="text-xl font-semibold">Curated help</h2>
+                {workflows.map((workflow) => (
+                  <details key={workflow.id} className="rounded-xl border border-slate-200 bg-white p-4">
+                    <summary className="cursor-pointer font-semibold">{workflow.title}</summary>
+                    {workflow.prerequisites.map((item) => <p key={item} className="mt-2 text-sm">{item}</p>)}
+                    <ol className="mt-3 list-inside list-decimal space-y-2 text-sm">
+                      {workflow.steps.map((step) => <li key={step.title}><strong>{step.title}:</strong> {step.description}</li>)}
+                    </ol>
+                  </details>
+                ))}
+              </section>
+            )}
             {preview.role === "ORG_ADMIN" && (
               <section className="space-y-3">
                 <h2 className="text-xl font-semibold">Institutions</h2>

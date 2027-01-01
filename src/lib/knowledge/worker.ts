@@ -1,7 +1,8 @@
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters"
 import { extractText } from "unpdf"
+import { errorMessage } from "@/lib/error-message"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
-import { KNOWLEDGE_BUCKET, KNOWLEDGE_MAX_FILE_BYTES } from "@/lib/knowledge/service"
+import { KNOWLEDGE_BUCKET, KNOWLEDGE_MAX_FILE_BYTES, sha256 } from "@/lib/knowledge/service"
 import { embedKnowledgeMany } from "@/lib/knowledge/embeddings"
 import { knowledgeEmbeddingDimensions, knowledgeEmbeddingModel, knowledgeEmbeddingProfile, knowledgeEmbeddingProvider, knowledgeEmbeddingRevision } from "@/lib/knowledge/config"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -91,15 +92,19 @@ export function assertEmbeddingDimensions(embeddings: number[][], dimensions = k
   }
 }
 
-async function sourceText(admin: SupabaseClient, document: KnowledgeDocument): Promise<{ text: string; mimeType: string; filename: string }> {
+async function sourceText(admin: SupabaseClient, document: KnowledgeDocument): Promise<{ text: string; mimeType: string; filename: string } | null> {
   if (document.source_type === "assignment") {
     const assignmentId = document.source_id?.split(":", 1)[0]
     if (!assignmentId) throw new Error("Assignment knowledge document has no source assignment")
-    const { data, error } = await admin.from("assignments").select("title, description").eq("id", assignmentId).maybeSingle()
+    const { data, error } = await admin.from("assignments").select("title, description, type, subject_id, section_ids").eq("id", assignmentId).maybeSingle()
     if (error) throw error
-    if (!data) throw new Error("The source assignment no longer exists")
+    if (!data || !["material", "syllabus"].includes(data.type?.toLowerCase() ?? "") || data.subject_id !== document.subject_id) return null
+    const sections: string[] = data.section_ids ?? []
+    if (document.section_id ? !sections.includes(document.section_id) : sections.length > 0) return null
+    const content = `${data.title}\n\n${data.description ?? ""}`.trim()
+    if (document.content_hash && document.content_hash !== sha256(content)) return null
     return {
-      text: normalizeExtractedText(`${data.title}\n\n${data.description ?? ""}`),
+      text: normalizeExtractedText(content),
       mimeType: "text/plain",
       filename: document.original_filename,
     }
@@ -126,7 +131,7 @@ function claimedJob(data: unknown): KnowledgeIngestionJob[] {
 }
 
 async function failJob(admin: SupabaseClient, job: KnowledgeIngestionJob, workerId: string, error: unknown): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error)
+  const message = errorMessage(error) || "Unable to process the document"
   const { data, error: failError } = await admin.rpc("fail_knowledge_ingestion_job", {
     p_job_id: job.id,
     p_worker_id: workerId,
@@ -145,6 +150,7 @@ async function failJob(admin: SupabaseClient, job: KnowledgeIngestionJob, worker
       updated_at: new Date().toISOString(),
     })
     .eq("id", job.document_id)
+    .neq("status", "archived")
 }
 
 async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, workerId: string): Promise<void> {
@@ -152,7 +158,11 @@ async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, wor
   if (documentError) throw documentError
   if (!document) throw new Error("Knowledge document no longer exists")
 
-  await admin
+  const completeObsoleteJob = async () => {
+    const { error } = await admin.rpc("complete_knowledge_ingestion_job", { p_job_id: job.id, p_worker_id: workerId })
+    if (error) throw error
+  }
+  const processing = await admin
     .from("knowledge_documents")
     .update({
       status: "processing",
@@ -160,6 +170,10 @@ async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, wor
       updated_at: new Date().toISOString(),
     })
     .eq("id", document.id)
+    .neq("status", "archived")
+    .select("id").maybeSingle()
+  if (processing.error) throw processing.error
+  if (!processing.data) return completeObsoleteJob()
   let leaseError: Error | null = null
   const leaseHeartbeat = setInterval(() => {
     void admin
@@ -175,6 +189,11 @@ async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, wor
 
   try {
     const source = await sourceText(admin, document)
+    if (!source) {
+      const archived = await admin.from("knowledge_documents").update({ status: "archived", updated_at: new Date().toISOString() }).eq("id", document.id)
+      if (archived.error) throw archived.error
+      return await completeObsoleteJob()
+    }
     const chunks = await splitKnowledgeText(source.text)
     const embeddings = await embedKnowledgeMany(chunks)
     assertEmbeddingDimensions(embeddings)

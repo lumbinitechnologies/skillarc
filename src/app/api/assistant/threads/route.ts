@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic"
 export async function GET() {
   const profile = await getCurrentUserContext()
   if (!profile) return previewFailure()
-  if (profile.isImpersonating && !profile.preview?.user_id) return rejectPreview()
+  if (profile.isImpersonating) return rejectPreview()
 
   try {
     const principal = toAssistantPrincipal(profile)

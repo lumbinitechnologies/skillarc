@@ -73,6 +73,11 @@ export async function proxy(request: NextRequest) {
     return response
   }
 
+  // The existing knowledge worker authenticates its own cron bearer token.
+  if (pathname === "/api/internal/knowledge/worker" && ["GET", "POST"].includes(request.method)) {
+    return preview ? previewDenied() : response
+  }
+
   if (isPublicApiRoute || isPublicMarketingRoute) {
     if (preview && !["GET", "HEAD"].includes(request.method)) return previewDenied()
     return response

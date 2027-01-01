@@ -4,7 +4,7 @@ This runbook moves document search from the Python/Render/Chroma system to the N
 
 ## Architecture and provider
 
-Uploads and syllabus/material changes create a `knowledge_documents` row and a queued `knowledge_ingestion_jobs` row. Vercel Cron calls `POST /api/internal/knowledge/worker` with `Authorization: Bearer $CRON_SECRET`. The Node worker claims a bounded batch through `claim_knowledge_ingestion_jobs`, parses outside the database transaction, uses the server-only local Hugging Face adapter, writes `knowledge_chunks`, and publishes the ready version atomically.
+Uploads and syllabus/material changes create a `knowledge_documents` row and a queued `knowledge_ingestion_jobs` row. Vercel Cron calls `GET /api/internal/knowledge/worker` with `Authorization: Bearer $CRON_SECRET`. The Node worker claims a bounded batch through `claim_knowledge_ingestion_jobs`, parses outside the database transaction, uses the server-only local Hugging Face adapter, writes `knowledge_chunks`, and publishes the ready version atomically.
 
 The canonical profile is:
 

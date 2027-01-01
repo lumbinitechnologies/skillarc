@@ -288,7 +288,8 @@ async function studentContext(
             state,
           )
         : Promise.resolve(null),
-      includesScope(scope, "timetable")
+      // Legacy slots do not resolve dated weeks or campus closures.
+      false
         ? safeQuery(
             "student timetable",
             () =>
@@ -449,7 +450,8 @@ async function facultyContext(
           state,
         )
       : Promise.resolve(null),
-    includesScope(scope, "timetable")
+    // The dashboard resolves dated weeks and closures; these slots do not.
+    false
       ? safeQuery(
           "faculty timetable",
           () =>
@@ -478,7 +480,8 @@ async function facultyContext(
           state,
         )
       : Promise.resolve(null),
-      includesScope(scope, "attendance")
+      // Historical faculty ownership does not establish a current assignment.
+      false
         ? useEffectivePrincipal
           ? impersonatedAttendance(supabase, profile, state, "faculty")
           : safeQuery(
@@ -597,7 +600,8 @@ async function adminContext(
             .eq("institution_id", profile.institution_id)
             .order("code").limit(30), state)
       : Promise.resolve(null),
-    includesScope(scope, "timetable")
+    // Suppress unqualified template and dated-week samples.
+    false
       ? safeQuery("admin timetable sample", () =>
           supabase.from("timetable_slots")
             .select("day, period, subjects(name, code), section:section_id(name), faculty:faculty_id(name)")
@@ -856,7 +860,7 @@ async function impersonatedParentContext(
           state,
         )
       : Promise.resolve(null),
-    parentScopeIncludes(scope, "timetable") && sectionIds.length
+    false && sectionIds.length
       ? safeQuery(
           "impersonated parent timetable",
           () =>
@@ -1016,7 +1020,7 @@ async function parentContext(
             `  - ${clip(v.title, 70)} — Due: ${v.due_date ? new Date(v.due_date).toISOString() : "No due date"}`,
         ),
       );
-    if (includesScope(scope, "timetable") && Array.isArray(child.timetable) && child.timetable.length)
+    if (false && Array.isArray(child.timetable) && child.timetable.length)
       lines.push(
         "- Timetable:",
         ...child.timetable.map(

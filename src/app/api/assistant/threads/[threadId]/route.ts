@@ -13,7 +13,7 @@ export async function GET(
 ) {
   const profile = await getCurrentUserContext()
   if (!profile) return previewFailure()
-  if (profile.isImpersonating && !profile.preview?.user_id) return rejectPreview()
+  if (profile.isImpersonating) return rejectPreview()
 
   const { threadId } = await params
   if (!/^[0-9a-f-]{36}$/i.test(threadId)) return NextResponse.json({ error: "Invalid conversation." }, { status: 400 })
