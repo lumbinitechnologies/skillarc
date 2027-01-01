@@ -4,6 +4,13 @@ import { NextRequest, NextResponse } from "next/server"
 import { ROLES } from "@/constants/roles"
 import { createMember } from "@/modules/institutions/create-member"
 import { getCurrentUserContext } from "@/lib/user-context"
+import type { TableRow } from "@/lib/database-row"
+
+type StudentRow = TableRow<"students">
+type StudentRosterEntry = Pick<StudentRow,
+  "id" | "institution_id" | "program_id" | "section_id" | "intake_id" |
+  "semester" | "registration_number" | "admission_year"
+> & Partial<Pick<StudentRow, "dob" | "gender">>
 
 export async function GET(request: NextRequest) {
   try {
@@ -14,7 +21,8 @@ export async function GET(request: NextRequest) {
     if (!canReadAll && profile.role !== ROLES.STUDENT) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
     const isHod = profile.role === ROLES.HOD
-    const useRosterPolicies = profile.role === ROLES.FACULTY || isHod || profile.role === ROLES.PROGRAM_HEAD || profile.role === ROLES.ORG_ADMIN
+    const academicStaff = profile.role === ROLES.FACULTY || isHod || profile.role === ROLES.PROGRAM_HEAD
+    const useRosterPolicies = academicStaff || profile.role === ROLES.ORG_ADMIN
     const roster = useRosterPolicies ? await createSupabaseServerClient() : createSupabaseAdminClient()
 
     const { searchParams } = request.nextUrl
@@ -33,10 +41,10 @@ export async function GET(request: NextRequest) {
     const from   = (page - 1) * limit
     const to     = from + limit - 1
 
-    // Query students table (now separate from users)
+    const rosterFields = "id,institution_id,program_id,section_id,intake_id,semester,registration_number,admission_year"
     let query = roster
       .from("students")
-      .select("id,institution_id,program_id,section_id,intake_id,semester,registration_number,admission_year,dob,gender", { count: "exact" })
+      .select(academicStaff ? rosterFields : `${rosterFields},dob,gender` as const, { count: "exact" })
 
     if (profile.role === ROLES.PROGRAM_HEAD) {
       const { data, error } = await roster.from("program_head_assignments")
@@ -86,6 +94,7 @@ export async function GET(request: NextRequest) {
     query = query.order("id", { ascending: true })
 
     const { data: students, error, count } = await query.range(from, to)
+      .overrideTypes<StudentRosterEntry[], { merge: false }>()
 
     if (error) {
       console.error("Students query error:", error)

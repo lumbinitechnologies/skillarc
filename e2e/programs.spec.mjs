@@ -35,7 +35,12 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
     );
     const response = await page.request.get('/api/students');
     expect(response.status()).toBe(200);
-    const ids = (await response.json()).students.map(s => s.id);
+    const directory = (await response.json()).students;
+    const ids = directory.map(s => s.id);
+    for (const entry of directory) {
+      expect(entry).not.toHaveProperty('dob');
+      expect(entry).not.toHaveProperty('gender');
+    }
     expect(ids.includes(student)).toBe(computing);
     expect(ids.includes(designer)).toBe(art);
     expect(ids).not.toContain(process.env.WEB_NEIGHBOR);
