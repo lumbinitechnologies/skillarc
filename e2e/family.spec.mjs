@@ -1,8 +1,15 @@
 import { test, expect, signIn } from './roles.mjs';
+import { fixtureId } from '../scripts/fixtures/academic.mjs';
 
 const relations = '/api/parents/relations';
 async function readLinks(page, params) {
   const response = await page.request.get(relations, { params });
+  expect(response.status()).toBe(200);
+  return response.json();
+}
+
+async function readParentDirectory(page, params) {
+  const response = await page.request.get('/api/parents', { params });
   expect(response.status()).toBe(200);
   return response.json();
 }
@@ -15,6 +22,9 @@ test('parent-unrelated-sibling-denial current family links control grades and ac
   for (const id of [parent, junior, senior, other, guardian]) expect(id).toBeTruthy();
   const grades = '/dashboard/parent/grades';
   await login('pair', grades);
+  const directory = await readParentDirectory(page);
+  expect(directory.map((row) => row.id)).toEqual([parent]);
+  expect(directory[0].students.map((row) => row.id).sort()).toEqual([junior, senior].sort());
   const picker = page.getByRole('combobox', { name: 'Child' });
   await expect(picker.getByRole('option')).toHaveCount(2);
   for (const [name, mark, hidden] of [['junior', 71, 'senior'], ['senior', 92, 'junior']]) {
@@ -65,6 +75,8 @@ test('parent-unrelated-sibling-denial current family links control grades and ac
     expect(await readLinks(admin, { parent_id: guardian })).toEqual(unrelated);
     expect.soft(await readLinks(page, { student_id: senior })).toEqual([]);
     expect((await readLinks(page, { parent_id: parent })).map((r) => r.student_id)).toEqual([junior]);
+    const updatedDirectory = await readParentDirectory(page);
+    expect(updatedDirectory[0].students.map((row) => row.id)).toEqual([junior]);
     await checkViews(senior, ['senior@skillarc-fixtures.invalid', 'Progress for senior', '[Synthetic] senior', other]);
     await page.goto(grades);
     await page.reload();
@@ -86,14 +98,18 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
   await login('admin');
   const guardian = await browser.newPage();
   const outside = await browser.newPage();
+  const head = await browser.newPage();
   const links = () => readLinks(page, { parent_id: parent });
   try {
     await signIn(guardian, 'unlinked', endpoint);
     await signIn(outside, 'admin-au');
+    await signIn(head, 'hod');
     const empty = guardian.getByText('No student linked yet.');
     const name = guardian.getByText('[Synthetic] neighbor', { exact: true });
     await expect(empty).toBeVisible();
     expect(await links()).toEqual([]);
+    expect((await readParentDirectory(page)).find((row) => row.id === parent)).toMatchObject({ students: [] });
+    expect((await readParentDirectory(outside)).some((row) => row.id === parent)).toBe(false);
     const create = async () => {
       const response = await page.request.post(relations, { data });
       expect(response.ok()).toBe(true);
@@ -107,6 +123,13 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
     const first = await create();
     expect((await page.request.post(relations, { data })).status()).toBe(400);
     expect(await links()).toMatchObject([{ id: first }]);
+    expect(await readLinks(head, { student_id: process.env.WEB_STUDENT }))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ parent_id: process.env.WEB_GUARDIAN })]));
+    expect(await readLinks(head, { parent_id: parent })).toEqual([]);
+    expect((await readParentDirectory(head)).some((row) => row.id === parent)).toBe(false);
+    expect((await readParentDirectory(page, { department_id: fixtureId(701) })).find((row) => row.id === parent))
+      .toMatchObject({ students: [{ id: child, relationId: first }] });
+    expect((await readParentDirectory(page, { department_id: fixtureId(101) })).some((row) => row.id === parent)).toBe(false);
     const unlink = (who, id) => who.request.delete(relations, { params: { id } });
     expect((await unlink(page, first)).ok()).toBe(true);
     await guardian.reload();
@@ -122,7 +145,7 @@ test('institution-admin-parent-links link, revoke, relink and enforce campus bou
   } finally {
     // Only this test uses the otherwise unlinked parent during this run.
     for (const { id } of await links()) await page.request.delete(relations, { params: { id } });
-    await Promise.all([guardian.close(), outside.close()]);
+    await Promise.all([guardian.close(), outside.close(), head.close()]);
     expect(await links()).toEqual([]);
   }
 });

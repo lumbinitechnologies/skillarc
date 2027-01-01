@@ -1,124 +1,89 @@
 import { createMember } from "@/modules/institutions/create-member"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
+import { getCurrentUserContext } from "@/lib/user-context"
 import { NextRequest, NextResponse } from "next/server"
 import { ROLES } from "@/constants/roles"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 
 export function POST(request: NextRequest) {
   return createMember(request, "parents")
 }
 
+type DirectoryParent = {
+  id: string
+  name: string | null
+  email: string | null
+  phone: string | null
+  institution_id: string
+  organization_id: string
+  is_active: boolean | null
+  campus: { organization_id: string }
+  links: Array<{
+    id: string
+    relationship: string | null
+    student: {
+      id: string
+      name: string | null
+      placement: { registration_number: string | null }
+    }
+  }>
+}
+
 export async function GET(request: NextRequest) {
   try {
+    const profile = await getCurrentUserContext()
+    if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    if (!profile.is_active || profile.isImpersonating) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+
+    const { searchParams } = request.nextUrl
+    const institutionId = searchParams.get("institution_id")
+    const departmentId = searchParams.get("department_id")
+    const canListCampus = profile.role === ROLES.SUPER_ADMIN || profile.role === ROLES.ORG_ADMIN ||
+      profile.role === ROLES.INSTITUTION_ADMIN
+    const requiresLink = Boolean(departmentId) || (!canListCampus && profile.role !== ROLES.PARENT)
     const supabase = await createSupabaseServerClient()
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    // Keep the whole expansion under the caller's row policies. A department
+    // filter applies to both the returned parent and its expanded children.
+    const query = supabase.from("users").select(`
+      id, name, email, phone, institution_id, organization_id, is_active,
+      campus:institutions!users_institution_id_fkey!inner(organization_id),
+      links:parent_student_relations!parent_student_relations_parent_id_fkey${requiresLink ? "!inner" : ""}(
+        id, relationship,
+        student:users!parent_student_relations_student_id_fkey!inner(
+          id, name,
+          placement:students!students_id_fkey!inner(
+            registration_number${departmentId ? ", program:programs!students_program_id_fkey!inner(department_id)" : ""}
+          )
+        )
+      )
+    `).eq("role", ROLES.PARENT)
 
-    const institutionId = request.nextUrl.searchParams.get("institution_id")
-    const departmentId = request.nextUrl.searchParams.get("department_id")
-    let targetParentIds: string[] | null = null
-
-    if (departmentId) {
-      const adminClient = createSupabaseAdminClient()
-      const { data: deptPrograms } = await adminClient
-        .from("programs")
-        .select("id")
-        .eq("department_id", departmentId)
-      
-      const programIds = (deptPrograms ?? []).map((p) => p.id)
-      
-      if (programIds.length > 0) {
-        const { data: deptStudents } = await adminClient
-          .from("students")
-          .select("id")
-          .in("program_id", programIds)
-        
-        const studentIds = (deptStudents ?? []).map((s) => s.id)
-        
-        if (studentIds.length > 0) {
-          const { data: relations } = await adminClient
-            .from("parent_student_relations")
-            .select("parent_id")
-            .in("student_id", studentIds)
-          
-          targetParentIds = Array.from(new Set((relations ?? []).map((r) => r.parent_id)))
-        } else {
-          targetParentIds = []
-        }
-      } else {
-        targetParentIds = []
-      }
+    if (profile.role !== ROLES.SUPER_ADMIN && profile.role !== ROLES.ORG_ADMIN) {
+      if (!profile.institution_id) return NextResponse.json([])
+      query.eq("institution_id", profile.institution_id)
     }
+    if (institutionId) query.eq("institution_id", institutionId)
+    if (departmentId) query.eq("links.student.placement.program.department_id", departmentId)
+    if (!canListCampus) query.eq("is_active", true)
+    if (profile.role === ROLES.PARENT) query.eq("id", profile.id)
 
-    let query = supabase.from("users").select("*").eq("role", ROLES.PARENT)
-    if (institutionId) query = query.eq("institution_id", institutionId)
-    if (targetParentIds !== null) {
-      if (targetParentIds.length > 0) {
-        query = query.in("id", targetParentIds)
-      } else {
-        return NextResponse.json([])
-      }
-    }
-
-    const { data: parents, error } = await query.order("name")
+    const { data: parents, error } = await query.order("name").overrideTypes<DirectoryParent[], { merge: false }>()
     if (error) throw error
 
-    if (!parents || parents.length === 0) {
-      return NextResponse.json([])
-    }
-
-    const parentIds = parents.map((p) => p.id)
-    const adminClient = createSupabaseAdminClient()
-
-    // Fetch relations
-    const { data: relations, error: relError } = await adminClient
-      .from("parent_student_relations")
-      .select(`
-        id,
-        parent_id,
-        relationship,
-        student_id
-      `)
-      .in("parent_id", parentIds)
-
-    if (relError) throw relError
-
-    // Fetch all student details
-    const studentIds = Array.from(new Set((relations ?? []).map((r) => r.student_id)))
-    let studentUsers: Array<{ id: string; name: string | null; email: string | null }> = []
-    let studentRecords: Array<{ id: string; registration_number: string | null }> = []
-
-    if (studentIds.length > 0) {
-      const [usersRes, studentsRes] = await Promise.all([
-        adminClient.from("users").select("id, name, email").in("id", studentIds),
-        adminClient.from("students").select("id, registration_number").in("id", studentIds)
-      ])
-      studentUsers = usersRes.data || []
-      studentRecords = studentsRes.data || []
-    }
-
-    const parentList = parents.map((parent) => {
-      const parentRelations = (relations ?? []).filter((r) => r.parent_id === parent.id)
-      const linkedStudents = parentRelations.map((r) => {
-        const userDet = studentUsers.find((u) => u.id === r.student_id)
-        const recDet = studentRecords.find((s) => s.id === r.student_id)
-        return {
-          id: r.student_id,
-          name: userDet?.name || "Unknown",
-          email: userDet?.email || "",
-          registration_number: recDet?.registration_number || "",
-          relationship: r.relationship,
-          relationId: r.id
-        }
-      })
-
-      return {
+    const parentList = (parents ?? []).flatMap(({ campus, links, ...parent }) => {
+      if (campus.organization_id !== parent.organization_id) return []
+      return [{
         ...parent,
-        students: linkedStudents
-      }
+        students: links.map(({ student, id, relationship }) => ({
+          id: student.id,
+          name: student.name || "Unknown",
+          registration_number: student.placement.registration_number || "",
+          relationship,
+          relationId: id,
+        })),
+      }]
     })
 
     return NextResponse.json(parentList)

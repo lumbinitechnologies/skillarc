@@ -14,6 +14,12 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
   const headId = process.env.WEB_COORDINATOR;
   const student = process.env.WEB_STUDENT;
   const designer = process.env.WEB_DESIGNER;
+  const profilePath = '/api/students/' + designer + '/profile';
+  const db = fixtures();
+  const details = () => db.from('student_profile_details').select('english_evidence_reference')
+    .eq('student_id', designer).maybeSingle();
+  const decision = 'Synthetic enrolment evidence';
+  const originalDetails = await rows(details());
   const assignments = 'program_head_assignments';
   const grant = { head_id: headId, institution_id: fixtureId(100), program_id: program };
   const direct = async () => (await rows(head.from('programs').select('id'))).map(r => r.id).sort();
@@ -36,8 +42,18 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
     await page.goto(home + '/students');
     await expect(page.getByText('[Synthetic v1] student', { exact: true }).first()).toHaveCount(computing ? 1 : 0);
     await expect(page.getByText('[Synthetic] designer', { exact: true }).first()).toHaveCount(art ? 1 : 0);
-    const profile = await page.request.get('/api/students/' + designer + '/profile');
+    const profile = await page.request.get(profilePath);
     expect(profile.status()).toBe(art ? 200 : 403);
+    if (art) {
+      const visible = await profile.json();
+      expect(visible.access_scope).toBe('ACADEMIC_STAFF');
+      expect(visible.identity.id).toBe(designer);
+      expect(visible.academic).toMatchObject({ program_id: design, section_id: fixtureId(711) });
+      for (const field of ['details', 'addresses', 'emergency_contacts', 'notes', 'communications', 'activity', 'options'])
+        expect(visible).not.toHaveProperty(field);
+      expect(visible.academic).not.toHaveProperty('dob');
+      expect(JSON.stringify(visible)).not.toContain(decision);
+    }
     const search = await page.request.get('/api/search?q=designer');
     expect(search.status()).toBe(200);
     expect((await search.json()).results.some(r => r.id === designer)).toBe(art);
@@ -54,6 +70,11 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
     expect((await campus.from(assignments).insert({ ...grant, program_id: fixtureId(202) })).error).toBeTruthy();
     expect((await campus.from(assignments).insert({ ...grant, head_id: student })).error).toBeTruthy();
     await signIn(admin, 'admin', '/dashboard/institution-admin/programs');
+    expect((await admin.request.patch(profilePath, { data: { details: { english_evidence_reference: decision } } })).status()).toBe(200);
+    expect(await rows(details())).toEqual({ english_evidence_reference: decision });
+    const adminProfile = await admin.request.get(profilePath);
+    expect(adminProfile.status()).toBe(200);
+    expect((await adminProfile.json()).details.english_evidence_reference).toBe(decision);
     const change = async (label, enabled) => {
       await admin.getByText('Manage program heads', { exact: true }).click();
       await admin.getByLabel('Program head', { exact: true }).selectOption({ label: '[Synthetic] coordinator' });
@@ -70,6 +91,8 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
     await change(/Design/, true);
     expect(await direct()).toEqual([program, design].sort());
     await roster(true, true);
+    expect((await page.request.patch(profilePath, { data: { details: { english_evidence_reference: 'Unauthorized edit' } } })).status()).toBe(403);
+    expect(await rows(details())).toEqual({ english_evidence_reference: decision });
     expect(await rows(outside.from(assignments).delete().eq('head_id', headId).select())).toEqual([]);
     await change(/Applied Computing/, false);
     await roster(false, true);
@@ -78,6 +101,11 @@ test('program-head-program-only-isolation assign multiple programs and revoke wi
     await roster(false, false);
     expect(await direct()).toEqual([]);
   } finally {
+    if (originalDetails) {
+      await rows(db.from('student_profile_details').update(originalDetails).eq('student_id', designer));
+    } else {
+      await rows(db.from('student_profile_details').delete().eq('student_id', designer));
+    }
     await admin.close();
   }
 });

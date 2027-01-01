@@ -170,5 +170,102 @@ SELECT lives_ok('SELECT public.start_scheduled_classroom(pg_temp.k(204))','Progr
 SELECT ok((SELECT is_active AND started_at IS NOT NULL FROM meetings WHERE id=pg_temp.k(204)),'scoped Program Head room is visible and live');
 RESET ROLE;
 SELECT ok((SELECT NOT is_active AND started_at IS NULL FROM meetings WHERE id=pg_temp.k(205)),'denied start did not alter the reserved room');
+
+-- The faculty subject route reads the actor's mapping and matching timetable
+-- slot separately. A readable mapping alone does not authorize a classroom.
+SELECT set_config('request.jwt.claim.sub','',true), set_config('request.jwt.claims','{}',true);
+UPDATE users SET name='Department host' WHERE id=pg_temp.k(21);
+INSERT INTO users(id,role,organization_id,institution_id,department_id,is_active)
+  VALUES (pg_temp.k(27),'FACULTY',pg_temp.k(1),pg_temp.k(11),pg_temp.k(31),true);
+INSERT INTO faculty_subjects(id,institution_id,faculty_id,subject_id,section_id)
+  VALUES (pg_temp.k(211),pg_temp.k(11),pg_temp.k(21),pg_temp.k(151),NULL),
+    (pg_temp.k(212),pg_temp.k(11),pg_temp.k(25),pg_temp.k(151),NULL),
+    (pg_temp.k(213),pg_temp.k(11),pg_temp.k(21),pg_temp.k(153),pg_temp.k(51));
+INSERT INTO timetable_slots(id,institution_id,section_id,subject_id,faculty_id,day,period,semester)
+  VALUES (pg_temp.k(214),pg_temp.k(11),pg_temp.k(51),pg_temp.k(151),pg_temp.k(25),'Monday',1,1);
+INSERT INTO meetings(id,institution_id,subject_id,section_id,faculty_id,meeting_code,title,meeting_type,is_active,scheduled_start,scheduled_end)
+  VALUES (pg_temp.k(206),pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(21),'hod-live','Department class','scheduled',false,now()-interval '1 minute',now()+interval '10 minutes'),
+    (pg_temp.k(207),pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(21),'hod-reserved','Reserved department class','scheduled',false,now()-interval '1 minute',now()+interval '10 minutes');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(21);
+SELECT is((SELECT array_agg(id ORDER BY id) FROM faculty_subjects WHERE subject_id=pg_temp.k(151) AND section_id IS NULL),
+  ARRAY[pg_temp.k(211)],'HOD can read their own sectionless mapping for the subject route');
+SELECT throws_ok('SELECT pg_temp.host(21,51)','42501',NULL,'another teacher''s matching slot does not confer HOD teaching duty');
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(206))','42501',NULL,'HOD cannot start a reserved room without their own matching slot');
+SELECT throws_ok($$INSERT INTO faculty_subjects(institution_id,faculty_id,subject_id,section_id)
+  VALUES (pg_temp.k(11),pg_temp.k(27),pg_temp.k(151),NULL)$$,'42501',NULL,'sectionless mapping writes stay restricted');
+WITH changed AS (
+  UPDATE faculty_subjects SET faculty_id=pg_temp.k(27), section_id=pg_temp.k(51)
+  WHERE id=pg_temp.k(211) RETURNING id
+)
+SELECT is((SELECT count(*) FROM changed),0::bigint,'HOD cannot convert the readable mapping to a section assignment');
+WITH removed AS (DELETE FROM faculty_subjects WHERE id=pg_temp.k(211) RETURNING id)
+SELECT is((SELECT count(*) FROM removed),0::bigint,'HOD cannot delete the readable sectionless mapping');
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',true), set_config('request.jwt.claims','{}',true);
+INSERT INTO timetable_slots(id,institution_id,section_id,subject_id,faculty_id,day,period,semester)
+  VALUES (pg_temp.k(215),pg_temp.k(11),pg_temp.k(51),pg_temp.k(151),pg_temp.k(21),'Monday',2,1);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(21);
+SELECT is((SELECT array_agg(s.id) FROM sections s WHERE s.id IN (
+  SELECT t.section_id FROM timetable_slots t WHERE t.faculty_id=pg_temp.k(21) AND t.subject_id=pg_temp.k(151)
+    AND EXISTS (SELECT FROM faculty_subjects f WHERE f.faculty_id=t.faculty_id
+      AND f.subject_id=t.subject_id AND f.section_id IS NULL)
+)),ARRAY[pg_temp.k(51)],'subject route can resolve the exact class from the HOD mapping and duty');
+SELECT lives_ok('SELECT pg_temp.host(21,51)','HOD with sectionless mapping and matching slot can create a classroom');
+SELECT lives_ok($$INSERT INTO meetings(institution_id,subject_id,section_id,faculty_id,meeting_code,title)
+  VALUES (pg_temp.k(11),pg_temp.k(153),pg_temp.k(51),pg_temp.k(21),'hod-shared','Shared department class')$$,
+  'HOD with an explicit in-department class assignment can host a shared subject without a slot');
+SELECT lives_ok('SELECT public.start_scheduled_classroom(pg_temp.k(206))','timetabled HOD can start a reserved room');
+SELECT ok((SELECT is_active FROM meetings WHERE id=pg_temp.k(206)),'active classroom is visible to the HOD host');
+INSERT INTO meeting_participants(meeting_id,user_id) VALUES(pg_temp.k(206),pg_temp.k(21));
+INSERT INTO meeting_messages(meeting_id,message) VALUES(pg_temp.k(206),'Host joined');
+SELECT pg_temp.actor(22);
+SELECT ok((SELECT is_active FROM meetings WHERE id=pg_temp.k(206)),'enrolled learner can see the active HOD classroom');
+INSERT INTO meeting_participants(meeting_id,user_id) VALUES(pg_temp.k(206),pg_temp.k(22));
+INSERT INTO meeting_messages(meeting_id,message) VALUES(pg_temp.k(206),'Learner joined');
+SELECT is((SELECT count(*) FROM meeting_messages WHERE meeting_id=pg_temp.k(206)),2::bigint,'enrolled participant can read active HOD classroom chat');
+SELECT pg_temp.actor(21);
+SELECT is((SELECT count(*) FROM meeting_messages WHERE meeting_id=pg_temp.k(206)),2::bigint,'HOD host can read chat after joining');
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',true), set_config('request.jwt.claims','{}',true);
+DELETE FROM timetable_slots WHERE id=pg_temp.k(215);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(21);
+SELECT is((SELECT count(*) FROM faculty_subjects WHERE id=pg_temp.k(211)),1::bigint,'timetable revocation leaves the in-scope subject mapping readable');
+SELECT is((SELECT count(*) FROM meetings WHERE id=pg_temp.k(206)),0::bigint,'timetable revocation hides the active room from its HOD host');
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(207))','42501',NULL,'timetable revocation prevents another scheduled start');
+SELECT pg_temp.actor(22);
+SELECT is((SELECT count(*) FROM meetings WHERE id=pg_temp.k(206)),0::bigint,'host timetable revocation hides the active room from the learner');
+
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub','',true), set_config('request.jwt.claims','{}',true);
+INSERT INTO timetable_slots(id,institution_id,section_id,subject_id,faculty_id,day,period,semester)
+  VALUES (pg_temp.k(215),pg_temp.k(11),pg_temp.k(51),pg_temp.k(151),pg_temp.k(21),'Monday',2,1);
+UPDATE programs SET department_id=pg_temp.k(32) WHERE id=pg_temp.k(41);
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(21);
+SELECT is((SELECT count(*) FROM faculty_subjects WHERE id=pg_temp.k(211)),0::bigint,'moving the program hides the former HOD''s sectionless mapping');
+SELECT is((SELECT count(*) FROM meetings WHERE faculty_id=pg_temp.k(21)),0::bigint,'program move hides all former HOD rooms including the shared class');
+SELECT throws_ok($$INSERT INTO meetings(institution_id,subject_id,section_id,faculty_id,meeting_code,title)
+  VALUES (pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(21),'hod-moved','Moved department class')$$,
+  '42501',NULL,'stale matching duty cannot create a classroom after a program move');
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(207))','42501',NULL,'stale matching duty cannot start a reserved room after a program move');
+WITH ended AS (UPDATE meetings SET is_active=false WHERE id=pg_temp.k(206) RETURNING id)
+SELECT is((SELECT count(*) FROM ended),0::bigint,'the former HOD cannot end the classroom after a program move');
+SELECT is((SELECT count(*) FROM meeting_messages WHERE meeting_id=pg_temp.k(206)),0::bigint,'program move hides chat from the former HOD host');
+SELECT throws_ok($$INSERT INTO meeting_messages(meeting_id,message) VALUES(pg_temp.k(206),'Former host')$$,
+  '42501',NULL,'existing host participation cannot bypass current department scope for chat');
+SELECT pg_temp.actor(22);
+SELECT is((SELECT count(*) FROM meetings WHERE id=pg_temp.k(206)),0::bigint,'program move hides the active room from its still-enrolled learner');
+SELECT is((SELECT count(*) FROM meeting_participants WHERE meeting_id=pg_temp.k(206)),0::bigint,'program move hides learner participation');
+SELECT is((SELECT count(*) FROM meeting_messages WHERE meeting_id=pg_temp.k(206)),0::bigint,'program move hides chat from the enrolled learner');
+SELECT throws_ok($$INSERT INTO meeting_messages(meeting_id,message) VALUES(pg_temp.k(206),'Still enrolled')$$,
+  '42501',NULL,'existing learner participation cannot bypass host scope for chat');
+RESET ROLE;
+SELECT ok((SELECT is_active FROM meetings WHERE id=pg_temp.k(206)),'revocation leaves the stored active room intact');
+SELECT ok((SELECT NOT is_active AND started_at IS NULL FROM meetings WHERE id=pg_temp.k(207)),'denied former HOD start leaves the reserved room intact');
 SELECT * FROM finish();
 ROLLBACK;

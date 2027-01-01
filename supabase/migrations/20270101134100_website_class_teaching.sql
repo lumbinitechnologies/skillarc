@@ -12,6 +12,11 @@ AS $$
     JOIN public.programs p ON p.id=s.program_id AND p.institution_id=i.id
     JOIN public.faculty_subjects f ON f.faculty_id=actor.id AND f.subject_id=sub.id AND f.institution_id=i.id
     WHERE actor.id=p_actor AND actor.is_active AND actor.role IN ('FACULTY','HOD','PROGRAM_HEAD')
+      -- For a shared subject, the section still determines the department.
+      AND (actor.role<>'HOD' OR EXISTS (
+        SELECT FROM public.departments d
+        WHERE d.id=actor.department_id AND d.id=p.department_id AND d.institution_id=i.id
+      ))
       AND (f.section_id=s.id OR (f.section_id IS NULL AND EXISTS (
         SELECT FROM public.timetable_slots t
         WHERE t.institution_id=i.id AND t.subject_id=sub.id AND t.section_id=s.id AND t.faculty_id=actor.id
@@ -26,7 +31,6 @@ AS $$
   SELECT coalesce(cardinality(p_sections),0)>0 AND NOT EXISTS (
     SELECT FROM unnest(p_sections) destination(id)
     WHERE NOT skillarc_private.teaches_class(auth.uid(),p_subject,destination.id)
-      OR (public.current_user_role()='HOD' AND NOT skillarc_private.hod_section(destination.id))
   )
 $$;
 
