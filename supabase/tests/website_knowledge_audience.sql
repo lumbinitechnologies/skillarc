@@ -131,6 +131,43 @@ RESET ROLE;
 SELECT is((SELECT status FROM knowledge_documents WHERE id=pg_temp.k(30)),'archived','obsolete running job cannot republish');
 -- Restore the independent course fixture for the following role revocation checks.
 UPDATE knowledge_documents SET source_type='upload',source_id=NULL,subject_id=NULL,section_id=NULL,status='ready' WHERE id=pg_temp.k(30);
+INSERT INTO assignments(id,title,faculty_id,subject_id,section_ids,type)
+ VALUES(pg_temp.k(54),'Versioned material',pg_temp.k(10),pg_temp.k(7),ARRAY[pg_temp.k(5)],'Material');
+INSERT INTO knowledge_documents(id,organization_id,institution_id,subject_id,section_id,title,original_filename,
+ visibility,status,source_type,source_id,document_version,embedding_profile)
+ SELECT pg_temp.k(60+n),pg_temp.k(1),pg_temp.k(2),pg_temp.k(7),pg_temp.k(5),'Version '||n,'version.txt',
+  'institution','processing','assignment',pg_temp.k(54)::text||':'||pg_temp.k(5)::text,n,'test-profile'
+ FROM generate_series(1,4) n;
+INSERT INTO knowledge_chunks(document_id,document_version,organization_id,institution_id,subject_id,section_id,
+ visibility,chunk_index,content,embedding)
+ SELECT pg_temp.k(60+n),n,pg_temp.k(1),pg_temp.k(2),pg_temp.k(7),pg_temp.k(5),'institution',0,'version-'||n,pg_temp.vec()
+ FROM generate_series(1,4) n;
+INSERT INTO knowledge_ingestion_jobs(id,document_id,status,locked_by,lease_expires_at)
+ SELECT pg_temp.k(70+n),pg_temp.k(60+n),'running','publisher-'||n,clock_timestamp()+interval '3 minutes'
+ FROM generate_series(1,4) n;
+SET LOCAL ROLE service_role;
+SELECT is((public.finalize_knowledge_ingestion_job(pg_temp.k(71),'publisher-1')).status,'completed','older version publishes first');
+SELECT is((public.finish_knowledge_ingestion_job(pg_temp.k(72),'publisher-2','{"embedding_profile":"test-profile"}')).status,
+ 'completed','newer version replaces the ready version through the metadata-aware RPC');
+SELECT is(pg_temp.results(11,'STUDENT'),ARRAY['general','permitted','version-2'],'replacement excludes earlier archived chunks from search');
+SELECT is((public.finish_knowledge_ingestion_job(pg_temp.k(74),'publisher-4','{"embedding_profile":"test-profile"}')).status,
+ 'completed','newest version publishes before an older job finishes');
+SELECT is((public.finalize_knowledge_ingestion_job(pg_temp.k(73),'publisher-3')).status,'completed','late older job closes without publishing');
+SELECT is((SELECT array_agg(status ORDER BY document_version) FROM knowledge_documents
+ WHERE source_type='assignment' AND source_id=pg_temp.k(54)::text||':'||pg_temp.k(5)::text),
+ ARRAY['archived','archived','archived','ready'],'one ready assignment version with archive history');
+SELECT is(pg_temp.results(11,'STUDENT'),ARRAY['general','permitted','version-4'],'late older chunks stay out of search');
+SELECT is((SELECT count(*) FROM knowledge_chunks WHERE document_id IN
+ (pg_temp.k(61),pg_temp.k(62),pg_temp.k(63),pg_temp.k(64))),4::bigint,'all assignment chunks remain in history');
+SELECT throws_ok($$UPDATE knowledge_documents SET status='ready' WHERE id=pg_temp.k(63)$$,
+ '23505',NULL,'database rejects a second ready version for the same assignment target');
+RESET ROLE;
+SELECT set_config('request.jwt.claim.sub',pg_temp.k(11)::text,true);
+SET LOCAL ROLE authenticated;
+SELECT is((SELECT array_agg(content) FROM knowledge_chunks WHERE document_id IN
+ (pg_temp.k(61),pg_temp.k(62),pg_temp.k(63),pg_temp.k(64))),ARRAY['version-4'],'direct reads expose only the version still ready');
+RESET ROLE;
+UPDATE knowledge_documents SET status='archived' WHERE id=pg_temp.k(64);
 DELETE FROM parent_student_relations WHERE parent_id=pg_temp.k(12);
 SELECT is(pg_temp.results(12,'PARENT'),ARRAY['general'],'unlink immediately revokes course');
 DELETE FROM program_head_assignments WHERE head_id=pg_temp.k(13);
