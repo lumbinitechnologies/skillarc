@@ -42,7 +42,7 @@ export async function POST(request: NextRequest) {
         return forbidden()
       }
       const result = await importIdentities({
-        db: admin, institutionId: institution_id, organizationId: campus.organization_id,
+        db: admin, actorId: actor.id, institutionId: institution_id, organizationId: campus.organization_id,
         origin: resolveAppOrigin(request.headers),
       }, entity, rows)
       return NextResponse.json({ success: !result.failedRows, ...result })

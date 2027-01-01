@@ -301,3 +301,85 @@ test('shared-inactive-and-ended-session apply live account suspension to an exis
     }
   }
 });
+
+test('institution-admin-parent-access suspend and restore the same parent account and links', async ({ page, login, browser }) => {
+  const db = fixtures();
+  const parent = process.env.WEB_GUARDIAN;
+  const request = '/api/parents/' + parent;
+  const profile = () => rows(db.from('users').select('id,is_active,membership_revision').eq('id', parent).single());
+  const links = () => rows(db.from('parent_student_relations').select('id,student_id,relationship').eq('parent_id', parent).order('id'));
+  const original = await profile();
+  const relationships = await links();
+  expect(relationships.length).toBeGreaterThan(0);
+  const family = await browser.newPage();
+  try {
+    await signIn(family, 'guardian', '/dashboard/parent');
+    await expect(family).toHaveURL('/dashboard/parent');
+    await login('admin', '/dashboard/institution-admin/parents');
+    await page.getByPlaceholder('Search by name or email…').fill(sample('guardian'));
+    const suspend = page.getByRole('button', { name: /^Suspend access for / });
+    const restore = page.getByRole('button', { name: /^Restore access for / });
+    await expect(suspend).toHaveCount(1);
+    expect((await family.request.patch(request, { data: { active: false, revision: original.membership_revision } })).status()).toBe(403);
+    await suspend.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Suspend', exact: true }).click();
+    await expect(restore).toBeVisible();
+    const disabled = await profile();
+    expect(disabled).toEqual({ ...original, is_active: false, membership_revision: original.membership_revision + 1 });
+    expect(await links()).toEqual(relationships);
+    expect((await family.request.get('/api/auth/profile')).status()).toBe(403);
+    expect((await page.request.patch(request, { data: { active: true, revision: original.membership_revision } })).status()).toBe(409);
+    await restore.click();
+    await page.getByRole('dialog').getByRole('button', { name: 'Restore', exact: true }).click();
+    await expect(suspend).toBeVisible();
+    expect(await profile()).toEqual({ ...original, membership_revision: original.membership_revision + 2 });
+    expect(await links()).toEqual(relationships);
+    expect((await db.auth.admin.getUserById(parent)).data.user?.id).toBe(parent);
+    const events = await rows(db.from('audit_logs').select('action').eq('entity_id', parent)
+      .in('action', ['parent_access_suspended','parent_access_restored']));
+    expect(events.map(event => event.action).sort()).toEqual(['parent_access_restored','parent_access_suspended']);
+  } finally {
+    await rows(db.from('users').update({ is_active: original.is_active }).eq('id', parent));
+    await family.close();
+  }
+});
+
+test('campus-member-provisioning-retry recover the same staff identity after Auth acknowledgement is lost', async ({page,login}) => {
+  const db = fixtures();
+  const actor = (await users(sample('admin')))[0];
+  const email = sample('interrupted-lecturer');
+  const name = 'Synthetic interrupted lecturer';
+  await login('admin');
+
+  const descriptor = {
+    source:'import', role:'FACULTY', email, name, phone:null,
+    faculty:{department:null, employee:'REC-EMP', builder:true},
+    placement:null, guardian:null, child:null, relationship:null,
+  };
+  const reservation = await rows(db.rpc('provision_campus_identity', {
+    p_actor:actor.id, p_organization:org, p_institution:campus, p_details:descriptor,
+  }));
+  const created = await db.auth.admin.generateLink({
+    type:'invite', email, options:{data:{campus_reservation:reservation.binding}},
+  });
+  expect(created.error).toBe(null);
+  expect(await users(email)).toEqual([]);
+  expect(await sent(email)).toBe(0);
+
+  const entry = { name, email, role:'FACULTY', employee_id:'REC-EMP', is_timetable_builder:'yes' };
+  const conflicting = await upload(page,'faculty',[{...entry,employee_id:'OTHER-EMP'}]);
+  expect(await conflicting.json()).toMatchObject({createdCount:0,failedRows:1});
+  expect(await users(email)).toEqual([]);
+  const recovered = await upload(page,'faculty',[entry]);
+  expect(await recovered.json()).toMatchObject({createdCount:1,failedRows:0});
+  const [staff] = await users(email);
+  expect(staff.id).toBe(created.data.user.id);
+  expect(await rows(db.from('staff').select('employee_id').eq('id',staff.id))).toEqual([{employee_id:'REC-EMP'}]);
+  const grants = await rows(db.from('user_permissions').select('permissions!inner(name)').eq('user_id',staff.id).eq('permissions.name','timetable_builder'));
+  expect(grants).toHaveLength(1);
+  expect(await sent(email)).toBe(1);
+  const repeat = await upload(page,'faculty',[entry]);
+  expect(await repeat.json()).toMatchObject({createdCount:0,skippedCount:1,failedRows:0});
+  expect(await users(email)).toEqual([staff]);
+  expect(await sent(email)).toBe(1);
+});

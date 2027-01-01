@@ -20,12 +20,12 @@ export async function POST(req: Request) {
   if (body.role === "STUDENT" && !(await actorHasFeature(actor, "direct_onboarding"))) return forbidden()
   try {
     const result = await inviteUser({
-      email: body.email, role: body.role, institutionId: actor.institution_id,
+      actorId: actor.id, email: body.email, role: body.role, institutionId: actor.institution_id,
       organizationId: actor.organization_id, origin: resolveAppOrigin(req.headers), resend: true,
     })
     return NextResponse.json(result)
   } catch (error) {
     if (error instanceof InvitationConflict) return NextResponse.json({ error: error.message }, { status: 409 })
-    return NextResponse.json({ error: "Invitation could not be delivered. Check the account before retrying." }, { status: 503 })
+    return NextResponse.json({ error: "Check the member record. Retry the same invitation with the same administrator account." }, { status: 503 })
   }
 }

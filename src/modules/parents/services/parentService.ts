@@ -17,3 +17,15 @@ export async function createParent(_data: CreateParentInput): Promise<Parent> {
 export async function updateParent(_id: string, _data: UpdateParentInput): Promise<Parent | null> {
   return null
 }
+
+export async function updateParentAccess(parent: Pick<Parent, "id" | "membership_revision">, active: boolean) {
+  const response = await fetch(`/api/parents/${parent.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ active, revision: parent.membership_revision }),
+  })
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    throw new Error(typeof body?.error === "string" ? body.error : "Unable to confirm parent access. Reload and retry.")
+  }
+}

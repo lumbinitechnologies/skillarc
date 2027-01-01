@@ -85,8 +85,8 @@ export async function findInvitationProfile(params: Invitation) {
   return existing ?? null
 }
 
-// Keep the setup link entirely inside the delivery closure. Imports can finish
-// saving validated relationships before sending any invitation.
+// Admissions and resends must resolve an existing public profile by UUID.
+// A missing profile is never provisioned from this path.
 export async function prepareInvitation(params: Invitation) {
   const { role, institutionId, organizationId } = params
   const db = createSupabaseAdminClient()
@@ -95,23 +95,21 @@ export async function prepareInvitation(params: Invitation) {
     .eq("id", institutionId).eq("organization_id", organizationId).maybeSingle()
   if (!institution) throw new InvitationConflict()
   const existing = await findInvitationProfile(params)
-  if (existing && !params.resend) throw new InvitationConflict()
+  if (!existing || !params.resend) throw new InvitationConflict()
   if (params.restoreStudentId && existing?.id !== params.restoreStudentId) throw new InvitationConflict()
 
   const origin = params.origin ?? await getRequestAppOrigin()
-  if (existing) {
-    const lookup = await db.auth.admin.getUserById(existing.id)
-    if (lookup.error) {
-      // Admissions allocates the public profile and enrolment before the
-      // explicit portal invitation. Create Auth with that same UUID only.
-      if (lookup.error.status !== 404 || params.restoreStudentId !== existing.id || role !== "STUDENT") {
-        throw new InvitationConflict()
-      }
-      const provisioned = await db.auth.admin.createUser({ id: existing.id, email, email_confirm: false })
-      if (provisioned.error || provisioned.data.user?.id !== existing.id) throw new InvitationConflict()
-    } else if (lookup.data.user?.email?.toLowerCase() !== email) {
+  const lookup = await db.auth.admin.getUserById(existing.id)
+  if (lookup.error) {
+    // Admissions allocates the public profile and enrolment before the
+    // explicit portal invitation. Create Auth with that same UUID only.
+    if (lookup.error.status !== 404 || params.restoreStudentId !== existing.id || role !== "STUDENT") {
       throw new InvitationConflict()
     }
+    const provisioned = await db.auth.admin.createUser({ id: existing.id, email, email_confirm: false })
+    if (provisioned.error || provisioned.data.user?.id !== existing.id) throw new InvitationConflict()
+  } else if (lookup.data.user?.email?.toLowerCase() !== email) {
+    throw new InvitationConflict()
   }
   const redirect = new URL("/auth/callback", origin)
   if (params.restoreStudentId && params.portalSetupCode) {
@@ -119,36 +117,93 @@ export async function prepareInvitation(params: Invitation) {
   }
   const redirectTo = redirect.toString()
   const { data, error } = await db.auth.admin.generateLink({
-    type: existing ? "recovery" : "invite", email, options: { redirectTo },
+    type: "recovery", email, options: { redirectTo },
   })
   if (error || !data.user?.id || !data.properties?.action_link) throw new InvitationConflict()
   const userId = data.user.id
-  if (existing && userId !== existing.id) throw new InvitationConflict()
-  const actionLink = data.properties.action_link
+  if (userId !== existing.id) throw new InvitationConflict()
+  return delivery(userId, email, role, institution.name, data.properties.action_link)
+}
 
-  if (!existing) {
-    const { error: profileError } = await db.from("users").insert({
-      id: userId, email, role, institution_id: institutionId, organization_id: organizationId,
-      name: params.name?.trim() || email.split("@")[0], is_active: true,
-    })
-    if (profileError) throw new InvitationConflict()
-    if (role === "STUDENT") {
-      const { error: studentError } = await db.from("students")
-        .insert({ id: userId, institution_id: institutionId })
-      if (studentError) throw new Error("Student profile could not be completed. Review the account before retrying.")
-    }
-  }
+function delivery(userId: string, email: string, role: string, institutionName: string, actionLink: string) {
   return {
     userId,
     async deliver() {
-      const result = await sendInviteEmail({ to: email, role, institutionName: institution.name, actionLink })
+      const result = await sendInviteEmail({ to: email, role, institutionName, actionLink })
       if (!result.success) throw new Error("Account saved. Email delivery failed. Use Resend invite to try again.")
     },
   }
 }
 
-export async function inviteUser(params: Invitation) {
-  const invitation = await prepareInvitation(params)
+type Campus = { actorId: string; organizationId: string; institutionId: string; origin: string }
+type Contact = { name: string; email: string; phone: string | null }
+type NewMember = Contact & {
+  role: string
+  source: "import" | "create" | "invite" | "guardian"
+  placement?: Record<string, unknown> | null
+  faculty?: { department: string | null; employee: string; builder: boolean } | null
+  guardian?: Contact & { existing_id: string | null; relationship: string } | null
+  child?: string | null
+  relationship?: string | null
+  existing_id?: string | null
+}
+
+// A request can stop after either Auth call. Repeating it resolves only the
+// untouched Auth subjects marked by the original, exact campus reservation.
+export async function provisionCampusMember(ctx: Campus, details: NewMember) {
+  const db = createSupabaseAdminClient()
+  const args = {
+    p_actor: ctx.actorId, p_organization: ctx.organizationId,
+    p_institution: ctx.institutionId, p_details: details,
+  }
+  async function apply(complete?: { id: string; guardian_id: string | null }) {
+    const { data, error } = await db.rpc("provision_campus_identity", {
+      ...args, ...(complete && { p_complete: complete }),
+    })
+    if (error?.code === "23505" || error?.code === "42501" || error?.code === "23503") throw new InvitationConflict()
+    if (error || !data) throw new Error("Unable to complete this invitation. Retry with the same details.")
+    return data
+  }
+  const reserved = await apply()
+  if (details.existing_id) {
+    if (reserved.id !== details.existing_id) throw new InvitationConflict()
+    return { id: details.existing_id, linked: Boolean(reserved.linked), deliveries: [] }
+  }
+
+  async function prepare(email: string, role: string, binding: string, prior: string | null) {
+    if (!binding) throw new InvitationConflict()
+    const redirectTo = new URL("/auth/callback", ctx.origin).toString()
+    const { data, error } = await db.auth.admin.generateLink(prior
+      ? { type: "recovery", email, options: { redirectTo } }
+      : { type: "invite", email, options: { redirectTo, data: { campus_reservation: binding } } })
+    if (error || !data?.user?.id || !data.properties?.action_link) {
+      throw new Error("The invitation could not be confirmed. Retry with the same details.")
+    }
+    if (data.user.email?.toLowerCase() !== email || (prior && data.user.id !== prior)) throw new InvitationConflict()
+    return delivery(data.user.id, email, role, reserved.campus, data.properties.action_link)
+  }
+  const target = await prepare(details.email, details.role, reserved.binding, reserved.id)
+  const deliveries = [target]
+  let guardianId = details.guardian?.existing_id ?? null
+  if (details.guardian && !guardianId) {
+    const guardian = await prepare(details.guardian.email, "PARENT", reserved.guardian_binding, reserved.guardian_id)
+    guardianId = guardian.userId
+    deliveries.push(guardian)
+  }
+  // Do not expose any delivery closure until all application writes commit.
+  const result = await apply({ id: target.userId, guardian_id: guardianId })
+  if (result.id !== target.userId) throw new InvitationConflict()
+  return { id: target.userId, linked: Boolean(result.linked), deliveries }
+}
+
+export async function inviteUser(params: Invitation & Campus) {
+  const email = params.email.trim().toLowerCase()
+  const existing = await findInvitationProfile(params)
+  const invitation = existing
+    ? await prepareInvitation({ ...params, email })
+    : (await provisionCampusMember(params, {
+      source: "invite", role: params.role, email, name: email.split("@")[0], phone: null,
+    })).deliveries[0]
   await invitation.deliver()
   return { success: true, message: "Invitation sent successfully", userId: invitation.userId }
 }

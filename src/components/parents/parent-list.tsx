@@ -1,18 +1,18 @@
 "use client"
 
 import { motion, AnimatePresence } from "framer-motion"
-import { Trash2, Users, Mail, Phone, GraduationCap, ChevronDown, ChevronUp } from "lucide-react"
+import { UserCheck, UserX, Users, Mail, Phone, GraduationCap, ChevronDown, ChevronUp } from "lucide-react"
 import type { Parent } from "@/modules/parents"
 import { useState } from "react"
 
 interface ParentListProps {
   parents: Parent[]
   isLoading?: boolean
-  onDelete?: (parentId: string) => void
+  onChangeAccess?: (parent: Parent) => void
   onRefresh?: () => void
 }
 
-export function ParentList({ parents, isLoading = false, onDelete }: ParentListProps) {
+export function ParentList({ parents, isLoading = false, onChangeAccess }: ParentListProps) {
   const [expanded, setExpanded] = useState<string | null>(null)
 
   if (isLoading) {
@@ -54,6 +54,7 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
         {parents.map((parent, idx) => {
           const students = (parent).students ?? []
           const isExpanded = expanded === parent.id
+          const active = parent.is_active === true
           const initials = parent.name
             ?.split(" ")
             .map((n: string) => n[0])
@@ -81,6 +82,7 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
                   </div>
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-900 text-sm truncate">{parent.name}</p>
+                    {parent.is_active !== undefined && !active && <p className="text-xs text-slate-600">Access suspended</p>}
                     <p className="text-xs text-slate-400 md:hidden truncate">{parent.email}</p>
                   </div>
                 </div>
@@ -121,13 +123,15 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
 
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-1">
-                  <button
-                    onClick={() => onDelete?.(parent.id)}
-                    title="Remove parent"
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-300 hover:bg-red-50 hover:text-red-500 transition-all duration-150"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {onChangeAccess && parent.membership_revision !== undefined && (
+                    <button
+                      onClick={() => onChangeAccess(parent)}
+                      aria-label={`${active ? "Suspend" : "Restore"} access for ${parent.name}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-indigo-50 hover:text-indigo-700 transition-colors"
+                    >
+                      {active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
+                    </button>
+                  )}
                 </div>
               </div>
 

@@ -1,12 +1,11 @@
 import type { SupabaseClient } from "@supabase/supabase-js"
 import { z } from "zod"
-import { findInvitationProfile, InvitationConflict, prepareInvitation } from "@/lib/invite-user"
+import { findInvitationProfile, InvitationConflict, provisionCampusMember } from "@/lib/invite-user"
 import type { BulkImportRow } from "@/lib/bulk-import"
 import { findCatalogLink, RowError } from "./catalog-import"
 
 export type IdentityKind = "students" | "faculty" | "parents"
-type Campus = { db: SupabaseClient; institutionId: string; organizationId: string; origin: string }
-type Delivery = Awaited<ReturnType<typeof prepareInvitation>>
+type Campus = { actorId: string; db: SupabaseClient; institutionId: string; organizationId: string; origin: string }
 type Row = Record<string, unknown>
 const text = (v: unknown) => typeof v === "string" || typeof v === "number" ? String(v).trim() : ""
 const literal = (value: string) => value.replace(/[\\%_]/g, "\\$&")
@@ -89,20 +88,7 @@ async function findChild(ctx: Campus, row: Row) {
   return profile.id as string
 }
 
-async function linkChild(ctx: Campus, parent: string, child: string, relationship: string) {
-  const table = ctx.db.from("parent_student_relations")
-  const { data, error } = await table.select("id,relationship")
-    .eq("parent_id", parent).eq("student_id", child).limit(1)
-  if (error) throw error
-  if (data.length) {
-    if (data[0].relationship !== relationship) throw new RowError("An existing link has a different relationship.")
-    return false
-  }
-  await table.insert({ parent_id: parent, student_id: child, relationship }).throwOnError()
-  return true
-}
-
-export async function validateGuardian(ctx: Campus, row: Row, studentEmail: string) {
+async function guardianDetails(ctx: Campus, row: Row, studentEmail: string) {
   const name = text(row.parent_name ?? row.parentName)
   const email = text(row.parent_email ?? row.parentEmail)
   const phone = text(row.parent_phone ?? row.parentPhone)
@@ -112,11 +98,15 @@ export async function validateGuardian(ctx: Campus, row: Row, studentEmail: stri
   if (guardian.email === studentEmail.toLowerCase()) throw new RowError("Guardian and student must be different people.")
   const relationship = relationshipOf(row.parent_relationship ?? row.parentRelationship)
   const existing = await findInvitationProfile(guardian)
+  return { name, email: guardian.email, phone: phone || null, relationship, existing_id: existing?.id ?? null }
+}
+
+export async function validateGuardian(ctx: Campus, row: Row, studentEmail: string) {
+  const guardian = await guardianDetails(ctx, row, studentEmail)
+  if (!guardian) return null
   return async (child: string) => {
-    const invite = existing ? null : await prepareInvitation(guardian)
-    if (invite && phone) await ctx.db.from("users").update({ phone }).eq("id", invite.userId).throwOnError()
-    const linked = await linkChild(ctx, existing?.id ?? invite?.userId, child, relationship)
-    return { invite, linked }
+    const result = await provisionCampusMember(ctx, { ...guardian, child, source: "guardian", role: "PARENT" })
+    return { invite: result.deliveries[0], linked: result.linked }
   }
 }
 
@@ -135,17 +125,6 @@ async function facultyDetails(ctx: Campus, row: Row, existingId?: string) {
   return { department, employee, builder: ["yes", "true", "1"].includes(builder) }
 }
 
-async function saveStaff(ctx: Campus, id: string, details: Awaited<ReturnType<typeof facultyDetails>>) {
-  if (details.employee) await ctx.db.from("staff").insert({
-    id, institution_id: ctx.institutionId, employee_id: details.employee,
-  }).throwOnError()
-  if (details.builder) {
-    const { data } = await ctx.db.from("permissions").upsert({ name: "timetable_builder" }, { onConflict: "name" })
-      .select("id").single().throwOnError()
-    await ctx.db.from("user_permissions").insert({ user_id: id, permission_id: data.id }).throwOnError()
-  }
-}
-
 export async function saveIdentity(ctx: Campus, entity: IdentityKind, row: Row, importing = false) {
   const name = text(row.name)
   if (!name) throw new RowError("Name is required.")
@@ -159,7 +138,7 @@ export async function saveIdentity(ctx: Campus, entity: IdentityKind, row: Row, 
   const existing = await findInvitationProfile(profile)
   if (existing && !importing && entity !== "parents") throw new InvitationConflict()
   const placement = entity === "students" ? await studentPlacement(ctx, row, existing?.id) : null
-  const guardian = placement && await validateGuardian(ctx, row, email)
+  const guardian = placement && await guardianDetails(ctx, row, email)
   const faculty = entity === "faculty" ? await facultyDetails(ctx, row, existing?.id) : null
   const child = entity === "parents" ? await findChild(ctx, row) : null
   const relationship = child && relationshipOf(row.relationship)
@@ -176,30 +155,22 @@ export async function saveIdentity(ctx: Campus, entity: IdentityKind, row: Row, 
         throw new RowError("This student's placement differs. Review the student record.")
       }
     }
-    const changed = child && relationship && await linkChild(ctx, existing.id, child, relationship)
-    return { status: changed ? "updated" : "skipped", id: existing.id } as const
+    if (child && relationship) {
+      const result = await provisionCampusMember(ctx, {
+        source: "import", existing_id: existing.id, name, email, role, phone: null, child, relationship,
+      })
+      return { status: result.linked ? "updated" : "skipped", id: existing.id } as const
+    }
+    return { status: "skipped", id: existing.id } as const
   }
 
-  const invite = await prepareInvitation(profile)
-  const id = invite.userId
-  const deliveries: Delivery[] = [invite]
-  const phone = text(row.phone)
-  if (phone || faculty?.department) await ctx.db.from("users")
-    .update({ phone: phone || null, ...(faculty && { department_id: faculty.department }) })
-    .eq("institution_id", ctx.institutionId).eq("id", id).select("id").single().throwOnError()
-  if (placement) {
-    await ctx.db.from("students").update(placement).eq("id", id)
-      .eq("institution_id", ctx.institutionId).select("id").single().throwOnError()
-    if (guardian) {
-      const result = await guardian(id)
-      if (result.invite) deliveries.push(result.invite)
-    }
-  }
-  if (faculty) await saveStaff(ctx, id, faculty)
-  if (child && relationship) await linkChild(ctx, id, child, relationship)
+  const { id, deliveries } = await provisionCampusMember(ctx, {
+    source: importing ? "import" : "create", name, email, role, phone: text(row.phone) || null,
+    placement, guardian, faculty, child, relationship,
+  })
   const sent = await Promise.allSettled(deliveries.map(delivery => delivery.deliver()))
   if (sent.some(result => result.status === "rejected")) {
-    throw new RowError("Record saved. Check delivery and resend any missing invitations from the member record.")
+    throw new RowError("Record saved. Check delivery. Anyone missing an invitation can request a password reset.")
   }
   return { status: "created", id } as const
 }
@@ -214,7 +185,7 @@ export async function importIdentities(ctx: Campus, entity: IdentityKind, rows: 
       else result.skippedCount++
     } catch (error) {
       const message = error instanceof RowError || error instanceof InvitationConflict
-        ? error.message : "Unable to complete this row. Review the member record before retrying."
+        ? error.message : "Check the member record. If it is missing, retry the same row with the same administrator account."
       result.failedRows++
       result.warnings.push("Row " + (index + 2) + " — " + message)
     }

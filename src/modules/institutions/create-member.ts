@@ -21,7 +21,7 @@ export async function createMember(request: Request, kind: IdentityKind) {
       (row.organization_id && row.organization_id !== actor.organization_id)) return forbidden()
   if (row.password) return NextResponse.json({ error: "Members set their password through the invitation." }, { status: 400 })
   try {
-    const ctx = { db: createSupabaseAdminClient(), institutionId: actor.institution_id,
+    const ctx = { db: createSupabaseAdminClient(), actorId: actor.id, institutionId: actor.institution_id,
       organizationId: actor.organization_id, origin: resolveAppOrigin(request.headers) }
     const { id } = await saveIdentity(ctx, kind, {
       ...row, admission_year: row.admission_year || new Date().getFullYear(),
@@ -44,6 +44,6 @@ export async function createMember(request: Request, kind: IdentityKind) {
   } catch (error) {
     if (error instanceof InvitationConflict) return NextResponse.json({ error: error.message }, { status: 409 })
     if (error instanceof RowError) return NextResponse.json({ error: error.message }, { status: 400 })
-    return NextResponse.json({ error: "Unable to complete this request. Review the member record before retrying." }, { status: 503 })
+    return NextResponse.json({ error: "Check the member record. If it is missing, retry with the same account and details." }, { status: 503 })
   }
 }

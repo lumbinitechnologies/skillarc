@@ -5,6 +5,8 @@ export type Parent = {
   phone?: string | null
   institution_id?: string | null
   organization_id?: string | null
+  is_active?: boolean | null
+  membership_revision?: number
   students?: Array<{
     id: string
     name: string

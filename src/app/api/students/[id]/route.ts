@@ -44,7 +44,7 @@ export async function PUT(
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       return NextResponse.json({ error: "Invalid details" }, { status: 400 })
     }
-    const ctx = { db: admin, institutionId: student.institution_id, organizationId: student.organization_id,
+    const ctx = { db: admin, actorId: auth.actor.id, institutionId: student.institution_id, organizationId: student.organization_id,
       origin: resolveAppOrigin(request.headers) }
     if (body.name !== undefined && (typeof body.name !== "string" || !body.name.trim())) {
       throw new RowError("Enter a name.")

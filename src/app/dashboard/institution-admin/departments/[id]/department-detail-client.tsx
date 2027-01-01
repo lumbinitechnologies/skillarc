@@ -31,6 +31,7 @@ import { SectionsList } from "@/components/sections/sections-list"
 import { FacultyList } from "@/components/faculty/faculty-list"
 import { StudentList } from "@/components/students/student-list"
 import { ParentList } from "@/components/parents/parent-list"
+import { updateParentAccess } from "@/modules/parents"
 import { SubjectsList } from "@/components/subjects/subjects-list"
 
 // Import Dialogs & Modules
@@ -133,10 +134,11 @@ export function DepartmentDetailClient({
   const [importEntity, setImportEntity] = useState<"students" | "faculty" | "parents" | "subjects">("students")
 
   const [isLoading, setIsLoading] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "parent" | "subject"; revision?: number } | null>(null)
+  const [parentAccessTarget, setParentAccessTarget] = useState<Parent | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "subject"; revision?: number } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
 
-  const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "parent" | "subject") => {
+  const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "subject") => {
     setDeleteTarget({ id, type, revision: type === "faculty" ? faculty.find((f) => f.id === id)?.membership_revision : undefined })
     setDeleteOpen(true)
   }
@@ -150,7 +152,6 @@ export function DepartmentDetailClient({
     if (type === "program") await handleDeleteProgram(id)
     else if (type === "section") await handleDeleteSection(id)
     else if (type === "faculty") await handleDeleteFaculty(id, deleteTarget.revision)
-    else if (type === "parent") await handleDeleteParent(id)
     else if (type === "subject") await handleDeleteSubject(id)
   }
 
@@ -172,11 +173,6 @@ export function DepartmentDetailClient({
         return {
           title: `Suspend ${faculty.find((f) => f.id === deleteTarget.id)?.name ?? "Faculty Member"}?`,
           desc: "This suspends access and retains teaching records and timetable assignments. Program Head oversight assignments are revoked and must be assigned again if access is restored. Review teaching coverage separately."
-        }
-      case "parent":
-        return {
-          title: "Delete Parent Account",
-          desc: "Are you sure you want to delete this parent account? The student link relations will be unlinked."
         }
       case "subject":
         return {
@@ -566,17 +562,19 @@ export function DepartmentDetailClient({
     }
   }
 
-  const handleDeleteParent = async (parentId: string) => {
+  const handleParentAccess = async () => {
+    if (!parentAccessTarget) return
+    const active = parentAccessTarget.is_active !== true
     setIsLoading(true)
     try {
-      const res = await fetch(`/api/parents/${parentId}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete parent")
+      await updateParentAccess(parentAccessTarget, active)
       await loadParents()
-      toast({ title: "Success", description: "Parent removed" })
+      setParentAccessTarget(null)
+      toast({ title: active ? "Parent access restored" : "Parent access suspended" })
     } catch (error) {
       toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete parent",
+        title: "Could not update parent access",
+        description: error instanceof Error ? error.message : "Reload the parent record and retry.",
         variant: "destructive",
       })
     } finally {
@@ -1093,7 +1091,7 @@ export function DepartmentDetailClient({
               <ParentList
                 parents={parents}
                 isLoading={isLoading}
-                onDelete={(id) => triggerDelete(id, "parent")}
+                onChangeAccess={setParentAccessTarget}
               />
             </Card>
           </div>
@@ -1185,6 +1183,19 @@ export function DepartmentDetailClient({
         open={isStudentDrawerOpen}
         student={selectedStudent}
         onClose={() => setIsStudentDrawerOpen(false)}
+      />
+
+      <DeleteConfirmDialog
+        open={parentAccessTarget !== null}
+        onOpenChange={(open) => { if (!open) setParentAccessTarget(null) }}
+        onConfirm={handleParentAccess}
+        title={parentAccessTarget?.is_active === true ? "Suspend parent access?" : "Restore parent access?"}
+        description={parentAccessTarget?.is_active === true
+          ? "This blocks the parent’s portal access and keeps the student links for review."
+          : "The parent will regain access to students who are still linked. Review those links before restoring access."}
+        confirmLabel={parentAccessTarget?.is_active === true ? "Suspend" : "Restore"}
+        loadingLabel="Saving…"
+        loading={isLoading}
       />
 
       <DeleteConfirmDialog
