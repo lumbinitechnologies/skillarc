@@ -10,7 +10,6 @@ import { normalizePrivateStoragePath, type PrivateStorageBucket } from "@/lib/pr
 import {
   canReadAssignmentFile as canReadAssignmentFileForActor,
   facultyHasAssignmentSectionAccess,
-  studentHasAssignmentAccess,
 } from "@/lib/private-storage-access"
 
 const PRIVATE_BUCKETS = new Set<PrivateStorageBucket>(["assignments", "resumes"])
@@ -48,116 +47,15 @@ async function resolveStudentAssignmentSections(
   assignment: AssignmentFileRow,
 ): Promise<string[] | null> {
   if (!assignment.subject_id) return null
-  const [{ data: student, error: studentError }, { data: studentUser, error: userError }] = await Promise.all([
-    admin.from("students")
-      .select("institution_id,program_id,section_id")
-      .eq("id", studentId)
-      .maybeSingle(),
-    admin.from("users")
-      .select("role,is_active")
-      .eq("id", studentId)
-      .maybeSingle(),
-  ])
-  if (studentError) throw studentError
-  if (userError) throw userError
-  if (!student || student.institution_id !== institutionId || studentUser?.role !== "STUDENT" || studentUser.is_active !== true) return null
-
-  const today = new Date().toISOString().slice(0, 10)
-  const { data: enrolments, error: enrolmentError } = await admin
-    .from("enrolments")
-    .select("id,status,started_at,ended_at,section_id")
-    .eq("student_id", studentId)
-    .eq("institution_id", institutionId)
-  if (enrolmentError) throw enrolmentError
-
-  if ((enrolments?.length ?? 0) > 0) {
-    const enrolmentIds = (enrolments ?? []).map((enrolment) => enrolment.id)
-    const { data: units, error: unitError } = enrolmentIds.length > 0 ? await admin
-      .from("enrolment_units")
-      .select("enrolment_id,subject_id,status,planned_start,planned_end")
-      .in("enrolment_id", enrolmentIds)
-      .eq("subject_id", assignment.subject_id)
-      : { data: [], error: null }
-    if (unitError) throw unitError
-    const unitRows = units ?? []
-    const allowed = studentHasAssignmentAccess({
-      studentInstitutionId: student.institution_id,
-      assignmentInstitutionId: institutionId,
-      studentSectionId: student.section_id,
-      hasSectionCourseRelationship: false,
-      assignmentSectionIds: assignment.section_ids,
-      subjectId: assignment.subject_id,
-      today,
-      enrolments: enrolments ?? [],
-      units: unitRows,
-    })
-    if (!allowed) return null
-
-    const activeEnrolments = (enrolments ?? []).filter((enrolment) =>
-      ["ENROLLED", "ACTIVE"].includes(enrolment.status) &&
-      enrolment.started_at <= today && (!enrolment.ended_at || enrolment.ended_at >= today) &&
-      (!assignment.section_ids?.length || Boolean(enrolment.section_id && assignment.section_ids.includes(enrolment.section_id))) &&
-      unitRows.some((unit) => unit.enrolment_id === enrolment.id && unit.subject_id === assignment.subject_id &&
-        unit.status === "ACTIVE" && unit.planned_start <= today && unit.planned_end >= today)
-    )
-    const sectionIds = [...new Set(activeEnrolments.map((enrolment) => enrolment.section_id).filter((id): id is string => Boolean(id)))]
-    if (sectionIds.length === 0) return []
-    const { data: validSections, error: sectionError } = await admin
-      .from("sections")
-      .select("id")
-      .in("id", sectionIds)
-      .eq("institution_id", institutionId)
-    if (sectionError) throw sectionError
-    return (validSections ?? []).map((section) => section.id)
-  }
-
-  if (!student.section_id) return null
-  const { data: section, error: sectionError } = await admin
-    .from("sections")
-    .select("institution_id,program_id")
-    .eq("id", student.section_id)
-    .maybeSingle()
-  if (sectionError) throw sectionError
-  if (!section || section.institution_id !== student.institution_id ||
-    (student.program_id && section.program_id !== student.program_id)) return null
-
-  const [facultyRelationship, timetableRelationship, assignmentRelationship] = await Promise.all([
-    admin.from("faculty_subjects")
-      .select("id")
-      .eq("subject_id", assignment.subject_id)
-      .eq("institution_id", institutionId)
-      .eq("section_id", student.section_id)
-      .limit(1),
-    admin.from("timetable_slots")
-      .select("id")
-      .eq("subject_id", assignment.subject_id)
-      .eq("institution_id", institutionId)
-      .eq("section_id", student.section_id)
-      .limit(1),
-    admin.from("assignments")
-      .select("id")
-      .eq("subject_id", assignment.subject_id)
-      .contains("section_ids", [student.section_id])
-      .limit(1),
-  ])
-  for (const result of [facultyRelationship, timetableRelationship, assignmentRelationship]) {
-    if (result.error) throw result.error
-  }
-  const hasSectionCourseRelationship = Boolean(
-    facultyRelationship.data?.length || timetableRelationship.data?.length || assignmentRelationship.data?.length,
-  )
-  const allowed = studentHasAssignmentAccess({
-    studentInstitutionId: student.institution_id,
-    assignmentInstitutionId: institutionId,
-    studentSectionId: student.section_id,
-    hasSectionCourseRelationship,
-    assignmentSectionIds: assignment.section_ids,
-    subjectId: assignment.subject_id,
-    today,
-    enrolments: [],
-    units: [],
+  const { data, error } = await admin.rpc("private_file_student_sections", {
+    p_student: studentId,
+    p_institution: institutionId,
+    p_subject: assignment.subject_id,
+    p_sections: assignment.section_ids,
   })
-  return allowed ? [student.section_id] : null
+  if (error) throw error
+  const sections = (data ?? []).map((row: { section_id: string }) => row.section_id)
+  return sections.length ? sections : null
 }
 
 async function canReadAssignmentFile(

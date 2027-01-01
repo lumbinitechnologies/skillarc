@@ -168,40 +168,56 @@ export async function submitApplication(
 ) {
   const db = createSupabaseAdminClient()
   const id = randomUUID()
-  const bucket = db.storage.from(applicationBucket)
-  const uploaded: string[] = []
+  if (!files.length) {
+    const result = await db.rpc("submit_public_application", {
+      p_application: { ...draft, id, application_data: { documents: [] } }, p_files: [],
+    })
+    if (result.error) throw result.error
+    return result.data
+  }
+  const bucket = await privateBucket()
+  const hash = secretHash(randomBytes(32).toString("base64url"))
+  const slotFiles: SlotFile[] = files.map(file => ({
+    name: file.name, label: file.label, type: file.type, size: file.bytes.length,
+    path: `${draft.institution_id}/applications/${id}/${randomUUID()}.${file.name.split(".").pop()?.toLowerCase()}`,
+  }))
+  const allocation = await db.rpc("create_applicant_upload_slot", { p_id: id, p_campus: draft.institution_id, p_hash: hash, p_files: slotFiles })
+  if (allocation.error || !allocation.data) throw new Error("Upload capacity unavailable")
   const records = []
   const documents = []
-  if (files.length) {
-    const { data } = await db.storage.getBucket(applicationBucket)
-    if (!data || data.public) throw new Error("Private application storage unavailable")
-  }
+  let finishing = false
   try {
-    for (const file of files) {
-      const extension = file.name.split(".").pop()?.toLowerCase()
-      const path = draft.institution_id + "/applications/" + id + "/" + randomUUID() + "." + extension
+    for (const [index, file] of files.entries()) {
+      const path = slotFiles[index].path
       const { error } = await bucket.upload(path, file.bytes, { contentType: file.type, upsert: false })
       if (error) throw new Error("Private document upload failed")
-      uploaded.push(path)
       records.push({ document_name: file.label + " (" + file.name + ")", file_url: path })
       documents.push({ name: file.label, file_name: file.name, size: file.bytes.length, sha256: file.checksum })
     }
-    const result = await db.rpc("submit_public_application", {
-      p_application: { ...draft, id, application_data: { documents } },
-      p_files: records,
+    // No signed grants exist for this server-side upload. Cleanup waits ten
+    // minutes after this timestamp and locks the same slot as finalization.
+    const ready = await db.from("applicant_upload_slots").update({ state: "ready", ready_expires_at: new Date(Date.now() + 60 * 60 * 1000).toISOString(), grant_expires_at: new Date().toISOString() })
+      .eq("id", id).eq("secret_hash", hash).eq("state", "signing").select("id").maybeSingle()
+    if (ready.error || !ready.data) throw new Error("Upload unavailable")
+    finishing = true
+    const result = await db.rpc("finish_applicant_upload_slot", {
+      p_id: id, p_hash: hash, p_application: { ...draft, id, application_data: { documents } }, p_files: records,
     })
     if (result.error) throw result.error
     return result.data
   } catch (error) {
-    // A network interruption can hide a successful commit. Never discard a
-    // document if the corresponding application might have been committed.
-    if (uploaded.length) {
-      const check = await db.from("admissions_applications").select("id").eq("id", id).maybeSingle()
-      if (!check.error && !check.data) {
-        const cleanup = await bucket.remove(uploaded)
-        if (cleanup.error) console.error("Application upload requires reconciliation")
-      }
+    if (!finishing) {
+      // No finalization was sent. Make this slot eligible for fenced cleanup;
+      // if this update is uncertain, the signing/ready expiry still recovers it.
+      try {
+        await db.from("applicant_upload_slots").update({ state: "cancelled", grant_expires_at: new Date(Date.now() - 11 * 60 * 1000).toISOString() })
+          .eq("id", id).eq("secret_hash", hash).in("state", ["signing", "ready"])
+        await cleanupApplicationSlots()
+      } catch { console.error("Application upload requires reconciliation") }
     }
+    // Once finish has been sent, even an error can hide an in-flight commit.
+    // The durable cleanup claim waits for the transaction's row lock and can
+    // only remove objects if the slot did not become committed.
     throw error
   }
 }
