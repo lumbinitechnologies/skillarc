@@ -16,116 +16,15 @@ export async function PUT(
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
-    const supabase = createSupabaseAdminClient()
-
-    // Verify faculty belongs to the same institution
-    const { data: existingFaculty } = await supabase
-      .from("users")
-      .select("id, institution_id")
-      .eq("id", id)
-      .eq("institution_id", profile.institution_id)
-      .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
-      .maybeSingle()
-
-    if (!existingFaculty || existingFaculty.institution_id !== profile.institution_id) {
-      return NextResponse.json({ error: "Faculty member not found or access denied" }, { status: 404 })
-    }
-
     const body = await request.json()
-    const { name, department_id, role, is_timetable_builder, phone, employee_id } = body
-
-    if (department_id) {
-      const { data: campusDepartment } = await supabase.from("departments").select("id")
-        .eq("id", department_id).eq("institution_id", profile.institution_id).maybeSingle()
-      if (!campusDepartment) return NextResponse.json({ error: "Unknown department" }, { status: 400 })
-    }
-    if (role && ![ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD].includes(role)) {
-      return NextResponse.json({ error: "Unsupported staff role" }, { status: 400 })
-    }
-    const updateData: Record<string, unknown> = {}
-    if (name) updateData.name = name
-    if (role && [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD].includes(role)) {
-      updateData.role = role
-    }
-    if (department_id !== undefined) {
-      updateData.department_id = department_id || null
-    }
-    if (phone !== undefined) {
-      updateData.phone = phone || null
-    }
-
-    const { data: faculty, error } = await supabase
-      .from("users")
-      .update(updateData)
-      .eq("id", id)
-      .eq("institution_id", profile.institution_id)
-      .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
-      .select(`
-        *,
-        department:department_id(
-          id,
-          name
-        )
-      `)
-      .single()
-
-    if (error) {
-      console.error("Faculty update error:", error)
-      return NextResponse.json({ error: error.message || "Failed to update faculty" }, { status: 400 })
-    }
-
-    // Save employee_id to staff table if provided
-    if (employee_id !== undefined && faculty?.id) {
-      const trimmed = String(employee_id || "").trim()
-      if (trimmed) {
-        await supabase.from("staff").upsert({
-          id: faculty.id,
-          institution_id: existingFaculty.institution_id,
-          employee_id: trimmed,
-        }, { onConflict: "id" })
-      } else {
-        await supabase.from("staff").update({
-          employee_id: null,
-        }).eq("id", faculty.id)
-      }
-    }
-
-    // Handle Timetable Builder permission
-    if (is_timetable_builder !== undefined) {
-      let { data: perm } = await supabase
-        .from("permissions")
-        .select("id")
-        .eq("name", "timetable_builder")
-        .maybeSingle()
-
-      if (!perm) {
-        const { data: newPerm } = await supabase
-          .from("permissions")
-          .insert({ name: "timetable_builder" })
-          .select("id")
-          .single()
-        perm = newPerm
-      }
-
-      if (perm?.id) {
-        if (is_timetable_builder) {
-          await supabase
-            .from("user_permissions")
-            .upsert({ user_id: id, permission_id: perm.id })
-        } else {
-          await supabase
-            .from("user_permissions")
-            .delete()
-            .eq("user_id", id)
-            .eq("permission_id", perm.id)
-        }
-      }
-    }
-
-    return NextResponse.json({
-      ...faculty,
-      employee_id: employee_id !== undefined ? (String(employee_id || "").trim() || null) : undefined,
+    const { data: faculty, error } = await createSupabaseAdminClient().rpc("update_staff_profile", {
+      p_actor: profile.id, p_target: id, p_changes: body,
     })
+    if (error?.code === "42501") return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    if (error?.code === "P0002") return NextResponse.json({ error: "Faculty member not found or access denied" }, { status: 404 })
+    if (error) return NextResponse.json({ error: error.message || "Failed to update faculty" }, { status: 400 })
+    return NextResponse.json(faculty)
+
   } catch (error) {
     console.error("Faculty update error:", error)
     return NextResponse.json(

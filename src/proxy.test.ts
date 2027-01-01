@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import { NextRequest } from "next/server"
 import { previewCookie } from "@/modules/administration/preview"
-import { proxy } from "./proxy"
+import { isStudentPortalSetup, proxy } from "./proxy"
 
 test("mobile routes reach Bearer-authenticated handlers without web cookies", async () => {
   for (const pathname of ["/api/mobile/v1", "/api/mobile/v1/me"]) {
@@ -63,4 +63,18 @@ test("only the existing knowledge worker methods reach their bearer-token handle
   assert.equal((await proxy(new NextRequest(url, { method: "PUT" }))).status, 401)
   const preview = new NextRequest(url, { headers: { cookie: `${previewCookie}=synthetic` } })
   assert.equal((await proxy(preview)).status, 403)
+})
+
+// The handler still verifies the session and current single-use invitation proof.
+test("only the exact setup POST receives the profile-lookup exception", async () => {
+  assert.equal(isStudentPortalSetup("POST", "/api/students/portal-setup"), true)
+  for (const [method, path] of [["GET", "/api/students/portal-setup"], ["POST", "/api/students/portal-setup/other"], ["POST", "/api/students"]]) {
+    assert.equal(isStudentPortalSetup(method, path), false)
+  }
+  const unauthenticated = await proxy(new NextRequest("https://example.test/api/students/portal-setup", { method: "POST" }))
+  assert.equal(unauthenticated.status, 401)
+  const preview = await proxy(new NextRequest("https://example.test/api/students/portal-setup", {
+    method: "POST", headers: { cookie: `${previewCookie}=synthetic` },
+  }))
+  assert.notEqual(preview.headers.get("x-middleware-next"), "1")
 })

@@ -407,6 +407,32 @@ test('admissions-new-portal create one matching Auth identity for a new enrolmen
     expect((await change(page, 'invite')).ok()).toBe(true);
     expect(await state()).toMatchObject({ status: 'INVITED', auth_user_id: learner });
     expect(await placement()).toEqual(initial);
+    // The first invitation's consumed proof and the existing session must not
+    // reactivate the account while a new invitation is pending.
+    const oldLink = new URL(setup[0].text.trim().split(/\s+/).at(-1));
+    const oldRedirect = new URL(oldLink.searchParams.get('redirect_to'));
+    const oldCode = oldRedirect.searchParams.get('portal_setup');
+    expect(oldCode).toBeTruthy();
+    expect((await tab.request.post('/api/students/portal-setup', { data: { code: oldCode } })).status()).toBe(400);
+    expect((await tab.request.get('/api/students')).status()).toBe(403);
+    expect(await state()).toMatchObject({ status: 'INVITED' });
+    expect((await rows(db.from('users').select('is_active').eq('id', learner).single())).is_active).toBe(false);
+    const resent = (await messages(app.email)).filter(mail => mail.subject.startsWith('Invitation:'));
+    expect(resent).toHaveLength(2);
+    await followSetup(tab, resent[1], 'recovery');
+    expect(await state()).toMatchObject({ status: 'ACTIVE', auth_user_id: learner });
+    expect((await rows(db.from('users').select('is_active').eq('id', learner).single())).is_active).toBe(true);
+    await tab.getByPlaceholder('Enter a new password', { exact: true }).fill(process.env.WEB_TEST_PASSWORD);
+    await tab.getByPlaceholder('Re-enter your new password').fill(process.env.WEB_TEST_PASSWORD);
+    await tab.getByRole('button', { name: 'Update password' }).click();
+    await expect(tab.getByRole('alert').filter({ hasText: /new password should be different from the old password/i })).toBeVisible();
+    const replacementPassword = `${process.env.WEB_TEST_PASSWORD}-reinvited`;
+    await tab.getByPlaceholder('Enter a new password', { exact: true }).fill(replacementPassword);
+    await tab.getByPlaceholder('Re-enter your new password').fill(replacementPassword);
+    await tab.getByRole('button', { name: 'Update password' }).click();
+    await expect(tab).toHaveURL('/dashboard/student');
+    await tab.goto('/dashboard/student/subjects/' + subject);
+    await expect(tab.getByText(/Data structures and practical problem solving/).first()).toBeVisible();
     const receipts = await rows(db.from('audit_logs').select('action').eq('entity_id',learner));
     expect(receipts.map(row => row.action)).toEqual(expect.arrayContaining([
       'STUDENT_PORTAL_INVITED', 'STUDENT_PORTAL_ACTIVATED', 'STUDENT_PORTAL_DEACTIVATED', 'STUDENT_PORTAL_INVITE_RESENT',

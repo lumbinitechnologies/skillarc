@@ -12,6 +12,10 @@ function cleanIdentityHeaders(request: NextRequest) {
   return forwardedHeaders
 }
 
+export function isStudentPortalSetup(method: string, pathname: string) {
+  return method === "POST" && pathname === "/api/students/portal-setup"
+}
+
 export async function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl
   if (isPrelaunchEnabled()) {
@@ -130,6 +134,14 @@ export async function proxy(request: NextRequest) {
   const {
     data: { user },
   } = await measureServer("proxy.auth.get-user", () => supabase.auth.getUser())
+
+  // Inactive students cannot necessarily read their profile through RLS. The
+  // setup handler independently verifies this session, the student identity,
+  // and the current single-use invitation proof before enabling the account.
+  if (isStudentPortalSetup(request.method, pathname)) {
+    if (preview) return previewDenied()
+    return user ? response : NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  }
 
   // A still-valid Auth cookie is not proof of a current campus account.
   // Evaluate the actual signed-in user before any impersonated view or
