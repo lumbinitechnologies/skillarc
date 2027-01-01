@@ -111,6 +111,66 @@ test('faculty-video-classroom assigned faculty starts and ends an isolated lectu
   await rows(rooms().delete().eq('title', title));
 });
 
+test('faculty-scheduled-classroom campus scheduling and host start preserve one room', async ({ page, login, browser }) => {
+  const db = fixtures();
+  const campus = fixtureId(100);
+  const before = await rows(db.from('institutions').select('academic_time_zone').eq('id', campus).single());
+  const title = 'Synthetic scheduled teaching';
+  const localTime = (date, zone) => {
+    const parts = new Intl.DateTimeFormat('en-GB', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date);
+    const part = type => parts.find(item => item.type === type).value;
+    return `${part('year')}-${part('month')}-${part('day')}T${part('hour')}:${part('minute')}`;
+  };
+  // Use a fixed synthetic campus zone that differs from UTC and has no DST.
+  await rows(db.from('institutions').update({ academic_time_zone: 'Asia/Kolkata' }).eq('id', campus));
+  const student = await browser.newPage();
+  try {
+    await isolate(page.context());
+    await isolate(student.context());
+    await login('faculty', '/dashboard/faculty' + course);
+    await page.getByRole('button', { name: /Video Classroom/ }).click();
+    await page.getByRole('button', { name: 'Schedule New Lecture' }).click();
+    await expect(page.getByText('Campus time zone: Asia/Kolkata')).toBeVisible();
+    await page.getByPlaceholder('e.g. Operating Systems - Threading').fill(title);
+    const startInstant = new Date(Math.floor(Date.now() / 60000) * 60000 - 60000);
+    const endInstant = new Date(startInstant.getTime() + 15 * 60000);
+    const inputs = page.locator('input[type="datetime-local"]');
+    await inputs.nth(0).fill(localTime(startInstant, 'Asia/Kolkata'));
+    await inputs.nth(1).fill(localTime(endInstant, 'Asia/Kolkata'));
+    await page.getByRole('button', { name: 'Schedule Slot' }).click();
+    const card = page.getByRole('article', { name: title, exact: true });
+    await expect(card.getByText('Scheduled', { exact: true })).toBeVisible();
+    const read = () => rows(rooms().select('*').eq('title', title).single());
+    const scheduled = await read();
+    expect(scheduled).toMatchObject({ is_active: false, faculty_id: process.env.WEB_FACULTY, section_id: fixtureId(103), started_at: null });
+    expect(Date.parse(scheduled.scheduled_start)).toBe(startInstant.getTime());
+    expect(Date.parse(scheduled.scheduled_end)).toBe(endInstant.getTime());
+    await signIn(student, 'student', '/meetings/' + scheduled.meeting_code);
+    await expect(student).toHaveURL('/dashboard/student/subjects');
+    await card.getByRole('button', { name: 'Start Scheduled Class' }).click();
+    await expect(card.getByText('Live', { exact: true })).toBeVisible();
+    const live = await read();
+    expect(live).toMatchObject({ id: scheduled.id, is_active: true });
+    expect(Date.parse(live.started_at)).toBeGreaterThan(0);
+    const roomPromise = page.waitForEvent('popup');
+    await card.getByRole('link', { name: 'Join Live Class' }).click();
+    const room = await roomPromise;
+    await expect(room.getByRole('heading', { name: title })).toBeVisible();
+    await expect(room.getByText(/Local conference skillarc-lecture/)).toBeVisible();
+    await room.close();
+    page.once('dialog', dialog => dialog.accept());
+    await card.getByRole('button', { name: 'End Class' }).click();
+    await expect.poll(async () => (await read()).is_active).toBe(false);
+    await page.reload();
+    await page.getByRole('button', { name: /Video Classroom/ }).click();
+    await expect(card.getByText('Class Concluded', { exact: true })).toBeVisible();
+  } finally {
+    await student.close();
+    await rows(rooms().delete().eq('title', title));
+    await rows(db.from('institutions').update({ academic_time_zone: before.academic_time_zone }).eq('id', campus));
+  }
+});
+
 test('classroom-disabled no video classroom or direct join when video is off', async ({ browser }) => {
   const host = await asUser('faculty-au');
   const teacher = (await host.auth.getUser()).data.user.id;

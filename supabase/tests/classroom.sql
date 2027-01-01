@@ -115,5 +115,60 @@ SELECT is((SELECT count(*)::int FROM meeting_participants WHERE is_present OR le
 SELECT is((SELECT count(*)::int FROM meeting_messages),0,'chat closed for host');
 SELECT pg_temp.actor(22);
 SELECT is((SELECT count(*)::int FROM meetings),0,'ended meeting is unavailable');
+-- Scheduled start retains the same room and checks live authority each time.
+RESET ROLE;
+INSERT INTO meetings(id,institution_id,subject_id,section_id,faculty_id,meeting_code,title,meeting_type,is_active,scheduled_start,scheduled_end)
+VALUES (pg_temp.k(201),pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(24),'scheduled-now','Scheduled', 'scheduled',false,now()-interval '1 minute',now()+interval '10 minutes'),
+ (pg_temp.k(202),pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(24),'scheduled-early','Future', 'scheduled',false,now()+interval '1 hour',now()+interval '2 hours'),
+ (pg_temp.k(203),pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(24),'scheduled-late','Expired', 'scheduled',false,now()-interval '2 hours',now()-interval '1 hour');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(22);
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','42501',NULL,'student cannot start');
+SELECT pg_temp.actor(25);
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','42501',NULL,'other teacher cannot start');
+SELECT pg_temp.actor(24);
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(202))','22023',NULL,'early start denied');
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(203))','22023',NULL,'late start denied');
+RESET ROLE;
+UPDATE organizations SET features='{}' WHERE id=pg_temp.k(1);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','42501',NULL,'disabled feature denies start');
+RESET ROLE;
+UPDATE organizations SET features=ARRAY['video_call'] WHERE id=pg_temp.k(1);
+DELETE FROM faculty_subjects WHERE faculty_id=pg_temp.k(24) AND subject_id=pg_temp.k(151);
+SET LOCAL ROLE authenticated;
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','42501',NULL,'revoked assignment denies start');
+RESET ROLE;
+INSERT INTO faculty_subjects(institution_id,faculty_id,subject_id,section_id)
+ VALUES (pg_temp.k(11),pg_temp.k(24),pg_temp.k(151),pg_temp.k(51));
+SET LOCAL ROLE authenticated;
+SELECT lives_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','assigned host starts');
+SELECT ok((SELECT is_active AND started_at IS NOT NULL AND ended_at IS NULL FROM meetings WHERE id=pg_temp.k(201)),'same scheduled row is live');
+SELECT set_config('test.started',(SELECT started_at::text FROM meetings WHERE id=pg_temp.k(201)),true);
+SELECT lives_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','repeated start is idempotent');
+SELECT is((SELECT started_at::text FROM meetings WHERE id=pg_temp.k(201)),current_setting('test.started'),'repeated start preserves timestamp');
+UPDATE meetings SET is_active=false WHERE id=pg_temp.k(201);
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(201))','22023',NULL,'ended class cannot restart');
+
+-- Preserve the existing Program Head restriction even in a privileged RPC.
+RESET ROLE;
+INSERT INTO users(id,role,organization_id,institution_id,department_id,is_active)
+  VALUES (pg_temp.k(28),'PROGRAM_HEAD',pg_temp.k(1),pg_temp.k(11),pg_temp.k(31),true);
+INSERT INTO subjects(id,institution_id,program_id,name,code,semester)
+  VALUES (pg_temp.k(153),pg_temp.k(11),NULL,'Shared course','TEST53',1);
+INSERT INTO faculty_subjects(institution_id,faculty_id,subject_id,section_id)
+  VALUES (pg_temp.k(11),pg_temp.k(28),pg_temp.k(151),pg_temp.k(51)),
+    (pg_temp.k(11),pg_temp.k(28),pg_temp.k(153),pg_temp.k(51));
+INSERT INTO meetings(id,institution_id,subject_id,section_id,faculty_id,meeting_code,title,meeting_type,is_active,scheduled_start,scheduled_end)
+  VALUES (pg_temp.k(204),pg_temp.k(11),pg_temp.k(151),pg_temp.k(51),pg_temp.k(28),'scheduled-head','Program class','scheduled',false,now()-interval '1 minute',now()+interval '10 minutes'),
+    (pg_temp.k(205),pg_temp.k(11),pg_temp.k(153),pg_temp.k(51),pg_temp.k(28),'scheduled-shared','Shared class','scheduled',false,now()-interval '1 minute',now()+interval '10 minutes');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.actor(28);
+SELECT is((SELECT count(*)::int FROM meetings WHERE id=pg_temp.k(205)),0,'Program Head cannot see program-neutral reserved room');
+SELECT throws_ok('SELECT public.start_scheduled_classroom(pg_temp.k(205))','42501',NULL,'start preserves Program Head room restrictions');
+SELECT lives_ok('SELECT public.start_scheduled_classroom(pg_temp.k(204))','Program Head with teaching duty can start scoped room');
+SELECT ok((SELECT is_active AND started_at IS NOT NULL FROM meetings WHERE id=pg_temp.k(204)),'scoped Program Head room is visible and live');
+RESET ROLE;
+SELECT ok((SELECT NOT is_active AND started_at IS NULL FROM meetings WHERE id=pg_temp.k(205)),'denied start did not alter the reserved room');
 SELECT * FROM finish();
 ROLLBACK;

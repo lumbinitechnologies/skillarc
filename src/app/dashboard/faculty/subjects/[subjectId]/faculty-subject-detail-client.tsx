@@ -72,7 +72,8 @@ import {
 import { buildGradeValueMap } from "@/lib/gradebook"
 import {
   createMeetingAction,
-  endMeetingAction
+  endMeetingAction,
+  startScheduledMeetingAction
 } from "@/app/actions/meetings"
 import {
   createSubjectAnnouncementAction,
@@ -473,16 +474,28 @@ export function FacultySubjectDetailClient({
       subject_id: subject.id,
       section_id: meetSectionId,
       meeting_type: "scheduled",
-      scheduled_start: new Date(meetStart).toISOString(),
-      scheduled_end: new Date(meetEnd).toISOString()
+      scheduled_start: meetStart,
+      scheduled_end: meetEnd
     })
     setIsStartingMeeting(false)
-    if (res.success) {
+    if (res.success && res.meeting) {
+      setLocalMeetings(prev => [res.meeting, ...prev.filter(item => item.id !== res.meeting.id)])
       setIsCreateMeetingModalOpen(false)
       setMeetTitle("")
       triggerToast("Meeting scheduled successfully!", "success")
     } else {
       alert("Error scheduling meeting: " + res.error)
+    }
+  }
+
+  const handleStartScheduledMeeting = async (meetId: string) => {
+    setIsStartingMeeting(true)
+    const res = await startScheduledMeetingAction(meetId, subject.id)
+    setIsStartingMeeting(false)
+    if (res.success && res.meeting) {
+      setLocalMeetings(prev => prev.map(item => item.id === meetId ? res.meeting : item))
+    } else {
+      alert("Error starting meeting: " + res.error)
     }
   }
 
@@ -2419,7 +2432,7 @@ export function FacultySubjectDetailClient({
                     <span>Schedule Class Call</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-2 leading-normal font-sans font-medium">
-                    Schedule a future video lecture slot. Upcoming slots will be rendered on student calendars.
+                    Schedule a video lecture in the campus time zone. Start it during its scheduled interval.
                   </p>
                 </div>
 
@@ -2444,13 +2457,13 @@ export function FacultySubjectDetailClient({
               <div className="divide-y divide-slate-100">
                 {localMeetings.map((m) => {
                   const sectName = sectionMap.get(m.section_id ?? "") || "N/A"
-                  const startStr = m.scheduled_start ? new Date(m.scheduled_start).toLocaleString() : (m.started_at ? new Date(m.started_at).toLocaleString() : "Time unavailable")
+                  const startStr = clock.zone && (m.scheduled_start || m.started_at) ? new Date((m.scheduled_start || m.started_at)!).toLocaleString(undefined, { timeZone: clock.zone }) + ` (${clock.zone})` : "Time unavailable"
                   return (
-                    <div key={m.id} className="p-6 flex flex-col sm:flex-row justify-between sm:items-center gap-4 hover:bg-slate-50/50 transition-colors">
+                    <article key={m.id} aria-labelledby={`meeting-${m.id}-title`} className="p-6 flex flex-col sm:flex-row justify-between sm:items-center gap-4 hover:bg-slate-50/50 transition-colors">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className={`w-2.5 h-2.5 rounded-full ${m.is_active ? "bg-red-500 animate-pulse" : "bg-slate-300"}`} />
-                          <h4 className="font-extrabold text-sm text-slate-800">{m.title}</h4>
+                          <h4 id={`meeting-${m.id}-title`} className="font-extrabold text-sm text-slate-800">{m.title}</h4>
                           <span className="text-[10px] font-bold bg-indigo-50 border border-indigo-100 text-indigo-600 px-2 py-0.5 rounded-lg">
                             Section {sectName}
                           </span>
@@ -2463,6 +2476,7 @@ export function FacultySubjectDetailClient({
                       <div className="flex items-center gap-2">
                         {m.is_active ? (
                           <>
+                            <span className="text-xs font-bold text-red-600">Live</span>
                             <a
                               href={`/meetings/${m.meeting_code}`}
                               target="_blank"
@@ -2478,11 +2492,14 @@ export function FacultySubjectDetailClient({
                               End Class
                             </button>
                           </>
+                        ) : m.meeting_type === "scheduled" && !m.started_at && !m.ended_at ? (
+                          <><span className="text-xs font-bold text-slate-400">Scheduled</span>
+                          <button disabled={isStartingMeeting} onClick={() => handleStartScheduledMeeting(m.id)} className="px-3 py-2 bg-indigo-600 text-white text-xs font-bold rounded-xl">Start Scheduled Class</button></>
                         ) : (
                           <span className="text-xs font-bold text-slate-400">Class Concluded</span>
                         )}
                       </div>
-                    </div>
+                    </article>
                   )
                 })}
 
@@ -2781,6 +2798,7 @@ export function FacultySubjectDetailClient({
                 </select>
               </div>
 
+              <p className="text-xs text-slate-500">Campus time zone: {clock.zone || "Not configured"}</p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Start Time</label>
@@ -2812,7 +2830,7 @@ export function FacultySubjectDetailClient({
               </button>
               <button
                 onClick={handleScheduleMeeting}
-                disabled={isStartingMeeting}
+                disabled={isStartingMeeting || !clock.zone}
                 className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs flex items-center gap-1 transition-colors"
               >
                 {isStartingMeeting && <Loader2 size={12} className="animate-spin" />}

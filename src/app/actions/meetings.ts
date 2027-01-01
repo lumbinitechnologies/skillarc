@@ -5,6 +5,8 @@ import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { getCurrentUserContext } from "@/lib/user-context"
 import { revalidatePath } from "next/cache"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
+import { isAcademicTimeZone } from "@/lib/academic-time-zone"
+import { isCalendarDate, uniqueLocalInstant } from "@/modules/mobile/student/academic-time"
 
 interface CreateMeetingInput {
   title: string
@@ -27,6 +29,27 @@ export async function createMeetingAction(input: CreateMeetingInput) {
   try {
     const supabase = await createSupabaseServerClient()
     const actor = await classroomActor()
+    if (!input.title?.trim() || !input.section_id || !input.subject_id || !["instant", "scheduled"].includes(input.meeting_type)) {
+      throw new Error("Title and section are required")
+    }
+    let start: string | null = null
+    let end: string | null = null
+    if (input.meeting_type === "scheduled") {
+      const { data: campus, error: campusError } = await supabase.from("institutions")
+        .select("academic_time_zone").eq("id", actor.institution_id).single()
+      const zone = campus?.academic_time_zone
+      if (campusError || !isAcademicTimeZone(zone)) throw new Error("Campus time zone unavailable")
+      const parse = (value: string | null | undefined) => {
+        const match = /^(\d{4}-\d{2}-\d{2})T([01]\d|2[0-3]):([0-5]\d)$/.exec(value ?? "")
+        if (!match || !isCalendarDate(match[1])) return null
+        return uniqueLocalInstant(match[1], Number(match[2]) * 60 + Number(match[3]), zone)
+      }
+      const startMs = parse(input.scheduled_start)
+      const endMs = parse(input.scheduled_end)
+      if (startMs === null || endMs === null || startMs >= endMs) throw new Error("Enter unambiguous campus times with the end after the start")
+      start = new Date(startMs).toISOString()
+      end = new Date(endMs).toISOString()
+    }
     const meetingCode = `meet-${crypto.randomUUID()}`
 
     const { data, error } = await supabase
@@ -37,12 +60,12 @@ export async function createMeetingAction(input: CreateMeetingInput) {
         section_id: input.section_id,
         faculty_id: actor.id,
         meeting_code: meetingCode,
-        title: input.title,
+        title: input.title.trim(),
         meeting_provider: "jitsi",
         meeting_type: input.meeting_type,
         is_active: input.meeting_type === "instant", // active immediately if instant
-        scheduled_start: input.scheduled_start || null,
-        scheduled_end: input.scheduled_end || null,
+        scheduled_start: start,
+        scheduled_end: end,
         started_at: input.meeting_type === "instant" ? new Date().toISOString() : null,
       })
       .select()
@@ -56,6 +79,20 @@ export async function createMeetingAction(input: CreateMeetingInput) {
     return { success: true, meeting: data }
   } catch (error: unknown) {
     console.error("Error creating meeting:", error)
+    return { success: false, error: readErrorMessage(error) }
+  }
+}
+
+export async function startScheduledMeetingAction(meetingId: string, subjectId: string) {
+  try {
+    await classroomActor()
+    const supabase = await createSupabaseServerClient()
+    const { data, error } = await supabase.rpc("start_scheduled_classroom", { p_meeting: meetingId })
+    if (error) throw error
+    revalidatePath(`/dashboard/faculty/subjects/${subjectId}`)
+    revalidatePath(`/dashboard/student/subjects/${subjectId}`)
+    return { success: true, meeting: data }
+  } catch (error: unknown) {
     return { success: false, error: readErrorMessage(error) }
   }
 }
