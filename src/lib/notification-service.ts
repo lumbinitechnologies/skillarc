@@ -51,6 +51,7 @@ export interface DispatchResult {
   pushEnabled: boolean
   emailEnabled: boolean
   emailSent: boolean
+  pushSaved?: boolean
   emailError?: string
   recipientEmail?: string
 }
@@ -72,17 +73,19 @@ export async function dispatchNotification({
   let pushEnabled = true
   let userEmail: string | null = null
   let emailSent = false
+  let pushSaved = false
   let emailError: string | undefined = undefined
 
   try {
     // 1. Fetch user's preference for this specific category
-    const { data: pref } = await admin
+    const { data: pref, error: preferenceError } = await admin
       .from("notification_preferences")
       .select("email_enabled, push_enabled")
       .eq("user_id", userId)
       .eq("category", category)
       .maybeSingle()
 
+    if (preferenceError) throw new Error("Notification preferences unavailable")
     if (pref) {
       emailEnabled = pref.email_enabled
       pushEnabled = pref.push_enabled
@@ -100,6 +103,7 @@ export async function dispatchNotification({
     }
   } catch (err) {
     console.warn("Error reading notification preferences:", err)
+    return { pushEnabled: false, emailEnabled: false, emailSent: false, emailError: "Notification preferences unavailable" }
   }
 
   // 3. Dispatch In-App Notification (Bell icon in Navbar)
@@ -117,9 +121,13 @@ export async function dispatchNotification({
       }
 
       const { error: insertErr } = await admin.from("notifications").insert(payload)
-      if (insertErr && (insertErr.code === "42703" || insertErr.message?.includes("link"))) {
+      if (link && insertErr && ((insertErr.code === "42703" && /column [\"']?link[\"']? (?:of relation [\"']?notifications[\"']? )?does not exist/i.test(insertErr.message || "")) ||
+        (insertErr.code === "PGRST204" && /could not find [\"']link[\"'] column of [\"']notifications[\"']/i.test(insertErr.message || "")))) {
         delete payload.link
-        await admin.from("notifications").insert(payload)
+        const retry = await admin.from("notifications").insert(payload)
+        pushSaved = !retry.error
+      } else {
+        pushSaved = !insertErr
       }
     } catch (err) {
       console.warn("Failed to insert in-app notification:", err)
@@ -176,6 +184,7 @@ export async function dispatchNotification({
     pushEnabled,
     emailEnabled,
     emailSent,
+    pushSaved,
     emailError,
     recipientEmail: userEmail || undefined,
   }

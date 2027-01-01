@@ -14,10 +14,10 @@ function isCategory(value: unknown): value is Omit<Category, "group"> {
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 
-import { useEffect, useState, useTransition } from "react"
+import { useEffect, useState } from "react"
 import {
   Loader2, Mail, Smartphone, Bell, CheckCircle2,
-  Sparkles, RefreshCw, ShieldCheck, Check, AlertCircle, Filter
+  Sparkles, ShieldCheck, Check, AlertCircle
 } from "lucide-react"
 
 type Category = {
@@ -140,21 +140,21 @@ function ModernToggle({
 }
 
 export function NotificationsFormClient() {
-  const [categories, setCategories] = useState<Category[]>(DEFAULT_CATEGORIES)
+  const [categories, setCategories] = useState<Category[]>([])
   const [loading, setLoading] = useState(true)
   const [savedToast, setSavedToast] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [activeTab, setActiveTab] = useState<"all" | "academic" | "course" | "admin">("all")
-  const [pendingMap, setPendingMap] = useState<Record<string, boolean>>({})
+  const [saving, setSaving] = useState(false)
   const [testingNotif, setTestingNotif] = useState(false)
   const [testResult, setTestResult] = useState<{
     success?: boolean
     userEmail?: string
     pushEnabled?: boolean
+    pushSaved?: boolean
     emailEnabled?: boolean
     emailSent?: boolean
     emailError?: string
-    hasResendKey?: boolean
     message?: string
   } | null>(null)
 
@@ -169,7 +169,7 @@ export function NotificationsFormClient() {
         body: JSON.stringify({
           category: "announcements",
           title: "🔔 SkillArc Notification Test",
-          message: "Real-time alert confirming your in-app notification bell and email delivery are working seamlessly!",
+          message: "This is a test of your notification settings.",
         }),
       })
 
@@ -185,113 +185,71 @@ export function NotificationsFormClient() {
     }
   }
 
-  useEffect(() => {
-    let isMounted = true
-    async function fetchPreferences() {
-      try {
-        const res = await fetch("/api/account/notifications")
-        if (res.ok) {
-          const json = await res.json()
-          const responseData: unknown = json
-          const responseCategories = responseData && typeof responseData === "object" && "categories" in responseData && Array.isArray(responseData.categories) ? responseData.categories : []
-          if (isMounted && responseCategories.length > 0) {
-            // Merge with local group metadata
-            const merged = responseCategories.filter(isCategory).map((c) => {
-              const def = DEFAULT_CATEGORIES.find((d) => d.key === c.key)
-              return {
-                ...c,
-                group: def?.group || "course",
-              }
-            })
-            setCategories(merged)
-          }
-        }
-      } catch (err) {
-        console.warn("Using offline/default notification preferences:", err)
-      } finally {
-        if (isMounted) setLoading(false)
+  async function loadPreferences() {
+    setLoading(true)
+    setError(null)
+    try {
+      const res = await fetch("/api/account/notifications", { cache: "no-store" })
+      if (!res.ok) throw new Error("Could not load preferences")
+      const json = await res.json()
+      if (!Array.isArray(json.categories) || !json.categories.length || !json.categories.every(isCategory)) {
+        throw new Error("Could not load preferences")
       }
+      setCategories(json.categories.map((c: Omit<Category, "group">) => ({
+        ...c, group: DEFAULT_CATEGORIES.find((d) => d.key === c.key)?.group || "course",
+      })))
+    } catch {
+      setCategories([])
+      setError("Could not load notification preferences. Retry to see your saved settings.")
+    } finally {
+      setLoading(false)
     }
-    fetchPreferences()
-    return () => {
-      isMounted = false
-    }
+  }
+
+  useEffect(() => {
+    const timer = setTimeout(() => { void loadPreferences() }, 0)
+    return () => clearTimeout(timer)
   }, [])
 
-  const triggerSavedToast = () => {
-    setSavedToast(true)
-    setTimeout(() => setSavedToast(false), 2000)
-  }
-
-  async function handleToggle(categoryKey: string, channel: "email" | "push", nextValue: boolean) {
-    const keyId = `${categoryKey}:${channel}`
-    setPendingMap((p) => ({ ...p, [keyId]: true }))
-
-    // Optimistic UI update
-    setCategories((prev) =>
-      prev.map((c) =>
-        c.key === categoryKey
-          ? { ...c, [channel === "email" ? "email_enabled" : "push_enabled"]: nextValue }
-          : c
-      )
-    )
-
+  async function saveChanges(changes: Array<{ category: string; channel: "email" | "push"; enabled: boolean; expected: boolean }>) {
+    setSaving(true)
+    setError(null)
+    setSavedToast(false)
     try {
       const res = await fetch("/api/account/notifications", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ category: categoryKey, channel, enabled: nextValue }),
+        method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ changes }),
       })
-
-      if (!res.ok) {
-        throw new Error("Failed to save")
-      }
-      triggerSavedToast()
-    } catch {
-      setError("Failed to sync preference with server. Please check your network.")
-      setTimeout(() => setError(null), 3000)
-    } finally {
-      setPendingMap((p) => {
-        const copy = { ...p }
-        delete copy[keyId]
-        return copy
-      })
-    }
+      if (!res.ok) throw new Error(res.status === 409 ? "Settings changed elsewhere. Reload to review them." : "Could not save settings. Reload to check and try again.")
+      setCategories((prev) => prev.map((c) => {
+        const next = { ...c }
+        for (const change of changes) if (change.category === c.key) {
+          if (change.channel === "email") next.email_enabled = change.enabled
+          else next.push_enabled = change.enabled
+        }
+        return next
+      }))
+      setSavedToast(true)
+      setTimeout(() => setSavedToast(false), 2000)
+    } catch (err) {
+      setError(readErrorMessage(err) || "Could not save settings. Reload to check and try again.")
+      // A network failure can occur after commit; do not present the old state as authoritative.
+      setCategories([])
+    } finally { setSaving(false) }
   }
 
-  // Master action to enable/disable all channels
-  async function handleBulkToggle(channel: "email" | "push" | "all", enable: boolean) {
-    setCategories((prev) =>
-      prev.map((c) => ({
-        ...c,
-        email_enabled: channel === "push" ? c.email_enabled : enable,
-        push_enabled: channel === "email" ? c.push_enabled : enable,
-      }))
-    )
+  function handleToggle(categoryKey: string, channel: "email" | "push", enabled: boolean) {
+    const cat = categories.find((c) => c.key === categoryKey)
+    if (!cat || saving) return
+    void saveChanges([{ category: categoryKey, channel, enabled, expected: channel === "email" ? cat.email_enabled : cat.push_enabled }])
+  }
 
-    triggerSavedToast()
-
-    // Sync in background
-    try {
-      for (const cat of categories) {
-        if (channel === "all" || channel === "email") {
-          fetch("/api/account/notifications", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ category: cat.key, channel: "email", enabled: enable }),
-          }).catch(() => {})
-        }
-        if (channel === "all" || channel === "push") {
-          fetch("/api/account/notifications", {
-            method: "PUT",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ category: cat.key, channel: "push", enabled: enable }),
-          }).catch(() => {})
-        }
-      }
-    } catch {
-      // Background sync
-    }
+  function handleBulkToggle(channel: "email" | "push" | "all", enabled: boolean) {
+    if (saving || !categories.length) return
+    const changes = categories.flatMap((cat) => ([
+      ...(channel !== "push" ? [{ category: cat.key, channel: "email" as const, enabled, expected: cat.email_enabled }] : []),
+      ...(channel !== "email" ? [{ category: cat.key, channel: "push" as const, enabled, expected: cat.push_enabled }] : []),
+    ]))
+    void saveChanges(changes)
   }
 
   const filteredCategories = categories.filter((c) => {
@@ -391,6 +349,7 @@ export function NotificationsFormClient() {
             </button>
             <button
               type="button"
+              disabled={saving || loading || !categories.length}
               onClick={() => handleBulkToggle("all", true)}
               className="text-xs font-bold text-[#E57D37] hover:bg-[#E57D37]/10 px-3 py-1.5 rounded-xl border border-[#E57D37]/20 transition-all cursor-pointer"
             >
@@ -398,6 +357,7 @@ export function NotificationsFormClient() {
             </button>
             <button
               type="button"
+              disabled={saving || loading || !categories.length}
               onClick={() => handleBulkToggle("all", false)}
               className="text-xs font-bold text-slate-500 hover:bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-200 transition-all cursor-pointer"
             >
@@ -414,25 +374,19 @@ export function NotificationsFormClient() {
                 <CheckCircle2 size={16} />
               </div>
               <div className="space-y-1">
-                <p className="text-xs font-black text-slate-950">Test Notification Dispatched</p>
+                <p className="text-xs font-black text-slate-950">Test Notification Result</p>
                 <div className="text-xs text-slate-700 space-y-0.5">
                   <p>
-                    • <strong>In-app Bell</strong>: {testResult.pushEnabled ? "✅ Real-time badge updated in top-right navbar!" : "⏸️ Push alerts muted in preferences."}
+                    • <strong>In-app Bell</strong>: {!testResult.pushEnabled ? "In-app alerts are off or unavailable." : testResult.pushSaved ? "An in-app test was saved." : "The in-app test could not be saved."}
                   </p>
                   <p>
                     • <strong>Email Delivery</strong>:{" "}
                     {!testResult.emailEnabled ? (
                       <span className="text-slate-500 font-semibold">⏸️ Announcements email channel disabled.</span>
-                    ) : !testResult.hasResendKey ? (
-                      <span className="text-amber-700 font-semibold">⚠️ RESEND_API_KEY not configured in .env.</span>
                     ) : testResult.emailSent ? (
-                      <span className="text-emerald-700 font-semibold">✅ HTML email sent to {testResult.userEmail} via Resend.</span>
-                    ) : testResult.emailError?.includes("lumbini.tech01@gmail.com") || testResult.emailError?.includes("testing emails") ? (
-                      <span className="text-amber-800 font-medium">
-                        ⚠️ <strong>Resend Sandbox Restriction</strong>: Free test API key only delivers to <code className="bg-amber-100 px-1 py-0.5 rounded font-mono text-[11px]">lumbini.tech01@gmail.com</code>. To deliver to other emails ({testResult.userEmail}), verify a domain at <a href="https://resend.com/domains" target="_blank" rel="noreferrer" className="text-[#E57D37] underline font-bold">resend.com/domains</a>.
-                      </span>
+                      <span className="text-emerald-700 font-semibold">Email test accepted for delivery.</span>
                     ) : (
-                      <span className="text-rose-700 font-semibold">⚠️ Delivery failed: {testResult.emailError}</span>
+                      <span className="text-rose-700 font-semibold">Email delivery is unavailable. Try again later.</span>
                     )}
                   </p>
                 </div>
@@ -482,7 +436,7 @@ export function NotificationsFormClient() {
                 <ModernToggle
                   checked={cat.email_enabled}
                   onChange={(next) => handleToggle(cat.key, "email", next)}
-                  disabled={pendingMap[`${cat.key}:email`]}
+                  disabled={saving}
                   label={`${cat.label} email notifications`}
                 />
               </div>
@@ -495,7 +449,7 @@ export function NotificationsFormClient() {
                 <ModernToggle
                   checked={cat.push_enabled}
                   onChange={(next) => handleToggle(cat.key, "push", next)}
-                  disabled={pendingMap[`${cat.key}:push`]}
+                  disabled={saving}
                   label={`${cat.label} push notifications`}
                 />
               </div>
@@ -507,7 +461,8 @@ export function NotificationsFormClient() {
       {error && (
         <div className="flex items-center gap-2 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-xs font-bold animate-in fade-in">
           <AlertCircle size={15} />
-          <span>{error}</span>
+          <span role="alert">{error}</span>
+          <button type="button" onClick={() => void loadPreferences()} disabled={loading || saving} className="underline">Reload preferences</button>
         </div>
       )}
     </div>

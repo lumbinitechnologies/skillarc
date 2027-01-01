@@ -1,11 +1,10 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-import { NextRequest, NextResponse } from "next/server"
+import { NextResponse } from "next/server"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { dispatchNotification, NotificationCategory } from "@/lib/notification-service"
 
 export const dynamic = "force-dynamic"
 
-export async function POST(request: NextRequest) {
+export async function POST() {
   const supabase = await createSupabaseServerClient()
   const {
     data: { user },
@@ -16,13 +15,11 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json().catch(() => ({}))
-    const category: NotificationCategory = body.category || "announcements"
-    const title = body.title || "🔔 SkillArc Notification Test"
-    const message =
-      body.message ||
-      "This is a real-time test notification confirming your in-app alert badge and email delivery are working seamlessly!"
-    const link = body.link || "/dashboard"
+    // A self-test is always addressed to the signed-in account and uses fixed content.
+    const category: NotificationCategory = "announcements"
+    const title = "SkillArc Notification Test"
+    const message = "This is a test of your notification settings."
+    const link = "/dashboard"
 
     const result = await dispatchNotification({
       userId: user.id,
@@ -32,20 +29,22 @@ export async function POST(request: NextRequest) {
       link,
     })
 
-    const hasResendKey = Boolean(process.env.RESEND_API_KEY || process.env.RESEND_KEY)
+    if (result.emailError === "Notification preferences unavailable") {
+      return NextResponse.json({ error: "Could not load notification preferences. Please retry." }, { status: 503 })
+    }
 
     return NextResponse.json({
       success: true,
       userEmail: user.email,
       pushEnabled: result.pushEnabled,
+      pushSaved: result.pushSaved,
       emailEnabled: result.emailEnabled,
       emailSent: result.emailSent,
-      emailError: result.emailError,
-      hasResendKey,
+      emailError: result.emailError ? "Email delivery is unavailable." : undefined,
       message: `Test notification dispatched for ${user.email}`,
     })
   } catch (err: unknown) {
     console.error("Test notification failed:", err)
-    return NextResponse.json({ error: readErrorMessage(err) || "Failed to dispatch test notification" }, { status: 500 })
+    return NextResponse.json({ error: "Failed to dispatch test notification" }, { status: 500 })
   }
 }
