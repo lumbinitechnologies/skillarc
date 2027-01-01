@@ -28,10 +28,10 @@ async function privateBucket() {
 // deadline when there is no traffic. The database claim fences finalization.
 export async function cleanupApplicationSlots() {
   const db = createSupabaseAdminClient()
-  const { data, error } = await db.rpc("claim_applicant_upload_cleanup")
-  if (error || !data?.length) return
-  const slot = data[0]
   try {
+    const { data, error } = await db.rpc("claim_applicant_upload_cleanup")
+    if (error || !data?.length) return
+    const slot = data[0]
     const bucket = await privateBucket()
     const paths = (slot.files as SlotFile[]).map(file => file.path)
     const removed = await bucket.remove(paths)
@@ -68,6 +68,7 @@ export async function createApplicationSlot(campus: string, input: unknown) {
   const db = createSupabaseAdminClient()
   const secret = randomBytes(32).toString("base64url")
   const hash = secretHash(secret)
+  await cleanupApplicationSlots()
   const allocation = await db.rpc("create_applicant_upload_slot", { p_id: id, p_campus: campus, p_hash: hash, p_files: files })
   if (allocation.error || !allocation.data) throw new Error("Upload capacity unavailable")
   const grants = []
@@ -181,6 +182,7 @@ export async function submitApplication(
     name: file.name, label: file.label, type: file.type, size: file.bytes.length,
     path: `${draft.institution_id}/applications/${id}/${randomUUID()}.${file.name.split(".").pop()?.toLowerCase()}`,
   }))
+  await cleanupApplicationSlots()
   const allocation = await db.rpc("create_applicant_upload_slot", { p_id: id, p_campus: draft.institution_id, p_hash: hash, p_files: slotFiles })
   if (allocation.error || !allocation.data) throw new Error("Upload capacity unavailable")
   const records = []

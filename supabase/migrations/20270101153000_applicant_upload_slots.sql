@@ -67,7 +67,10 @@ BEGIN
        OR (state='signing' AND created_at < now() - interval '1 hour')
        OR (state='cleaning' AND cleanup_claimed_at < now() - interval '5 minutes')
        OR (state='cleaned' AND last_cleanup_at < now() - interval '1 hour')
-    ORDER BY coalesce(cleanup_claimed_at,last_cleanup_at,created_at) FOR UPDATE SKIP LOCKED LIMIT 1;
+    -- Release capacity consumed by outstanding uploads before optional rechecks
+    -- of old paths that were already cleaned.
+    ORDER BY (state='cleaned'),coalesce(cleanup_claimed_at,last_cleanup_at,created_at)
+    FOR UPDATE SKIP LOCKED LIMIT 1;
   IF NOT FOUND THEN RETURN; END IF;
   UPDATE public.applicant_upload_slots SET state='cleaning',cleanup_claimed_at=clock_timestamp() WHERE id=slot.id RETURNING * INTO slot;
   RETURN NEXT slot;

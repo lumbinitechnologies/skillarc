@@ -50,7 +50,10 @@ SELECT ok(create_applicant_upload_slot(pg_temp.k(5),pg_temp.k(2),repeat('d',64),
 UPDATE applicant_upload_slots SET state='ready',ready_expires_at=now()-interval '1 minute',grant_expires_at=now()-interval '1 minute' WHERE id=pg_temp.k(5);
 SELECT is((SELECT count(*) FROM claim_applicant_upload_cleanup()),0::bigint,'expired grant receives cleanup grace');
 UPDATE applicant_upload_slots SET grant_expires_at=now()-interval '11 minutes' WHERE id=pg_temp.k(5);
-SELECT is((SELECT id FROM claim_applicant_upload_cleanup()),pg_temp.k(5),'expired uncommitted slot becomes eligible after grace');
+UPDATE applicant_upload_slots SET last_cleanup_at=now()-interval '2 hours' WHERE id=pg_temp.k(4);
+SELECT is((SELECT id FROM claim_applicant_upload_cleanup()),pg_temp.k(5),'expired uncommitted slot is cleaned before an older tombstone');
+SELECT is((SELECT state FROM applicant_upload_slots WHERE id=pg_temp.k(4)),'cleaned','deferred tombstone does not take up active capacity');
+SELECT is((SELECT state FROM applicant_upload_slots WHERE id=pg_temp.k(3)),'committed','prior successful commit remains protected');
 INSERT INTO applicant_upload_slots(id,institution_id,secret_hash,files,state)
   SELECT pg_temp.k(1000+n),pg_temp.k(2),repeat('e',64),'[]','signing' FROM generate_series(1,24) n;
 SELECT ok(NOT create_applicant_upload_slot(pg_temp.k(2001),pg_temp.k(2),repeat('f',64),'[]'),'campus active-slot cap is enforced');

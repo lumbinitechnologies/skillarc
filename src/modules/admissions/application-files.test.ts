@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
-import Module, { createRequire, registerHooks } from "node:module"
-import { pathToFileURL } from "node:url"
+import Module, { createRequire } from "node:module"
 import test from "node:test"
 
 const load = createRequire(import.meta.url)
@@ -10,6 +9,7 @@ let uploadFails = false
 let removed: string[] = []
 let slotFiles: { path: string }[] = []
 let slotId = ""
+let operations: string[] = []
 const bucket = {
   upload: async () => ({ error: uploadFails ? new Error("upload failed") : null }),
   remove: async (paths: string[]) => { removed.push(...paths); return { error: null } },
@@ -17,6 +17,7 @@ const bucket = {
 const db = {
   storage: { getBucket: async () => ({ data: { public: false, file_size_limit: 20 * 1024 * 1024 }, error: null }), from: () => bucket },
   rpc: async (name: string, args?: { p_id: string; p_files: { path: string }[] }) => {
+    operations.push(name)
     if (name === "create_applicant_upload_slot") {
       state = "signing"; slotFiles = args!.p_files; slotId = args!.p_id
       return { data: true, error: null }
@@ -49,22 +50,24 @@ mod.filename = path
 mod.loaded = true
 mod.exports = { createSupabaseAdminClient: () => db }
 load.cache[path] = mod
-const emptyServerOnly = pathToFileURL(load.resolve("next/dist/compiled/server-only/empty")).href
-const hooks = registerHooks({
-  resolve(specifier, context, next) {
-    return specifier === "server-only" ? { url: emptyServerOnly, shortCircuit: true } : next(specifier, context)
-  },
-})
+const nativeModule = Module as typeof Module & {
+  _resolveFilename: (specifier: string, ...args: unknown[]) => string
+}
+const resolveFilename = nativeModule._resolveFilename
+const emptyServerOnly = load.resolve("next/dist/compiled/server-only/empty")
 const { submitApplication, cleanupApplicationSlots } = (() => {
+  nativeModule._resolveFilename = function (specifier, ...args) {
+    return specifier === "server-only" ? emptyServerOnly : resolveFilename.call(nativeModule, specifier, ...args)
+  }
   try {
     return load("./application-files") as typeof import("./application-files")
   } finally {
-    hooks.deregister()
+    nativeModule._resolveFilename = resolveFilename
   }
 })()
 const files = [{ name: "test.pdf", label: "Test", type: "application/pdf", bytes: Buffer.from("%PDF-1.4"), checksum: "test" }]
 const draft = { institution_id: "12345678-1234-4234-8234-123456789abc" }
-function reset() { state = ""; inFlight = false; uploadFails = false; removed = []; slotFiles = [] }
+function reset() { state = ""; inFlight = false; uploadFails = false; removed = []; slotFiles = []; operations = [] }
 
 test("uncertain finish preserves files through a delayed commit", async () => {
   reset()
@@ -89,4 +92,14 @@ test("an upload failure is cancelled before finalization and cleaned", async () 
   await assert.rejects(submitApplication(draft, files), /Private document upload failed/)
   assert.equal(state, "cleaned")
   assert.deepEqual(removed, slotFiles.map(file => file.path))
+})
+
+test("next inline upload cleans an expired rollback before trying to allocate", async () => {
+  reset()
+  state = "ready"
+  slotId = "expired"
+  slotFiles = [{ path: "synthetic-expired-rollback" }]
+  await assert.rejects(submitApplication(draft, files), /lost response/)
+  assert.deepEqual(removed, ["synthetic-expired-rollback"])
+  assert.deepEqual(operations.slice(0, 2), ["claim_applicant_upload_cleanup", "create_applicant_upload_slot"])
 })

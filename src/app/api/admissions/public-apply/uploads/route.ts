@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server"
 import { z } from "zod"
 import { hasInstitutionFeature } from "@/lib/institution-feature"
-import { applicationSlotResult, cancelApplicationSlot, cleanupApplicationSlots, createApplicationSlot } from "@/modules/admissions/application-files"
+import { applicationSlotResult, cancelApplicationSlot, createApplicationSlot } from "@/modules/admissions/application-files"
 
 const ticket = z.object({ id: z.uuid(), secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })
 
@@ -17,7 +17,6 @@ export async function POST(request: NextRequest) {
     if (!z.uuid().safeParse(body?.institution_id).success || !(await hasInstitutionFeature(body.institution_id, "admissions_workflow"))) {
       return NextResponse.json({ error: "Admissions unavailable." }, { status: 400 })
     }
-    await cleanupApplicationSlots()
     const slot = await createApplicationSlot(body.institution_id, body.files)
     return NextResponse.json(slot, { status: 201, headers: { "Cache-Control": "no-store" } })
   } catch {
