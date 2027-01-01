@@ -77,6 +77,58 @@ async function placement(name, n, formal = true) {
   return { db,add,student,enrolment,target,destination,api,path,transfer,withdraw,registration };
 }
 
+test('institution-admin-student-drawer-selection ignore late learner data when switching records', async ({ page, login }) => {
+  const db = fixtures();
+  const originalId = process.env.WEB_STUDENT;
+  const targetId = process.env.WEB_NEIGHBOR;
+  const studentProfile = id => rows(db.from('users').select('name,phone').eq('id',id).single());
+  const original = await studentProfile(originalId);
+  const target = await studentProfile(targetId);
+  const details = id => db.from('student_profile_details').select('student_id').eq('student_id',id).maybeSingle();
+  const hadTargetDetails = await rows(details(targetId));
+  const delayed = Promise.withResolvers();
+  const firstStarted = Promise.withResolvers();
+  const firstDelivered = Promise.withResolvers();
+  const firstPath = '**/api/students/' + originalId + '/profile';
+  await page.route(firstPath, async route => {
+    const response = await route.fetch();
+    firstStarted.resolve();
+    await delayed.promise;
+    await route.fulfill({response});
+    firstDelivered.resolve();
+  }, {times:1});
+
+  const open = async (name, email) => {
+    await page.getByPlaceholder('Search by name, email or registration number...').fill(email);
+    await page.getByRole('row').filter({hasText:name}).click();
+    await expect(page.getByRole('heading', {name,exact:true})).toBeVisible();
+  };
+  const input = page.locator('input[name="name"]');
+  const newPhone = '5550107';
+  try {
+    await login('admin', list);
+    await open(original.name, 'student@skillarc-fixtures.invalid');
+    await firstStarted.promise;
+    await page.getByRole('button', {name:'Close student details'}).click();
+    await open(target.name, 'neighbor@skillarc-fixtures.invalid');
+    await expect(input).toHaveValue(target.name);
+    delayed.resolve();
+    await firstDelivered.promise;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await expect(input).toHaveValue(target.name);
+    await page.locator('input[name="phone"]').fill(newPhone);
+    await page.getByRole('button', {name:'Save profile',exact:true}).click();
+    await expect(page.getByRole('status').filter({hasText:'Profile saved.'})).toBeVisible();
+    expect(await studentProfile(targetId)).toEqual({...target,phone:newPhone});
+    expect(await studentProfile(originalId)).toEqual(original);
+  } finally {
+    delayed.resolve();
+    await page.unroute(firstPath);
+    await rows(db.from('users').update(target).eq('id',targetId));
+    if (!hadTargetDetails) await rows(db.from('student_profile_details').delete().eq('student_id',targetId));
+  }
+});
+
 test('placement-change-denials profile, role, destination and withdrawal validation preserve the record', async ({
   page,login,browser,
 }) => {

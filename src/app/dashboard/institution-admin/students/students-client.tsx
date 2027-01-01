@@ -236,6 +236,7 @@ export function StudentsClientPage({
       />
 
       <StudentDrawer
+        key={selectedStudent?.id}
         open={drawerOpen}
         student={selectedStudent}
         onClose={() => setDrawerOpen(false)}

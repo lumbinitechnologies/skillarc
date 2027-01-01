@@ -17,11 +17,16 @@ export async function PUT(
     }
 
     const body = await request.json()
+    if (!Number.isSafeInteger(body?.revision) || body.revision < 1 || body.revision > 2147483647) {
+      return NextResponse.json({ error: "Refresh the staff list and review this member again." }, { status: 400 })
+    }
+    const { revision, ...changes } = body
     const { data: faculty, error } = await createSupabaseAdminClient().rpc("update_staff_profile", {
-      p_actor: profile.id, p_target: id, p_changes: body,
+      p_actor: profile.id, p_target: id, p_revision: revision, p_changes: changes,
     })
     if (error?.code === "42501") return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     if (error?.code === "P0002") return NextResponse.json({ error: "Faculty member not found or access denied" }, { status: 404 })
+    if (error?.code === "23505" && error.message === "Staff profile changed") return NextResponse.json({ error: "This staff member has changed. Reload and review before saving." }, { status: 409 })
     if (error) return NextResponse.json({ error: error.message || "Failed to update faculty" }, { status: 400 })
     return NextResponse.json(faculty)
 

@@ -67,10 +67,13 @@ export function FacultyClientPage({
         {
           method: isEdit ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(isEdit ? data : { ...data, institution_id: institutionId }),
+          body: JSON.stringify(isEdit ? { ...data, revision: selectedFaculty?.membership_revision } : { ...data, institution_id: institutionId }),
         }
       )
-      if (!response.ok) throw new Error(isEdit ? "Failed to update faculty" : "Failed to create faculty")
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        throw new Error(response.status === 409 ? "STALE_STAFF_PROFILE" : result.error || (isEdit ? "Failed to update faculty" : "Failed to create faculty"))
+      }
       await loadFaculty()
       setIsOpen(false)
       setSelectedFaculty(null)
@@ -79,11 +82,7 @@ export function FacultyClientPage({
         description: isEdit ? "Faculty updated" : "Faculty member added",
       })
     } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Operation failed",
-        variant: "destructive",
-      })
+      throw error
     } finally {
       setIsLoading(false)
     }

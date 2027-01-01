@@ -97,7 +97,7 @@ export default function StudentDrawer({
 
   async function saveProfile(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!student?.id || !profile) return
+    if (!student?.id || profile?.identity.id !== student.id) return
     setIsSavingProfile(true)
     setProfileError("")
     setProfileSaved(false)
@@ -161,7 +161,9 @@ export default function StudentDrawer({
     event.preventDefault()
     if (!student?.id) return
     setIsSavingTimeline(true)
-    const form = new FormData(event.currentTarget)
+    setProfileError("")
+    const element = event.currentTarget
+    const form = new FormData(element)
     const payload = type === "note"
       ? { note: { body: form.get("body")?.toString().trim() } }
       : { communication: { summary: form.get("summary")?.toString().trim(), channel: form.get("channel")?.toString().trim() } }
@@ -170,7 +172,7 @@ export default function StudentDrawer({
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "Timeline update failed")
       setProfile(data)
-      event.currentTarget.reset()
+      element.reset()
     } catch (error) {
       setProfileError(error instanceof Error ? error.message : "Timeline update failed")
     } finally {
@@ -203,6 +205,8 @@ export default function StudentDrawer({
             </div>
           </div>
           <button
+            type="button"
+            aria-label="Close student details"
             onClick={onClose}
             className="flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:bg-muted transition-colors text-xl leading-none"
           >

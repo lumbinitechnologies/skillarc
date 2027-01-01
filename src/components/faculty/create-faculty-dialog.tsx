@@ -46,12 +46,14 @@ export function CreateFacultyDialog({
     phone: faculty?.phone || "",
     employee_id: faculty?.employee_id || "",
   })
+  const [stale, setStale] = useState(false)
   const { toast } = useToast()
 
   const [resetInputs0, setResetInputs0] = useState<readonly unknown[] | null>(null)
   const nextResetInputs0 = [faculty, departments]
   if (resetInputs0 === null || nextResetInputs0.some((value, index) => !Object.is(value, resetInputs0[index]))) {
     setResetInputs0(nextResetInputs0)
+    setStale(false)
 
     setFormData({
       name: faculty?.name || "",
@@ -85,11 +87,16 @@ export function CreateFacultyDialog({
       return
     }
 
+    setStale(false)
     try {
       await onSubmit(formData, !!faculty)
       onOpenChange(false)
       setFormData({ name: "", email: "", department_id: "", role: "FACULTY", is_timetable_builder: false, phone: "", employee_id: "" })
     } catch (error) {
+      if (error instanceof Error && error.message === "STALE_STAFF_PROFILE") {
+        setStale(true)
+        return
+      }
       toast({
         title: "Error",
         description: error instanceof Error ? error.message : "Something went wrong",
@@ -203,8 +210,8 @@ export function CreateFacultyDialog({
             </div>
           )}
 
-          {/* Role selector */}
-          <div className="space-y-1.5">
+          {/* Role and timetable access are configured after creation. */}
+          {isEdit && <div className="space-y-1.5">
             <Label htmlFor="role" className="text-[10px] font-extrabold uppercase tracking-[0.15em] text-slate-400">Institutional Role</Label>
             <select
               id="role"
@@ -216,10 +223,10 @@ export function CreateFacultyDialog({
               <option value="HOD">{t.hod_full}</option>
               <option value="PROGRAM_HEAD">{t.program_head}</option>
             </select>
-          </div>
+          </div>}
 
           {/* Timetable Builder toggle */}
-          <div className="flex items-center gap-3.5 p-3 rounded-2xl border border-slate-100 bg-slate-50/40">
+          {isEdit && <div className="flex items-center gap-3.5 p-3 rounded-2xl border border-slate-100 bg-slate-50/40">
             <input
               type="checkbox"
               id="is_timetable_builder"
@@ -235,7 +242,12 @@ export function CreateFacultyDialog({
                 Grant permission to construct and modify institution schedules.
               </p>
             </div>
-          </div>
+          </div>}
+          {!isEdit && <p className="text-xs text-slate-500">New accounts are registered as {t.faculty_member} without timetable builder access. You can change access after registration.</p>}
+          {stale && <div role="alert" className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900">
+            This staff member changed while you were editing. Your entries are still here. Reload the page to review the latest profile; reloading discards these entries.
+            <Button type="button" variant="outline" className="mt-2" onClick={() => window.location.reload()}>Reload profile</Button>
+          </div>}
 
           {/* Footer Actions */}
           <div className="flex gap-3 pt-4 border-t border-slate-100 mt-6">

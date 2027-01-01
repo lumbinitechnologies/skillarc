@@ -302,7 +302,7 @@ test("admin-revocation-race serialize administrator changes and keep other organ
     await invalid(officeUser, revoke, 403)
     await invalid(officeUser, member(campus, mail("peer"), "Unsupported"), 403)
     const peer = await officeUser.request.put("/api/faculty/" + target.id, {
-      data: { name: "Unsupported rename", role: "FACULTY" },
+      data: { name: "Unsupported rename", role: "FACULTY", revision: 1 },
     })
     expect(peer.status()).toBe(404)
     expect(await record("users", target.id)).toEqual(before)
@@ -687,7 +687,7 @@ test("admin-directory-boundaries keep administrators out of faculty edits and fo
   const other = await person("register-other-admin")
   const previous = await record("users", other)
   const response = await page.request.put("/api/faculty/" + other, {
-    data: { name: "Not in faculty", role: "FACULTY" },
+    data: { name: "Not in faculty", role: "FACULTY", revision: 1 },
   })
   expect.soft(response.status()).toBe(404)
   expect(await record("users", other)).toEqual(previous)
@@ -886,6 +886,8 @@ test("institution-staff-suspension suspend and restore an assigned faculty profi
   const original = await profile()
   const assigned = () => rows(db.from("faculty_subjects").select("id").eq("faculty_id", original.id).order("id"))
   const retained = await assigned()
+  const originalName = (await record("users", original.id)).name
+  let restoreName = false
   expect(retained.length).toBeGreaterThan(0)
   const teacher = await browser.newPage()
   const recordPath = "/api/faculty/" + original.id
@@ -914,8 +916,26 @@ test("institution-staff-suspension suspend and restore an assigned faculty profi
     const actions = await rows(db.from("audit_logs").select("action").eq("entity_id", original.id)
       .in("action", ["staff_suspended", "staff_restored"]).order("created_at"))
     expect(actions).toEqual([{ action: "staff_suspended" }, { action: "staff_restored" }])
+    await page.reload()
+    await page.getByPlaceholder("Search by name or email…").fill(email)
+    await page.locator('[title="Edit"]:visible').click()
+    const editor = page.getByRole("dialog")
+    await editor.getByLabel("Full Name").fill("Unsaved local edit")
+    const current = await profile()
+    const competing = await page.request.put(recordPath, { data: { revision: current.membership_revision, name: "Concurrent staff edit" } })
+    expect(competing.status()).toBe(200)
+    restoreName = true
+    await editor.getByRole("button", { name: "Save Changes" }).click()
+    await expect(editor.getByRole("alert")).toContainText("changed while you were editing")
+    await expect(editor.getByLabel("Full Name")).toHaveValue("Unsaved local edit")
+    await expect(editor.getByRole("button", { name: "Reload profile" })).toBeVisible()
+    expect((await record("users", original.id)).name).toBe("Concurrent staff edit")
+
   } finally {
     const stored = await profile()
+    if (restoreName) {
+      expect((await page.request.put(recordPath, { data: { revision: stored.membership_revision, name: originalName } })).status()).toBe(200)
+    }
     if (!stored.is_active) {
       expect((await page.request.patch(recordPath, { data: { revision: stored.membership_revision } })).status()).toBe(200)
     }

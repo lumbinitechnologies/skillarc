@@ -457,12 +457,15 @@ export function DepartmentDetailClient({
           method: isEdit ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
-            isEdit ? data : { ...data, institution_id: institutionId }
+            isEdit ? { ...data, revision: selectedFaculty?.membership_revision } : { ...data, institution_id: institutionId }
           ),
         }
       )
 
-      if (!response.ok) throw new Error("Failed to save faculty")
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        throw new Error(response.status === 409 ? "STALE_STAFF_PROFILE" : result.error || "Failed to save faculty")
+      }
       await loadFaculty()
       setIsFacultyOpen(false)
       setSelectedFaculty(null)
@@ -471,11 +474,7 @@ export function DepartmentDetailClient({
         description: `Faculty ${isEdit ? "updated" : "created"} successfully`,
       })
     } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to save faculty",
-        variant: "destructive",
-      })
+      throw error
     } finally {
       setIsLoading(false)
     }
@@ -595,7 +594,7 @@ export function DepartmentDetailClient({
             "Content-Type": "application/json",
           },
           body: JSON.stringify(
-            isEdit ? data : { ...data, institution_id: institutionId }
+            isEdit ? { ...data, revision: selectedFaculty?.membership_revision } : { ...data, institution_id: institutionId }
           ),
         }
       )
@@ -1180,6 +1179,7 @@ export function DepartmentDetailClient({
 
       {/* Drawer: View Student Details */}
       <StudentDrawer
+        key={selectedStudent?.id}
         open={isStudentDrawerOpen}
         student={selectedStudent}
         onClose={() => setIsStudentDrawerOpen(false)}
