@@ -877,3 +877,48 @@ test("admin-profile-revision preserve an administrator's own edited name and rej
     await reader.close()
   }
 })
+
+
+test("institution-staff-suspension suspend and restore an assigned faculty profile through the directory", async ({ page, login, browser }) => {
+  const db = fixtures()
+  const email = "faculty@skillarc-fixtures.invalid"
+  const profile = () => rows(db.from("users").select("id,is_active,membership_revision").eq("email", email).single())
+  const original = await profile()
+  const assigned = () => rows(db.from("faculty_subjects").select("id").eq("faculty_id", original.id).order("id"))
+  const retained = await assigned()
+  expect(retained.length).toBeGreaterThan(0)
+  const teacher = await browser.newPage()
+  const recordPath = "/api/faculty/" + original.id
+  try {
+    await signIn(teacher, "faculty")
+    expect((await teacher.request.get("/api/account/profile")).status()).toBe(200)
+    await login("admin", "/dashboard/institution-admin/faculty")
+    await page.getByPlaceholder("Search by name or email…").fill(email)
+    const suspend = page.locator('[title="Suspend"]:visible')
+    await expect(suspend).toHaveCount(1)
+    await suspend.click()
+    await page.getByRole("dialog").getByRole("button", { name: "Suspend", exact: true }).click()
+    await expect.poll(profile).toMatchObject({ is_active: false, membership_revision: original.membership_revision + 1 })
+    expect((await teacher.request.get("/api/account/profile")).status()).toBe(403)
+    expect(await assigned()).toEqual(retained)
+    await page.reload()
+    await page.getByPlaceholder("Search by name or email…").fill(email)
+    const restore = page.locator('[title="Restore access"]:visible')
+    await expect(restore).toHaveCount(1)
+    expect((await page.request.patch(recordPath, { data: { revision: original.membership_revision } })).status()).toBe(409)
+    await restore.click()
+    await page.getByRole("dialog").getByRole("button", { name: "Restore", exact: true }).click()
+    await expect.poll(profile).toMatchObject({ is_active: true, membership_revision: original.membership_revision + 2 })
+    expect((await teacher.request.get("/api/account/profile")).status()).toBe(200)
+    expect(await assigned()).toEqual(retained)
+    const actions = await rows(db.from("audit_logs").select("action").eq("entity_id", original.id)
+      .in("action", ["staff_suspended", "staff_restored"]).order("created_at"))
+    expect(actions).toEqual([{ action: "staff_suspended" }, { action: "staff_restored" }])
+  } finally {
+    const stored = await profile()
+    if (!stored.is_active) {
+      expect((await page.request.patch(recordPath, { data: { revision: stored.membership_revision } })).status()).toBe(200)
+    }
+    await teacher.close()
+  }
+})

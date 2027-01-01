@@ -1,8 +1,9 @@
 import sharp from "sharp"
+import { readFile } from "node:fs/promises"
+import { join } from "node:path"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { fileFormat } from "@/lib/raster-format"
 import { pictureChoice, pictureLimit, pictureQuery, pictureRemoval } from "@/modules/account/account"
-import { presetDrawing } from "@/modules/account/presets"
 import {
   invalid,
   personalHeaders,
@@ -91,10 +92,9 @@ export function POST(request: Request) {
       if (!selected.success) return invalid()
       operation = selected.data.request
       revision = selected.data.revision
-      // Only local application constants can reach this SVG renderer.
-      bytes = await sharp(Buffer.from(presetDrawing(selected.data.preset)))
-        .webp({ quality: 90 })
-        .toBuffer()
+      // Next's optimizer disables SVG loading in the shared Sharp process.
+      // The fixed preset ID selects an application-owned WebP rendition.
+      bytes = await readFile(join(process.cwd(), "public", "account-presets", selected.data.preset + ".webp"))
     }
     if (!bytes || bytes.length > 524288) return unsupported()
     return updateAccount(user, "picture", {

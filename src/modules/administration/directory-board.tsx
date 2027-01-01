@@ -7,6 +7,7 @@ import { Building2, GraduationCap, Users, ShieldCheck, RefreshCw, Plus, ArrowUpR
 import { Button } from "@/components/ui/button"
 import { type Administrator, type Directory, type DirectoryView, featureLabels } from "./directory"
 import { DirectoryEditor, type Editor } from "./directory-editor"
+import { InvitationRecovery } from "./invitation-recovery"
 
 const heading = {
   overview: "Platform overview",
@@ -269,6 +270,7 @@ export default function DirectoryBoard({ initial, view }: { initial: Directory; 
           )}
         </div>
       </header>
+      {(view === "administrators" || view === "campuses" || (view === "overview" && active === "administrators")) && <InvitationRecovery refresh={refresh} />}
       {notice && (
         <p role="status" className="rounded-xl bg-white px-4 py-3 font-medium">
           {notice}

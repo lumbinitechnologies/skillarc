@@ -1,6 +1,9 @@
 import type { NextConfig } from "next"
 
 const nextConfig: NextConfig = {
+  outputFileTracingIncludes: {
+    "/api/account/avatar": ["./public/account-presets/*.webp"],
+  },
   env: {
     SKILLARC_BUILD_PRELAUNCH: process.env.SKILLARC_PRELAUNCH === "true" ? "true" : "false",
   },

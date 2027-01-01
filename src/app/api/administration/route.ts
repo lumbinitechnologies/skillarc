@@ -65,8 +65,8 @@ async function invite(actor: string, change: DirectoryChange, destination: Reser
       ? { type: "invite", email, options: { redirectTo, data: { directory_reservation: destination.binding } } }
       : { type: "recovery", email, options: { redirectTo } },
   )
-  const target = generated.data.user
-  const actionLink = generated.data.properties?.action_link
+  const target = generated.data?.user
+  const actionLink = generated.data?.properties?.action_link
   if (
     generated.error ||
     !target ||
@@ -74,12 +74,15 @@ async function invite(actor: string, change: DirectoryChange, destination: Reser
     target.email?.toLowerCase() !== email ||
     (change.action === "resend" && (target.id !== destination.id || target.id !== change.id))
   ) {
+    // Auth may have committed before its response failed. Keep the original
+    // marker-bound reservation available to directory recovery.
+    if (change.action === "invite") return unavailable()
     await finish("abort", null)
     return conflict()
   }
   const bound = await finish("bind", target.id)
   if (bound.error || !bound.data || bound.data.email !== email) {
-    if (bound.error?.code === "23505") await finish("abort", null)
+    if (change.action === "resend" && bound.error?.code === "23505") await finish("abort", null)
     return bound.error ? failedCommand(bound.error.code) : unavailable()
   }
   const sent = await sendInviteEmail({

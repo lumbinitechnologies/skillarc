@@ -56,6 +56,7 @@ type Invitation = {
   name?: string
   resend?: boolean
   restoreStudentId?: string
+  portalSetupCode?: string
 }
 
 export class InvitationConflict extends Error {
@@ -112,7 +113,11 @@ export async function prepareInvitation(params: Invitation) {
       throw new InvitationConflict()
     }
   }
-  const redirectTo = origin + "/auth/callback"
+  const redirect = new URL("/auth/callback", origin)
+  if (params.restoreStudentId && params.portalSetupCode) {
+    redirect.searchParams.set("portal_setup", params.portalSetupCode)
+  }
+  const redirectTo = redirect.toString()
   const { data, error } = await db.auth.admin.generateLink({
     type: existing ? "recovery" : "invite", email, options: { redirectTo },
   })
