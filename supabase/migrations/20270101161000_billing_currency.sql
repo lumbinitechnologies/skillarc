@@ -1,4 +1,8 @@
 -- Requires 20270101155000_accepted_admission_terms.sql.
+-- Manual plans created after this change preserve their program at issue.
+-- Existing unsourced plans retain an unknown historical program.
+ALTER TABLE public.payment_plans ADD COLUMN program_id uuid REFERENCES public.programs(id) ON DELETE SET NULL;
+
 -- Preserve the existing statement shape while identifying each plan currency.
 CREATE OR REPLACE FUNCTION public.billing_statement(p_institution uuid,p_student uuid DEFAULT NULL)
 RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path=''
@@ -12,7 +16,13 @@ AS $$
     JOIN public.institutions i ON i.id=p.institution_id
     JOIN public.students st ON st.id=p.student_id AND st.institution_id=p.institution_id
     JOIN public.users u ON u.id=p.student_id
-    LEFT JOIN public.programs pr ON pr.id=st.program_id AND pr.institution_id=p.institution_id
+    LEFT JOIN public.enrolments original ON original.source_application_id=p.source_application_id
+      AND original.student_id=p.student_id AND original.institution_id=p.institution_id
+    LEFT JOIN public.admissions_applications application ON application.id=p.source_application_id
+      AND application.student_id=p.student_id AND application.institution_id=p.institution_id
+    LEFT JOIN public.programs pr ON pr.institution_id=p.institution_id AND pr.id=CASE
+      WHEN p.source_application_id IS NULL THEN p.program_id
+      ELSE coalesce(original.program_id,application.program_id) END
     WHERE p.institution_id=p_institution AND (p_student IS NULL OR p.student_id=p_student)
       AND skillarc_private.billing_access(p.institution_id,p.student_id,false)
   ), statements AS (
@@ -126,15 +136,17 @@ AS $$
 DECLARE
   actor uuid:=auth.uid();
   campus uuid;
+  qualification uuid;
   today date;
   plan uuid;
   previous skillarc_private.billing_requests%ROWTYPE;
   payload jsonb:=jsonb_build_array(p_student,p_total,p_count,p_due);
   minor bigint;
 BEGIN
-  SELECT s.institution_id,(now() AT TIME ZONE i.academic_time_zone)::date
-    INTO campus,today
+  SELECT s.institution_id,p.id,(now() AT TIME ZONE i.academic_time_zone)::date
+    INTO campus,qualification,today
     FROM public.students s JOIN public.institutions i ON i.id=s.institution_id
+    LEFT JOIN public.programs p ON p.id=s.program_id AND p.institution_id=s.institution_id
     JOIN public.users learner ON learner.id=s.id AND learner.role='STUDENT' AND learner.is_active
       AND learner.institution_id=i.id
     WHERE s.id=p_student AND s.withdrawn_on IS NULL
@@ -164,8 +176,8 @@ BEGIN
       AND (SELECT count(*) FROM public.invoices i WHERE i.payment_plan_id=p.id)=p_count
       AND (SELECT min(i.due_date) FROM public.invoices i WHERE i.payment_plan_id=p.id)=p_due
   ) THEN RAISE EXCEPTION 'Similar plan already exists' USING ERRCODE='23505'; END IF;
-  INSERT INTO public.payment_plans(student_id,institution_id,total_amount)
-    VALUES(p_student,campus,p_total) RETURNING id INTO plan;
+  INSERT INTO public.payment_plans(student_id,institution_id,program_id,total_amount)
+    VALUES(p_student,campus,qualification,p_total) RETURNING id INTO plan;
   INSERT INTO public.invoices(payment_plan_id,installment_no,amount_due,due_date,status)
     SELECT plan,n+1,(minor/p_count+CASE WHEN n<minor%p_count THEN 1 ELSE 0 END)::numeric/100,
       (p_due+make_interval(months=>2*n))::date,'UNPAID'

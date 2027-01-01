@@ -151,6 +151,9 @@ export default function AdmissionsPage() {
     timetable: Array<{ subject_id: string; slot_id: string }>
   }>({ section_id: "", trainer_id: "", course_start: "", course_end: "", units: [], timetable: [] })
   const [enrolmentError, setEnrolmentError] = useState("")
+  const placementSemester = enrolment?.sections.find(section => section.id === enrolmentForm.section_id)?.semester
+  const needsCohortReview = placementSemester != null &&
+    enrolment?.subjects.some(subject => subject.semester !== placementSemester) === true
 
   // New Application Form
   const [form, setForm] = useState({
@@ -289,35 +292,23 @@ export default function AdmissionsPage() {
       }
 
       const app = data.application
-      const intake = Array.isArray(app.intakes) ? app.intakes[0] : app.intakes
-      const start = app.course_start_date || intake?.start_date || ""
-      const end = app.course_end_date || intake?.end_date || ""
+      const start = app.course_start_date || ""
+      const end = app.course_end_date || ""
 
       setEnrolment(data)
 
-      // Prepopulate sequential dates for each unit
+      // Require an administrator to review each unit's dates and teaching duty.
       const subjects = data.subjects || []
-      const unitDrafts: UnitDraft[] = subjects.map((sub: { id: string; name: string; code?: string }, idx: number) => {
-        // Divide course term into equal sequential blocks for units
-        const startDateObj = new Date(start)
-        const endDateObj = new Date(end)
-        const totalDurationDays = Math.max(30, (endDateObj.getTime() - startDateObj.getTime()) / (1000 * 60 * 60 * 24))
-        const daysPerUnit = Math.floor(totalDurationDays / Math.max(1, subjects.length))
-
-        const unitStart = new Date(startDateObj.getTime() + idx * daysPerUnit * 24 * 60 * 60 * 1000)
-        const unitEnd = new Date(startDateObj.getTime() + (idx + 1) * daysPerUnit * 24 * 60 * 60 * 1000)
-
-        return {
-          subject_id: sub.id,
-          planned_start: unitStart.toISOString().split("T")[0],
-          planned_end: unitEnd.toISOString().split("T")[0],
-          trainer_id: "",
-        }
-      })
+      const unitDrafts: UnitDraft[] = subjects.map((sub: { id: string }) => ({
+        subject_id: sub.id,
+        planned_start: "",
+        planned_end: "",
+        trainer_id: "",
+      }))
 
       setEnrolmentForm({
-        section_id: data.sections?.[0]?.id || "",
-        trainer_id: data.trainers?.[0]?.id || "",
+        section_id: "",
+        trainer_id: "",
         course_start: start,
         course_end: end,
         units: unitDrafts,
@@ -380,10 +371,11 @@ export default function AdmissionsPage() {
       !enrolment ||
       !enrolmentForm.section_id ||
       !enrolmentForm.trainer_id ||
-      enrolmentForm.units.some((u) => !u.planned_start || !u.planned_end) ||
+      enrolmentForm.units.some((u) => !u.planned_start || !u.planned_end || !u.trainer_id ||
+        u.planned_start >= u.planned_end || u.planned_start < enrolmentForm.course_start || u.planned_end > enrolmentForm.course_end) ||
       enrolmentForm.timetable.length !== enrolmentForm.units.length
     ) {
-      setEnrolmentError("Please select a section, trainer, valid unit dates, and a timetable slot for each unit.")
+      setEnrolmentError("Select a section and lead trainer, then choose a timetable duty and valid dates within the accepted course dates for every unit.")
       return
     }
 
@@ -1111,7 +1103,7 @@ export default function AdmissionsPage() {
                 <select
                   required
                   value={enrolmentForm.section_id}
-                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, section_id: e.target.value, timetable: [] })}
+                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, section_id: e.target.value, timetable: [], units: enrolmentForm.units.map((unit) => ({ ...unit, trainer_id: "" })) })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#6C63FF]"
                 >
                   <option value="">Select class section</option>
@@ -1173,6 +1165,8 @@ export default function AdmissionsPage() {
                 <Award className="h-4 w-4 text-[#6C63FF]" /> Enrolled Units & Timetable Schedule Allocation
               </h3>
 
+              <p className="text-xs text-slate-500">Choose dates within the accepted course dates and a scheduled duty for each unit. The selected duty determines the unit trainer.</p>
+              {needsCohortReview && <p role="status" className="text-xs text-amber-800">Review the cohort timetable for units in other semesters before confirming this enrolment.</p>}
               <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                 {enrolment.subjects.map((sub, idx) => (
                   <div
@@ -1189,6 +1183,8 @@ export default function AdmissionsPage() {
                       <input
                         type="date"
                         required
+                        min={enrolmentForm.course_start}
+                        max={enrolmentForm.course_end}
                         value={enrolmentForm.units[idx]?.planned_start || ""}
                         onChange={(e) => {
                           const u = [...enrolmentForm.units]
@@ -1204,6 +1200,8 @@ export default function AdmissionsPage() {
                       <input
                         type="date"
                         required
+                        min={enrolmentForm.course_start}
+                        max={enrolmentForm.course_end}
                         value={enrolmentForm.units[idx]?.planned_end || ""}
                         onChange={(e) => {
                           const u = [...enrolmentForm.units]
@@ -1221,21 +1219,22 @@ export default function AdmissionsPage() {
                         value={enrolmentForm.timetable.find((t) => t.subject_id === sub.id)?.slot_id || ""}
                         onChange={(e) => {
                           const t = enrolmentForm.timetable.filter((item) => item.subject_id !== sub.id)
-                          t.push({ subject_id: sub.id, slot_id: e.target.value })
-                          setEnrolmentForm({ ...enrolmentForm, timetable: t })
+                          const selectedSlot = enrolment.timetable.find((slot) => slot.id === e.target.value)
+                          if (selectedSlot) t.push({ subject_id: sub.id, slot_id: selectedSlot.id })
+                          const units = [...enrolmentForm.units]
+                          units[idx] = { ...units[idx], trainer_id: selectedSlot?.faculty_id || "" }
+                          setEnrolmentForm({ ...enrolmentForm, timetable: t, units })
                         }}
                         className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs font-semibold text-slate-900"
                       >
                         <option value="">Select slot</option>
                         {enrolment.timetable
-                          .filter((slot) => slot.subject_id === sub.id && slot.section_id === enrolmentForm.section_id)
+                          .filter((slot) => slot.subject_id === sub.id && slot.section_id === enrolmentForm.section_id && enrolment.trainers.some((trainer) => trainer.id === slot.faculty_id))
                           .map((slot) => (
                             <option key={slot.id} value={slot.id}>
-                              {slot.day} · Period {slot.period}
+                              {slot.day} · Period {slot.period} · {enrolment.trainers.find((trainer) => trainer.id === slot.faculty_id)?.name}
                             </option>
                           ))}
-                        {/* Fallback general slot if specific not mapped */}
-                        <option value={sub.id}>Monday · Period 1 (Assigned)</option>
                       </select>
                     </div>
                   </div>
@@ -1253,7 +1252,7 @@ export default function AdmissionsPage() {
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || needsCohortReview}
                 className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-emerald-200 hover:scale-[1.02] transition-all disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />

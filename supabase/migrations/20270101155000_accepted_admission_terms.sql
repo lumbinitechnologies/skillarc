@@ -10,7 +10,7 @@ UPDATE public.payment_plans SET currency='INR' WHERE source_application_id IS NU
 UPDATE public.payment_plans p SET currency=(
   SELECT min(o.currency) FROM public.offer_letters o
   WHERE o.application_id=p.source_application_id AND o.status='ACCEPTED' AND o.course_fees=p.total_amount
-  HAVING count(DISTINCT o.currency)=1
+  HAVING count(DISTINCT o.currency)=1 AND count(o.currency)=count(*) AND bool_and(o.currency ~ '^[A-Z]{3}$')
 )
 WHERE p.source_application_id IS NOT NULL;
 ALTER TABLE public.payment_plans ALTER COLUMN currency SET DEFAULT 'INR';
@@ -283,6 +283,9 @@ DECLARE
   requested_intake uuid;
   requested_section uuid;
   requested_trainer uuid;
+  unit_trainer uuid;
+  unit_start date;
+  unit_end date;
   start_date date;
   end_date date;
   semester_no integer;
@@ -350,6 +353,10 @@ BEGIN
   IF semester_no IS NULL THEN semester_no := section.semester; END IF;
   IF semester_no <> section.semester THEN RAISE EXCEPTION 'Section semester does not match enrolment semester' USING ERRCODE='22023'; END IF;
 
+  IF EXISTS (SELECT FROM public.subjects planned WHERE planned.program_id=requested_program
+    AND planned.institution_id=a.institution_id AND planned.semester IS DISTINCT FROM section.semester) THEN
+    RAISE EXCEPTION 'Future semesters require a reviewed cohort timetable before enrolment' USING ERRCODE='23514';
+  END IF;
   SELECT count(*) INTO required_count FROM public.subjects WHERE program_id=requested_program AND institution_id=a.institution_id;
   SELECT count(DISTINCT (value->>'subject_id')::uuid) INTO supplied_count
     FROM jsonb_array_elements(COALESCE(p_payload->'units','[]'::jsonb)) value;
@@ -379,7 +386,7 @@ BEGIN
   END IF;
   INSERT INTO public.students(id,institution_id,program_id,section_id,intake_id,semester,admission_year)
     VALUES(v_student_id,a.institution_id,requested_program,requested_section,requested_intake,semester_no,extract(year from start_date)::integer)
-    ON CONFLICT (id) DO UPDATE SET institution_id=EXCLUDED.institution_id,program_id=EXCLUDED.program_id,section_id=EXCLUDED.section_id,intake_id=EXCLUDED.intake_id,semester=EXCLUDED.semester;
+    ON CONFLICT (id) DO UPDATE SET institution_id=EXCLUDED.institution_id,program_id=EXCLUDED.program_id,section_id=EXCLUDED.section_id,intake_id=EXCLUDED.intake_id,semester=EXCLUDED.semester,admission_year=COALESCE(public.students.admission_year,EXCLUDED.admission_year);
   UPDATE public.admissions_applications app SET student_id=v_student_id,intake_id=requested_intake,course_start_date=start_date,course_end_date=end_date,updated_at=now() WHERE app.id=a.id;
 
   INSERT INTO public.enrolments(student_id,institution_id,program_id,intake_id,status,started_at,ended_at,source_application_id,section_id,trainer_id)
@@ -389,12 +396,23 @@ BEGIN
 
   FOR unit IN SELECT value FROM jsonb_array_elements(p_payload->'units') LOOP
     SELECT * INTO subject FROM public.subjects WHERE id=(unit->>'subject_id')::uuid AND program_id=requested_program AND institution_id=a.institution_id;
-    IF subject.id IS NULL OR (unit->>'planned_start')::date >= (unit->>'planned_end')::date THEN RAISE EXCEPTION 'Invalid unit or planned dates' USING ERRCODE='22023'; END IF;
-    INSERT INTO public.enrolment_units(enrolment_id,subject_id,planned_start,planned_end,trainer_id)
-      VALUES(e.id,subject.id,(unit->>'planned_start')::date,(unit->>'planned_end')::date,COALESCE(NULLIF(unit->>'trainer_id','')::uuid,requested_trainer)) RETURNING * INTO eu;
+    unit_start := NULLIF(unit->>'planned_start','')::date;
+    unit_end := NULLIF(unit->>'planned_end','')::date;
+    unit_trainer := COALESCE(NULLIF(unit->>'trainer_id','')::uuid,requested_trainer);
+    IF subject.id IS NULL OR unit_start IS NULL OR unit_end IS NULL
+      OR unit_start >= unit_end OR unit_start < start_date OR unit_end > end_date THEN
+      RAISE EXCEPTION 'Unit dates must be valid and within the accepted course dates' USING ERRCODE='22023';
+    END IF;
     SELECT * INTO slot FROM public.timetable_slots WHERE id=(SELECT (value->>'slot_id')::uuid FROM jsonb_array_elements(p_payload->'timetable') value WHERE (value->>'subject_id')::uuid=subject.id LIMIT 1)
-      AND section_id=requested_section AND subject_id=subject.id AND faculty_id=requested_trainer AND (institution_id=a.institution_id OR institution_id IS NULL);
-    IF slot.id IS NULL THEN RAISE EXCEPTION 'Timetable slot is invalid for unit, section, or trainer' USING ERRCODE='22023'; END IF;
+      AND section_id=requested_section AND subject_id=subject.id AND faculty_id=unit_trainer AND institution_id=a.institution_id;
+    IF slot.id IS NULL OR NOT EXISTS (
+      SELECT FROM public.users u WHERE u.id=unit_trainer AND u.institution_id=a.institution_id
+        AND u.role='FACULTY' AND u.is_active
+    ) OR NOT skillarc_private.teaches_class(unit_trainer,subject.id,requested_section) THEN
+      RAISE EXCEPTION 'Unit trainer must be active faculty assigned to the subject and section and match its timetable slot' USING ERRCODE='22023';
+    END IF;
+    INSERT INTO public.enrolment_units(enrolment_id,subject_id,planned_start,planned_end,trainer_id)
+      VALUES(e.id,subject.id,unit_start,unit_end,unit_trainer) RETURNING * INTO eu;
     INSERT INTO public.enrolment_timetable_slots(enrolment_id,enrolment_unit_id,timetable_slot_id,assigned_by) VALUES(e.id,eu.id,slot.id,p_actor_id);
   END LOOP;
 
