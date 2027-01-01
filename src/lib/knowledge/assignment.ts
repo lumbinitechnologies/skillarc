@@ -88,7 +88,8 @@ export async function syncAssignmentKnowledge(admin: SupabaseClient, assignmentI
     const sourceId = `${assignment.id}:${sectionId ?? "subject"}`
     const { data: previous } = await admin.from("knowledge_documents").select("id, document_version, content_hash, embedding_profile, status").eq("source_type", "assignment").eq("source_id", sourceId).order("document_version", { ascending: false }).limit(1).maybeSingle()
 
-    if (previous?.content_hash === contentHash && previous.status !== "failed" && previous.embedding_profile === profile) {
+    if (previous?.content_hash === contentHash && ["pending", "processing", "ready"].includes(previous.status)
+        && previous.embedding_profile === profile) {
       skipped += 1
       continue
     }

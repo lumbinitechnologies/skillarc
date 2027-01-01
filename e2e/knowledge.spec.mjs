@@ -8,12 +8,17 @@ test('shared-knowledge-documents real upload and worker recover after a failed s
   const bucket = await db.storage.createBucket('knowledge-documents', { public: false })
   expect(bucket.error?.message ?? null).toBe(null)
   await login('faculty')
+  const originals = Buffer.from('Synthetic knowledge recovery and retrieval.');
   const upload = await page.request.post('/api/knowledge/documents', { multipart: {
-    file: { name: 'synthetic-empty.txt', mimeType: 'text/plain', buffer: Buffer.from('  \n') },
+    file: { name: 'synthetic-recovery.txt', mimeType: 'text/plain', buffer: originals },
     visibility: 'private',
   } })
   expect(upload.status()).toBe(202)
   const { documentId, jobId } = await upload.json()
+  const [document] = await rows(db.from('knowledge_documents').select('*').eq('id', documentId));
+  const overwritten = await db.storage.from('knowledge-documents').update(document.storage_path,
+    Buffer.from('Synthetic damaged source'), { contentType: 'text/plain' });
+  expect(overwritten.error).toBeNull();
   const expedite = async id => {
     expect((await db.from('knowledge_ingestion_jobs').update({
       available_at: new Date(0).toISOString(),
@@ -35,10 +40,10 @@ test('shared-knowledge-documents real upload and worker recover after a failed s
   const failed = await status()
   expect(failed.document.status).toBe('pending')
   expect(failed.job).toMatchObject({ status: 'queued', attempts: 1 })
-  expect(failed.document.failure_reason).toMatch(/no extractable text/i)
+  expect(failed.document.failure_reason).toMatch(/no longer matches the uploaded document/i)
   expect(await rows(db.from('knowledge_chunks').select('id').eq('document_id', documentId))).toHaveLength(0)
-  // Advance only this disposable job's retry schedule; its source remains empty,
-  // so the worker fails before loading or downloading any embedding model.
+  // Advance only this disposable job's retry schedule. Its altered source
+  // fails integrity verification before embedding.
   await expedite(jobId)
   const retry = await worker()
   expect((await retry.json()).failed).toBeGreaterThanOrEqual(1)
@@ -46,9 +51,8 @@ test('shared-knowledge-documents real upload and worker recover after a failed s
 
   // Repair the disposable storage object, then exercise the actual worker and
   // database matching with an inert 384-dimensional test vector.
-  const [document] = await rows(db.from('knowledge_documents').select('*').eq('id', documentId))
   const repaired = await db.storage.from('knowledge-documents').update(document.storage_path,
-    Buffer.from('Synthetic knowledge recovery and retrieval.'), { contentType: 'text/plain' })
+    originals, { contentType: 'text/plain' })
   expect(repaired.error).toBeNull()
   await expedite(jobId)
   const success = await worker()
