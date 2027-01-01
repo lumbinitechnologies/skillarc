@@ -159,7 +159,12 @@ test('shared-notification-inbox owned unread totals, failed acknowledgement and 
     await rows(db.from('notification_preferences').upsert({ user_id: owner, category: 'announcements',
       push_enabled: true, email_enabled: true },{onConflict:'user_id,category'}));
     expect((await page.request.post(testPath,{data:{message:'Do not dispatch'}})).status()).toBe(400);
-    const simulation = await page.request.post(testPath);
+    await page.goto('/dashboard/account/notifications');
+    const simulatedResponse = page.waitForResponse(response => response.url().endsWith(testPath) && response.request().method() === 'POST');
+    await page.getByRole('button', { name: 'Run notification simulation' }).click();
+    const simulation = await simulatedResponse;
+    await expect(page.getByText('An in-app test was saved.')).toBeVisible();
+    await expect(page.getByText('Simulated only; no email was sent.')).toBeVisible();
     expect(simulation.status()).toBe(200);
     const outcome = await simulation.json();
     expect(outcome).toMatchObject({simulated:true,pushSaved:true,emailEnabled:true});

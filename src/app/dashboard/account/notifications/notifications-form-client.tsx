@@ -139,7 +139,7 @@ function ModernToggle({
   )
 }
 
-export function NotificationsFormClient() {
+export function NotificationsFormClient({ simulationAvailable }: { simulationAvailable: boolean }) {
   const [categories, setCategories] = useState<Category[]>([])
   const [loading, setLoading] = useState(true)
   const [savedToast, setSavedToast] = useState(false)
@@ -324,24 +324,26 @@ export function NotificationsFormClient() {
 
           {/* Quick toggle presets and Test button */}
           <div className="flex items-center flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={handleSendTest}
-              disabled={testingNotif}
-              className="inline-flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-[#E57D37] to-[#EAAD62] hover:opacity-95 px-3.5 py-1.5 rounded-xl shadow-sm transition-all cursor-pointer disabled:opacity-50"
-            >
-              {testingNotif ? (
-                <>
-                  <Loader2 size={13} className="animate-spin" />
-                  <span>Running simulation...</span>
-                </>
-              ) : (
-                <>
-                  <Sparkles size={13} />
-                  <span>Run notification simulation</span>
-                </>
-              )}
-            </button>
+            {simulationAvailable && (
+              <button
+                type="button"
+                onClick={handleSendTest}
+                disabled={testingNotif}
+                className="inline-flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-[#E57D37] to-[#EAAD62] hover:opacity-95 px-3.5 py-1.5 rounded-xl shadow-sm transition-all cursor-pointer disabled:opacity-50"
+              >
+                {testingNotif ? (
+                  <>
+                    <Loader2 size={13} className="animate-spin" />
+                    <span>Running simulation...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles size={13} />
+                    <span>Run notification simulation</span>
+                  </>
+                )}
+              </button>
+            )}
             <button
               type="button"
               disabled={saving || loading || !categories.length}

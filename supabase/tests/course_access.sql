@@ -52,6 +52,21 @@ SELECT is(course_stream(pg_temp.k(14),pg_temp.k(23),'reply',pg_temp.notice(),NUL
 SELECT is(course_stream(pg_temp.k(11),pg_temp.k(23),'remove',pg_temp.notice()),NULL::jsonb,'another teacher cannot delete');
 SELECT is((SELECT count(*)::int FROM announcement_replies),1,'denied removal preserves replies');
 SELECT is((SELECT count(*)::int FROM course_notification_recipients(pg_temp.k(23),ARRAY[pg_temp.k(21)])),2,'scoped notifications only');
+INSERT INTO users(id,role,organization_id,institution_id,is_active)
+ SELECT pg_temp.k(n),CASE WHEN n=43 THEN 'FACULTY' ELSE 'PARENT' END,pg_temp.k(1),
+   pg_temp.k(CASE WHEN n=42 THEN 3 ELSE 2 END),n<>41 FROM generate_series(40,44) n;
+INSERT INTO parent_student_relations(parent_id,student_id,relationship)
+ SELECT pg_temp.k(n),pg_temp.k(CASE WHEN n=44 THEN 15 ELSE 14 END),'Guardian'
+ FROM generate_series(40,44) n;
+INSERT INTO parent_student_relations(parent_id,student_id,relationship)
+ VALUES(pg_temp.k(40),pg_temp.k(16),'Guardian');
+SELECT is((SELECT array_agg(id) FROM course_notification_guardians(pg_temp.k(31))),
+  ARRAY[pg_temp.k(40)],'only one active same-campus guardian of a target learner, excluding inactive, foreign, role-changed and neighboring links');
+UPDATE users SET is_active=false WHERE id=pg_temp.k(40);
+SELECT is((SELECT count(*)::int FROM course_notification_guardians(pg_temp.k(31))),0,'revocation suppresses future parent delivery');
+SELECT ok(NOT has_function_privilege('authenticated','public.course_notification_guardians(uuid)','EXECUTE'),
+  'only server can resolve notification recipients');
+
 SET LOCAL ROLE authenticated;
 SELECT set_config('request.jwt.claim.sub',pg_temp.k(11)::text,true);
 SELECT is((SELECT count(*)::int FROM assignments WHERE id=pg_temp.k(31)),0,'teacher in second section cannot read material');

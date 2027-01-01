@@ -92,15 +92,16 @@ export async function dispatchNotification({
     }
 
     // 2. Fetch user's email address
-    const { data: user } = await admin
+    const { data: user, error: userError } = await admin
       .from("users")
-      .select("email")
+      .select("email,is_active")
       .eq("id", userId)
       .maybeSingle()
 
-    if (user?.email) {
-      userEmail = user.email
+    if (userError || user?.is_active !== true) {
+      return { pushEnabled: false, emailEnabled: false, emailSent: false, emailError: "Notification recipient unavailable" }
     }
+    userEmail = user.email
   } catch (err) {
     console.warn("Error reading notification preferences:", err)
     return { pushEnabled: false, emailEnabled: false, emailSent: false, emailError: "Notification preferences unavailable" }
@@ -176,7 +177,7 @@ export async function dispatchNotification({
         emailError = readErrorMessage(err) || "Resend email delivery exception"
       }
     } else {
-      console.log(`[Notification Service] 📧 Email queued for ${userEmail} (${title}). Set RESEND_API_KEY in .env to send live emails.`)
+      emailError = "Email delivery is unavailable"
     }
   }
 

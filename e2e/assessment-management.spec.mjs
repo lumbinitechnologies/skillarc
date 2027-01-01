@@ -1,7 +1,8 @@
 import {test,expect,signIn} from './roles.mjs';
 import {asUser,fixtures,rows} from './local.mjs';
+import {messages} from './mail.mjs';
 import {fixtureId as id} from '../scripts/fixtures/academic.mjs';
-import {task,course,subject,section,facultyPage,assignmentPage} from './course.mjs';
+import {task,course,person,subject,section,facultyPage,assignmentPage} from './course.mjs';
 const button=(p,name)=>p.getByRole('button',{name,exact:true});
 const open=(p)=>button(p,'Assignments').click();
 const item=(p,name)=>p.locator('div').filter({has:p.getByRole('heading',{name,exact:true})})
@@ -284,6 +285,44 @@ test('coursework-active-draft an unfinished assessment protects the original que
   expect(await recordWork(key)).toEqual([]);
 });
 
+
+test('coursework-guardian-notifications only active current guardians receive the assignment alert', async ({page,login}) => {
+  const {db} = await course();
+  const student = await person('lab-reader');
+  const linked = await person('lab-family');
+  const suspended = await person('unlinked');
+  const edge = id(1680);
+  const title = 'Synthetic worksheet for current guardians';
+  const notice = 'New Assignment for Your Child';
+  const emails = await rows(db.from('users').select('id,email').in('id',[linked,suspended]));
+  const counts = async () => Object.fromEntries(await Promise.all(emails.map(async ({id,email}) => {
+    const inbox = await rows(db.from('notifications').select('id,message').eq('user_id',id).eq('title',notice));
+    const mail = (await messages(email)).filter(message => message.subject === notice + ' | SkillArc');
+    return [id, {inbox,mail}];
+  })));
+  await rows(db.from('parent_student_relations').insert({id:edge,parent_id:suspended,student_id:student,relationship:'Guardian'}));
+  try {
+    await rows(db.from('users').update({is_active:false}).eq('id',suspended));
+    const before = await counts();
+    await login('lab-tutor',facultyPage);
+    await open(page);
+    await button(page,'Create Assignment').hover();
+    await button(page,'Assignment').click();
+    await titleField(page).fill(title);
+    await page.getByPlaceholder(/Paste homework guidelines/).fill('Read the marking instructions.');
+    await button(page,'Create coursework').click();
+    await expect(titleField(page)).toHaveCount(0);
+    const after = await counts();
+    expect(after[linked].inbox).toHaveLength(before[linked].inbox.length+1);
+    expect(after[linked].mail).toHaveLength(before[linked].mail.length+1);
+    expect(after[suspended]).toEqual(before[suspended]);
+    expect(JSON.stringify(after[linked])).not.toContain(title);
+  } finally {
+    await rows(db.from('assignments').delete().eq('title',title));
+    await rows(db.from('parent_student_relations').delete().eq('id',edge));
+    await rows(db.from('users').update({is_active:true}).eq('id',suspended));
+  }
+});
 
 for(const [name,alias,n] of [['head-teaching-coursework','program-head',1606],['hod-teaching-coursework','hod',1607]]){
   test(name+' separate class assignment allows authorship until revoked',async({page,login})=>{

@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { notificationSimulationAvailable } from "@/lib/notification-simulation"
 export const dynamic = "force-dynamic"
 
 export async function POST(request: Request) {
@@ -8,9 +9,7 @@ export async function POST(request: Request) {
   const { data: { user } } = await supabase.auth.getUser()
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
   if (request.headers.get("sec-fetch-site") === "cross-site") return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-  let local = false
-  try { local = [process.env.NEXT_PUBLIC_SUPABASE_URL, process.env.NEXT_PUBLIC_APP_URL].every((url) => ["127.0.0.1", "localhost", "[::1]"].includes(new URL(url || "").hostname)) } catch { /* fail closed */ }
-  if (process.env.SKILLARC_NOTIFICATION_SIMULATION !== "1" || !local)
+  if (!notificationSimulationAvailable())
     return NextResponse.json({ error: "Notification simulation is unavailable." }, { status: 503 })
   const text = await request.text()
   if (text.trim() && text.trim() !== "{}") return NextResponse.json({ error: "Custom test content is not supported." }, { status: 400 })

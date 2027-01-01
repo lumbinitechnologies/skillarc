@@ -134,26 +134,17 @@ export async function createAssignmentAction(data: {
           `/dashboard/student/subjects/${data.subject_id}`
         )
 
-        // Notify parents of affected students
-        try {
-          const { data: parentRelations } = await notifAdmin
-            .from("parent_student_relations")
-            .select("parent_id")
-            .in("student_id", studentIds)
-
-          if (parentRelations && parentRelations.length > 0) {
-            const parentIds = [...new Set(parentRelations.map(r => r.parent_id))]
-            await dispatchBatchNotifications(
-              parentIds,
-              "due_date",
-              "📚 New Assignment for Your Child",
-              `A new assignment "${data.title}" has been assigned. Check the Parent Portal for details.`,
-              `/dashboard/parent/assignments`
-            )
-          }
-        } catch (parentNotifErr) {
-          console.warn("Failed to dispatch parent notifications:", parentNotifErr)
-        }
+        const { data: guardians, error: guardianError } = await notifAdmin.rpc("course_notification_guardians", {
+          p_assignment: assignment.id,
+        })
+        if (guardianError) throw guardianError
+        await dispatchBatchNotifications(
+          (guardians ?? []).map((guardian: { id: string }) => guardian.id),
+          "due_date",
+          "New Assignment for Your Child",
+          "A new assignment is available. Sign in to the Parent Portal to view it.",
+          "/dashboard/parent/assignments"
+        )
       }
     } catch (notifErr) {
       console.error("Failed to dispatch assignment notifications:", notifErr)
