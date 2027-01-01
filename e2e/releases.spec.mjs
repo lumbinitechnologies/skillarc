@@ -86,10 +86,12 @@ test('faculty-grade-and-release retain an earlier publication while revising it,
     expect(await list(student,row.id)).toEqual(published);
     expect(await history(peer)).toEqual([]);
     await button(page,'Publish result').click();
+    await expect(page.getByText('Published · 93/100',{exact:true}).filter({visible:true})).toBeVisible();
     await expect.poll(()=>list(family,row.id)).toEqual([{...published[0],grade:93,feedback:next}]);
     await child.reload();
     await expect(child.getByText(/Explain the map scale/).first()).toBeVisible();
     await button(page,'Unpublish result').click();
+    await expect(page.getByText('Result unpublished.',{exact:true})).toBeVisible();
     await expect.poll(()=>list(student,row.id)).toEqual([{id:row.id,grade:null,status:'pending',feedback:null}]);
     await child.reload();
     await expect(child.getByText(/Explain the map scale|Check the north arrow|Graded \(/)).toHaveCount(0);
@@ -247,6 +249,10 @@ test('gradebook-revision draft and publish a custom column without changing the 
     expect(result.error || result.data.length===0).toBeTruthy();
     await button(row,'Unpublish Report quality').click();
     await expect.poll(()=>readMarks(learner)).toEqual([]);
+    const withdrawn=(await history(instructor)).filter(r=>r.target_id===column);
+    expect(withdrawn.map(r=>[r.action,r.score])).toEqual([
+      ['draft',77],['draft',86],['publish',86],['draft',72],['unpublish',86],
+    ]);
     expect(await readMarks(family)).toEqual([]);
     await check(child,false);
     await child.goto(studentPage);

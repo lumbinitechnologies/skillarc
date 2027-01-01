@@ -41,13 +41,13 @@ export function WorkHistory({submissionId}:{submissionId:string}) {
 export function Publication({state,save,busy,label="result",dirty=false}:{
   state:Assessment; save:Save; busy:boolean; label?:string; dirty?:boolean
 }) {
-  const {events,draft,canPublish,published,change}=state
+  const {events,draft,release,canPublish,published,change}=state
   if (!events.length) return null
   return (
     <div className="space-y-2 text-xs text-slate-700">
       {published && <p className="font-semibold text-emerald-800">Published · {published.score}/{published.maximum}</p>}
       {draft?.action==="draft" && <p>Private draft · {draft.score}/{draft.maximum}</p>}
-      {!published && draft?.action==="unpublish" && <p>Not published</p>}
+      {release?.action==="unpublish" && <p>Not published</p>}
       <div className="flex flex-wrap gap-1">
         {canPublish && <button className={action} type="button" disabled={busy || dirty}
           onClick={()=>save([change("publish")])}>Publish {label}</button>}

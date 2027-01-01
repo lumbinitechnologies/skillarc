@@ -92,7 +92,7 @@ import { RegisterNotice, useAttendanceRegister, useCampusToday } from "@/modules
 
 import { publishedProgress } from "@/lib/gradebook"
 import { GradeCell, Publication, WorkHistory } from "@/modules/gradebook/Publication"
-import { assessment, indexResults, type ResultChange, type ResultEvent } from "@/modules/gradebook/results"
+import { assessment, indexResults, resultKey, type ResultChange, type ResultEvent } from "@/modules/gradebook/results"
 import { saveResults } from "@/app/actions/results"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
@@ -244,7 +244,8 @@ export function FacultySubjectDetailClient({
   // Published snapshots come from the same records as student views. Keep
   // the instructor's revision history out of totals, printouts and CSV.
   const gradeValues = React.useMemo(() => buildGradeValueMap(gradeEntries), [gradeEntries])
-  const resultIndex = React.useMemo(() => indexResults(resultEvents), [resultEvents])
+  const [confirmedEvents, setConfirmedEvents] = useState<ResultEvent[]>([])
+  const resultIndex = React.useMemo(() => indexResults(resultEvents, confirmedEvents), [resultEvents, confirmedEvents])
   const columnState = (target_id:string, student_id:string) =>
     assessment(resultIndex, {kind:"column",target_id,student_id})
   const submissionState = (sub:AcademicSubmission) =>
@@ -675,6 +676,10 @@ export function FacultySubjectDetailClient({
         triggerToast(result.error, "warning")
         return false
       }
+      // A confirmed server action can return before the refreshed history prop.
+      // Keep its revision visible so a following decision uses the correct sequence.
+      const synced = new Set(resultEvents.map(event=>resultKey(event)+"/"+event.sequence))
+      setConfirmedEvents(previous=>[...previous.filter(event=>!synced.has(resultKey(event)+"/"+event.sequence)),...result.events])
       const action = changes[0].action
       triggerToast(action === "draft" ? "Draft saved. Only assigned faculty can review it."
         : action === "publish" ? "Results published." : "Result unpublished.")
