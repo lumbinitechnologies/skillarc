@@ -73,8 +73,10 @@ export async function verifyPrivateFileSmoke({ origin, authOrigin, publicKey, pa
         ({ document } = await appJson(path, { method: 'POST', headers, body }, 201));
       }
       assert.ok(document.id && document.student_id === studentId && document.institution_id === fixtureId(100) &&
-        document.uploaded_by === adminId && document.storage_bucket === bucket &&
-        document.checksum_sha256 === checksum, 'Private file fixture ownership or checksum mismatch');
+        document.uploaded_by === adminId && document.checksum_sha256 === checksum,
+        'Private file fixture ownership or checksum mismatch');
+      assert.ok(!Object.hasOwn(document, 'storage_bucket') && !Object.hasOwn(document, 'storage_path'),
+        'Private file metadata exposed a storage identifier');
     });
 
     const downloadPath = `${path}/${encodeURIComponent(document.id)}`;

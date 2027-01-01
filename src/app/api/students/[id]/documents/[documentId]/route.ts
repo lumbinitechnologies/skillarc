@@ -36,17 +36,24 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const body = await request.json()
     if (!STUDENT_DOCUMENT_STATUSES.includes(body?.status)) return NextResponse.json({ error: "Invalid review status" }, { status: 400 })
     const update = { status: body.status, review_feedback: body.review_feedback ? String(body.review_feedback).slice(0, 2000) : null, reviewed_by: actor.id, reviewed_at: new Date().toISOString(), archived_at: body.status === "ARCHIVED" ? new Date().toISOString() : null, updated_at: new Date().toISOString() }
-    // Test supersession in the update so it is rechecked if replacement holds the row lock.
-    const { data, error } = await admin.from("student_documents").update(update).eq("id", documentId)
+    const isDecision = body.status === "APPROVED" || body.status === "REJECTED"
+    // Keep both predicates in the update so a competing replacement or decision is rechecked after the row lock.
+    const current = admin.from("student_documents").update(update).eq("id", documentId)
       .eq("student_id", id).eq("institution_id", student.institution_id)
-      .is("superseded_by", null).is("superseded_at", null).select(studentDocumentFields).maybeSingle()
+      .is("superseded_by", null).is("superseded_at", null)
+    const { data, error } = await (isDecision ? current.eq("status", "PENDING") : current)
+      .select(studentDocumentFields).maybeSingle()
     if (error) throw error
     if (!data) {
-      const { data: existing, error: lookupError } = await admin.from("student_documents").select("id")
+      const { data: existing, error: lookupError } = await admin.from("student_documents").select("superseded_by, superseded_at")
         .eq("id", documentId).eq("student_id", id).eq("institution_id", student.institution_id).maybeSingle()
       if (lookupError) throw lookupError
       if (!existing) return NextResponse.json({ error: "Document not found" }, { status: 404 })
-      return NextResponse.json({ error: "This document has been replaced. Refresh to review the current version." }, { status: 409 })
+      return NextResponse.json({
+        error: existing.superseded_by || existing.superseded_at
+          ? "This document has been replaced. Refresh to review the current version."
+          : "Only pending documents can be approved or rejected. Refresh to see the current status.",
+      }, { status: 409 })
     }
     await admin.from("audit_logs").insert({ user_id: actor.id, action: "STUDENT_DOCUMENT_REVIEWED", entity_type: "STUDENT", entity_id: id, metadata: { document_id: documentId, status: body.status, review_feedback: update.review_feedback } })
     return NextResponse.json({ document: data })

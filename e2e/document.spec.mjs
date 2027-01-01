@@ -87,8 +87,8 @@ test('organization-student-document-scope organization document scope and retain
   const ownBytes = Buffer.from('%PDF-1.4\n% own original synthetic evidence\n%%EOF\n');
   const newBytes = Buffer.from('%PDF-1.4\n% own replacement synthetic evidence\n%%EOF\n');
   const foreignBytes = Buffer.from('%PDF-1.4\n% foreign synthetic evidence\n%%EOF\n');
-  const multipart = (buffer) => ({
-    title, category, file: { name: 'evidence.pdf', mimeType: 'application/pdf', buffer },
+  const multipart = (buffer, evidenceTitle = title) => ({
+    title: evidenceTitle, category, file: { name: 'evidence.pdf', mimeType: 'application/pdf', buffer },
   });
   const person = async (name) => (await rows(db.from('users').select('id')
     .eq('email', name + '@skillarc-fixtures.invalid').single())).id;
@@ -97,9 +97,9 @@ test('organization-student-document-scope organization document scope and retain
   );
   const ownPath = '/api/students/' + ownStudent + '/documents';
   const foreignPath = '/api/students/' + foreignStudent + '/documents';
-  const records = (studentId) => rows(db.from('student_documents').select(
+  const records = (studentId, evidenceTitle = title) => rows(db.from('student_documents').select(
     'id, institution_id, version, status, storage_path, checksum_sha256, superseded_by, superseded_at, archived_at, reviewed_by, reviewed_at, review_feedback, updated_at',
-  ).eq('student_id', studentId).eq('title', title).order('version'));
+  ).eq('student_id', studentId).eq('title', evidenceTitle).order('version'));
   const objectNames = async (campus, student) =>
     (await rows(storage.list(`${campus}/${student}/${category.toLowerCase()}`))).map(({ name }) => name).sort();
   const contexts = [];
@@ -170,6 +170,7 @@ test('organization-student-document-scope organization document scope and retain
 
     const reviews = () => rows(db.from('audit_logs').select('id, user_id, metadata')
       .eq('entity_type', 'STUDENT').eq('entity_id', ownStudent).eq('action', 'STUDENT_DOCUMENT_REVIEWED').order('id'));
+    const onlyPending = { error: 'Only pending documents can be approved or rejected. Refresh to see the current status.' };
     const beforeStale = await records(ownStudent);
     const reviewsBeforeStale = await reviews();
     expect(reviewsBeforeStale).toEqual([expect.objectContaining({
@@ -197,6 +198,48 @@ test('organization-student-document-scope organization document scope and retain
       expect(record.checksum_sha256).toBe(createHash('sha256').update(bytes).digest('hex'));
       expect(Buffer.from(await (await rows(storage.download(record.storage_path))).arrayBuffer())).toEqual(bytes);
     }
+
+    const rejectedTitle = 'Synthetic rejected evidence replacement';
+    const firstUpload = await org.post(ownPath, { multipart: multipart(ownBytes, rejectedTitle) });
+    expect(firstUpload.status()).toBe(201);
+    const { document: first } = await firstUpload.json();
+    const firstItem = ownPath + '/' + first.id;
+    const rejected = await org.patch(firstItem, { data: { status: 'REJECTED', review_feedback: 'Synthetic rejection' } });
+    expect(rejected.status()).toBe(200);
+    const secondUpload = await org.post(ownPath, { multipart: multipart(newBytes, rejectedTitle) });
+    expect(secondUpload.status()).toBe(201);
+    const { document: second } = await secondUpload.json();
+    const secondItem = ownPath + '/' + second.id;
+    const rejectedHistory = await records(ownStudent, rejectedTitle);
+    expect(rejectedHistory).toEqual([
+      expect.objectContaining({
+        id: first.id, version: 1, status: 'REJECTED', superseded_by: null, superseded_at: null,
+        reviewed_by: orgActor, review_feedback: 'Synthetic rejection',
+      }),
+      expect.objectContaining({ id: second.id, version: 2, status: 'PENDING' }),
+    ]);
+    const rejectionAudits = await reviews();
+    const staleApproval = await org.patch(firstItem, { data: { status: 'APPROVED' } });
+    expect(staleApproval.status()).toBe(409);
+    expect(await staleApproval.json()).toEqual(onlyPending);
+    expect(await records(ownStudent, rejectedTitle)).toEqual(rejectedHistory);
+    expect(await reviews()).toEqual(rejectionAudits);
+    for (const [record, bytes] of [[rejectedHistory[0], ownBytes], [rejectedHistory[1], newBytes]]) {
+      expect(Buffer.from(await (await rows(storage.download(record.storage_path))).arrayBuffer())).toEqual(bytes);
+    }
+
+    const decisions = await Promise.all(['APPROVED', 'REJECTED'].map((status) => org.patch(secondItem, { data: { status } })));
+    expect(decisions.map((response) => response.status()).sort()).toEqual([200, 409]);
+    const { document: decided } = await decisions.find((response) => response.ok()).json();
+    expect(await decisions.find((response) => response.status() === 409).json()).toEqual(onlyPending);
+    const finalHistory = await records(ownStudent, rejectedTitle);
+    expect(finalHistory[0]).toEqual(rejectedHistory[0]);
+    expect(finalHistory[1]).toMatchObject({ id: second.id, status: decided.status, reviewed_by: orgActor });
+    const decisionAudits = await reviews();
+    expect(decisionAudits).toHaveLength(rejectionAudits.length + 1);
+    expect(decisionAudits.filter((entry) => entry.metadata.document_id === second.id)).toEqual([
+      expect.objectContaining({ user_id: orgActor, metadata: expect.objectContaining({ status: decided.status }) }),
+    ]);
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
   }
