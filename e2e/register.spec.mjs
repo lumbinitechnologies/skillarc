@@ -255,7 +255,7 @@ test('attendance-advisories-disabled organization opt-out hides staff monitoring
   await expect(page.getByRole('link',{name:'Interventions'})).toHaveCount(0);
   expect.soft(await page.getByText('At-Risk Sections',{exact:true}).count()).toBe(0);
   await page.keyboard.press('Control+k');
-  const input = page.getByPlaceholder(/Search pages, students/);
+  const input = page.getByRole('combobox', { name: 'Search pages and records' });
   await input.fill('Interventions');
   await expect.soft(page.getByText('Interventions',{exact:true})).toHaveCount(0,{timeout:1500});
   await page.keyboard.press('Escape');

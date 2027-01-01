@@ -185,6 +185,7 @@ export function SectionsClientPage({
 
       <Card className="p-6">
         <SectionsList
+          eligibleAdvisorIds={facultyAdvisors.map((advisor) => advisor.id)}
           sections={sections}
           isLoading={isLoading}
           onEdit={handleOpenDialog}

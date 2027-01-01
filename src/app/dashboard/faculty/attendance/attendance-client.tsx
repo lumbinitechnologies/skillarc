@@ -44,6 +44,7 @@ interface Props {
   programs: AcademicOption[]
   sections: AcademicOption[]
   subjects: AcademicOption[]
+  mayReviewLeave: boolean
   initialLeaveApplications?: LeaveApplication[]
 }
 
@@ -55,6 +56,7 @@ export default function AttendanceClient({
   programs,
   sections,
   subjects,
+  mayReviewLeave,
   initialLeaveApplications = EMPTY_DEFAULT_OPTIONS,
 }: Props) {
   const [activeTab, setActiveTab] = useState<"attendance" | "leaves">("attendance")
@@ -434,7 +436,7 @@ export default function AttendanceClient({
                       </div>
 
                       {/* Action Buttons for Pending */}
-                      {isPending && (
+                      {isPending && mayReviewLeave && (
                         <div className="flex items-center justify-end gap-2.5 pt-1">
                           <button
                             type="button"

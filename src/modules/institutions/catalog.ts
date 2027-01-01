@@ -88,11 +88,17 @@ export async function changeCatalog(request: Request, table: Catalog, recordId?:
     if (!department.data) return forbidden()
   }
   if ("faculty_advisor_id" in values && typeof values.faculty_advisor_id === "string") {
-    const advisor = await db.from("users").select("id").eq("institution_id", campus)
+    // Unchanged legacy assignments remain editable; only a new selection must qualify.
+    const current = recordId ? await db.from("sections").select("faculty_advisor_id")
+      .eq("institution_id", campus).eq("id", recordId).maybeSingle() : null
+    if (current?.error) return unavailable()
+    if (recordId && !current?.data) return forbidden()
+    const unchanged = current?.data?.faculty_advisor_id === values.faculty_advisor_id
+    const advisor = unchanged ? null : await db.from("users").select("id").eq("institution_id", campus)
       .eq("id", values.faculty_advisor_id).eq("is_active", true)
-      .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD]).maybeSingle()
-    if (advisor.error) return unavailable()
-    if (!advisor.data) return forbidden()
+      .eq("role", ROLES.FACULTY).maybeSingle()
+    if (advisor?.error) return unavailable()
+    if (!unchanged && !advisor?.data) return forbidden()
   }
   if (table === "departments" || table === "programs") {
     let current

@@ -75,14 +75,7 @@ export async function importCatalog(
         values.semester = Number(semester)
         query = query.eq("program_id", program).eq("semester", values.semester)
         key += "/" + program + "/" + values.semester
-        const advisor = clean(row.faculty_advisor_email)
-        if (advisor) {
-          const { data, error } = await db.from("users").select("id").eq("institution_id", campus)
-            .eq("is_active", true).in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
-            .ilike("email", like(advisor)).maybeSingle()
-          if (error || !data) throw new RowError("Check the advisor email.")
-          values.faculty_advisor_id = data.id
-        }
+
       }
     }
     if (seen.has(key)) return "skipped"
@@ -90,6 +83,21 @@ export async function importCatalog(
     if (error) throw error
     if (matches.length > 1) throw new RowError("Multiple matching records. Check the program and name.")
     const existing = matches[0]
+    const advisor = entity === "sections" ? clean(row.faculty_advisor_email) : ""
+    if (advisor) {
+      // Retaining an existing incompatible assignment is not a new appointment.
+      const current = existing?.faculty_advisor_id
+        ? await db.from("users").select("id,email").eq("id", existing.faculty_advisor_id).maybeSingle()
+        : null
+      if (current?.error) throw current.error
+      if (current?.data?.email?.toLowerCase() !== advisor.toLowerCase()) {
+        const { data, error } = await db.from("users").select("id").eq("institution_id", campus)
+          .eq("is_active", true).eq("role", ROLES.FACULTY)
+          .ilike("email", like(advisor)).maybeSingle()
+        if (error || !data) throw new RowError("Advisor must be an active Faculty member at this campus.")
+        values.faculty_advisor_id = data.id
+      }
+    }
     if (existing) {
       seen.add(key)
       if (entity === "departments") return "skipped"

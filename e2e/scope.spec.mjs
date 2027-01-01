@@ -76,7 +76,9 @@ test('hod-department-only-isolation campus and department rosters', async ({
   const other = '[Synthetic] neighbor';
   try {
     await signIn(campus, 'admin', '/dashboard/institution-admin/students');
-    await expect(campus.getByText(other, { exact: true }).first()).toBeVisible();
+    const campusRoster = await campus.request.get('/api/students?search=neighbor');
+    expect(campusRoster.status()).toBe(200);
+    expect((await campusRoster.json()).students.map(row => row.name)).toContain(other);
   } finally {
     await campus.close();
   }
@@ -88,6 +90,9 @@ test('hod-department-only-isolation campus and department rosters', async ({
   const names = (await roster.json()).students.map((row) => row.name);
   expect(names).toContain('[Synthetic v1] student');
   expect(names).not.toContain(other);
+  const searchOther = await page.request.get('/api/students?search=neighbor');
+  expect(searchOther.status()).toBe(200);
+  expect((await searchOther.json()).students).toHaveLength(0);
   const outside = await page.request.get('/api/students?department_id=' + fixtureId(701));
   expect(outside.status()).toBe(403);
   await page.goto('/dashboard/hod/sections');

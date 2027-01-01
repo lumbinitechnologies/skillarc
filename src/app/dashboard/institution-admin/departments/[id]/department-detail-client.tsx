@@ -133,11 +133,11 @@ export function DepartmentDetailClient({
   const [importEntity, setImportEntity] = useState<"students" | "faculty" | "parents" | "subjects">("students")
 
   const [isLoading, setIsLoading] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "parent" | "subject" } | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "parent" | "subject"; revision?: number } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
 
   const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "parent" | "subject") => {
-    setDeleteTarget({ id, type })
+    setDeleteTarget({ id, type, revision: type === "faculty" ? faculty.find((f) => f.id === id)?.membership_revision : undefined })
     setDeleteOpen(true)
   }
 
@@ -149,7 +149,7 @@ export function DepartmentDetailClient({
 
     if (type === "program") await handleDeleteProgram(id)
     else if (type === "section") await handleDeleteSection(id)
-    else if (type === "faculty") await handleDeleteFaculty(id)
+    else if (type === "faculty") await handleDeleteFaculty(id, deleteTarget.revision)
     else if (type === "parent") await handleDeleteParent(id)
     else if (type === "subject") await handleDeleteSubject(id)
   }
@@ -170,8 +170,8 @@ export function DepartmentDetailClient({
         }
       case "faculty":
         return {
-          title: "Delete Faculty Member",
-          desc: "Are you sure you want to remove this faculty member? Their timetable slots and subject assignments will be unassigned."
+          title: `Suspend ${faculty.find((f) => f.id === deleteTarget.id)?.name ?? "Faculty Member"}?`,
+          desc: "This suspends access and retains teaching records and timetable assignments. Program Head oversight assignments are revoked and must be assigned again if access is restored. Review teaching coverage separately."
         }
       case "parent":
         return {
@@ -485,17 +485,18 @@ export function DepartmentDetailClient({
     }
   }
 
-  const handleDeleteFaculty = async (facultyId: string) => {
+  const handleDeleteFaculty = async (facultyId: string, revision?: number) => {
     setIsLoading(true)
     try {
-      const res = await fetch(`/api/faculty/${facultyId}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete faculty")
+      const res = await fetch(`/api/faculty/${facultyId}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }) })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(result.error || "Failed to suspend faculty")
       await loadFaculty()
-      toast({ title: "Success", description: "Faculty member removed" })
+      toast({ title: "Suspended", description: "Staff access is suspended. Teaching records remain; program oversight must be reassigned if needed." })
     } catch (error) {
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete faculty",
+        description: error instanceof Error ? error.message : "Failed to suspend faculty",
         variant: "destructive",
       })
     } finally {
@@ -876,6 +877,7 @@ export function DepartmentDetailClient({
             <Card className="p-6 shadow-sm border border-slate-100">
               <SectionsList
                 sections={sections}
+                eligibleAdvisorIds={allFacultyAdvisors.map((advisor) => advisor.id)}
                 isLoading={isLoading}
                 onEdit={(s) => {
                   setSelectedSection(s)
@@ -1191,6 +1193,8 @@ export function DepartmentDetailClient({
         onConfirm={handleConfirmDelete}
         title={deleteConfig.title}
         description={deleteConfig.desc}
+        confirmLabel={deleteTarget?.type === "faculty" ? "Suspend" : "Delete"}
+        loadingLabel={deleteTarget?.type === "faculty" ? "Suspending..." : "Deleting..."}
         loading={isLoading}
       />
 

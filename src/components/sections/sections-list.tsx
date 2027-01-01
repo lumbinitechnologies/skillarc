@@ -6,6 +6,7 @@ import { useTerms, useIsSchool } from "@/lib/org-type-context"
 
 interface SectionsListProps {
   sections: SectionWithFacultyAdvisor[]
+  eligibleAdvisorIds: string[]
   isLoading?: boolean
   onEdit?: (section: SectionWithFacultyAdvisor) => void
   onDelete?: (sectionId: string) => void
@@ -54,6 +55,7 @@ const font = "'Plus Jakarta Sans', 'DM Sans', sans-serif"
 
 export function SectionsList({
   sections,
+  eligibleAdvisorIds,
   isLoading = false,
   onEdit,
   onDelete,
@@ -110,6 +112,7 @@ export function SectionsList({
         const semColor = isSchool ? getProgramColor(section.program?.name) : (semesterColors[section.semester] ?? semesterColors[8])
         const progColor = getProgramColor(section.program?.name)
         const hasAdvisor = !!section.faculty_advisor
+        const incompatibleAdvisor = !!section.faculty_advisor_id && !eligibleAdvisorIds.includes(section.faculty_advisor_id)
         const enrolled = section.student_count ?? 0
 
         return (
@@ -190,6 +193,7 @@ export function SectionsList({
                   </div>
                 </div>
 
+                {incompatibleAdvisor && <p className="text-sm text-amber-700">Existing advisor is not an active Faculty member at this campus. Review this assignment.</p>}
                 {/* Faculty Advisor */}
                 {hasAdvisor ? (
                   <div style={{

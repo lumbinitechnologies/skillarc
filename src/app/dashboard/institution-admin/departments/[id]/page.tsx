@@ -164,7 +164,8 @@ export default async function DepartmentDetailPage({ params }: PageProps) {
     .from("users")
     .select("id, name, email")
     .eq("institution_id", institutionId)
-    .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
+    .eq("role", ROLES.FACULTY)
+    .eq("is_active", true)
     .order("name")
 
   // 7. Fetch subjects/courses for these programs

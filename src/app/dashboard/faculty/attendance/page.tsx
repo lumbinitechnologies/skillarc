@@ -140,6 +140,7 @@ export default async function AttendancePage() {
       programs={programs ?? []}
       sections={sections ?? []}
       subjects={subjects ?? []}
+      mayReviewLeave={profile.role === ROLES.FACULTY && !profile.isImpersonating}
       initialLeaveApplications={leaveApplications ?? []}
     />
   )
