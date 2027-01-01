@@ -11,38 +11,60 @@ test('DOC-01 private upload, denial, unchanged list and owner download', async (
   const path = '/api/students/' + process.env.WEB_STUDENT + '/documents';
   const body = {
     title: 'Synthetic evidence',
-    category: 'OTHER_SUPPORTING_EVIDENCE',
+    category: 'ACADEMIC_DOCUMENT',
     file: { name: 'pixel.png', mimeType: 'image/png', buffer: sample },
   };
   const contexts = [];
-  async function session(name) {
+  async function session(name, destination) {
     const context = await browser.newContext();
     contexts.push(context);
     const page = await context.newPage();
-    await signIn(page, name);
-    return context.request;
+    await signIn(page, name, destination);
+    return page;
   }
   try {
-    const admin = await session('admin');
+    const adminPage = await session('admin', '/dashboard/institution-admin/students');
+    const admin = adminPage.request;
     const rejected = await admin.post(path, {
       multipart: { ...body, file: { ...body.file, mimeType: 'text/plain' } },
     });
     expect(rejected.status()).toBe(415);
     const before = (await (await admin.get(path)).json()).documents;
     expect(before).toHaveLength(0);
-    const upload = await admin.post(path, { multipart: body });
+    const email = 'student@skillarc-fixtures.invalid';
+    await adminPage.getByPlaceholder('Search by name, email or registration number...').fill(email);
+    await adminPage.getByRole('row').filter({ hasText: email }).click();
+    await adminPage.getByRole('tab', { name: 'Documents', exact: true }).click();
+    const panel = adminPage.getByRole('tabpanel', { name: 'Documents' });
+    const form = panel.locator('form');
+    const titleInput = form.getByPlaceholder('Document title');
+    const fileInput = form.locator('input[type="file"]');
+    const categoryInput = form.locator('select');
+    await titleInput.fill(body.title);
+    await categoryInput.selectOption(body.category);
+    await fileInput.setInputFiles(body.file);
+    const [upload] = await Promise.all([
+      adminPage.waitForResponse((response) => new URL(response.url()).pathname === path && response.request().method() === 'POST'),
+      form.getByRole('button', { name: 'Upload document' }).click(),
+    ]);
     expect(upload.status()).toBe(201);
+    await expect(panel.getByText(body.title, { exact: true })).toBeVisible();
+    await expect(titleInput).toHaveValue('');
+    await expect(fileInput).toHaveValue('');
+    await expect(categoryInput).toHaveValue('OTHER_SUPPORTING_EVIDENCE');
+    await expect(panel.getByRole('alert')).toHaveCount(0);
     const { document } = await upload.json();
     expect(document.institution_id).toBe(fixtureId(100));
     expect(document.student_id).toBe(process.env.WEB_STUDENT);
+    expect(document.category).toBe(body.category);
     expect(document.checksum_sha256).toBe(createHash('sha256').update(sample).digest('hex'));
     const item = path + '/' + document.id;
-    const foreign = await session('admin-au');
+    const foreign = (await session('admin-au')).request;
     const denied = await foreign.get(item);
     expect(denied.status()).toBe(403);
     expect((await denied.json()).url).toBeUndefined();
     expect((await foreign.post(path, { multipart: body })).status()).toBe(403);
-    const owner = await session('student');
+    const owner = (await session('student')).request;
     const after = (await (await owner.get(path)).json()).documents;
     expect(after.map((d) => d.id)).toEqual([document.id]);
     const response = await owner.get(item);
@@ -76,7 +98,7 @@ test('organization-student-document-scope organization document scope and retain
   const ownPath = '/api/students/' + ownStudent + '/documents';
   const foreignPath = '/api/students/' + foreignStudent + '/documents';
   const records = (studentId) => rows(db.from('student_documents').select(
-    'id, institution_id, version, status, storage_path, checksum_sha256, superseded_by, archived_at, reviewed_by, review_feedback',
+    'id, institution_id, version, status, storage_path, checksum_sha256, superseded_by, superseded_at, archived_at, reviewed_by, reviewed_at, review_feedback, updated_at',
   ).eq('student_id', studentId).eq('title', title).order('version'));
   const objectNames = async (campus, student) =>
     (await rows(storage.list(`${campus}/${student}/${category.toLowerCase()}`))).map(({ name }) => name).sort();
@@ -145,10 +167,26 @@ test('organization-student-document-scope organization document scope and retain
       { id: own.id, version: 1, status: 'ARCHIVED' },
     ]);
     expect(listed.every((entry) => !('storage_path' in entry) && !('storage_bucket' in entry))).toBe(true);
+
+    const reviews = () => rows(db.from('audit_logs').select('id, user_id, metadata')
+      .eq('entity_type', 'STUDENT').eq('entity_id', ownStudent).eq('action', 'STUDENT_DOCUMENT_REVIEWED').order('id'));
+    const beforeStale = await records(ownStudent);
+    const reviewsBeforeStale = await reviews();
+    expect(reviewsBeforeStale).toEqual([expect.objectContaining({
+      user_id: orgActor, metadata: expect.objectContaining({ document_id: own.id, status: 'APPROVED' }),
+    })]);
+    const stale = await org.patch(ownItem, {
+      data: { status: 'APPROVED', review_feedback: 'Stale review must never be recorded' },
+    });
+    expect(stale.status()).toBe(409);
+    expect(await stale.json()).toEqual({ error: 'This document has been replaced. Refresh to review the current version.' });
+    expect(await reviews()).toEqual(reviewsBeforeStale);
+
     await expectSignedBytes(org, ownItem, ownBytes);
     await expectSignedBytes(org, ownPath + '/' + next.id, newBytes);
 
     const stored = await records(ownStudent);
+    expect(stored).toEqual(beforeStale);
     expect(stored).toHaveLength(2);
     expect(stored[0]).toMatchObject({
       id: own.id, version: 1, status: 'ARCHIVED', superseded_by: next.id, reviewed_by: orgActor,

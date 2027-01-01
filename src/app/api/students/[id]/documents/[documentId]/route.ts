@@ -36,10 +36,18 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     const body = await request.json()
     if (!STUDENT_DOCUMENT_STATUSES.includes(body?.status)) return NextResponse.json({ error: "Invalid review status" }, { status: 400 })
     const update = { status: body.status, review_feedback: body.review_feedback ? String(body.review_feedback).slice(0, 2000) : null, reviewed_by: actor.id, reviewed_at: new Date().toISOString(), archived_at: body.status === "ARCHIVED" ? new Date().toISOString() : null, updated_at: new Date().toISOString() }
+    // Test supersession in the update so it is rechecked if replacement holds the row lock.
     const { data, error } = await admin.from("student_documents").update(update).eq("id", documentId)
-      .eq("student_id", id).eq("institution_id", student.institution_id).select(studentDocumentFields).maybeSingle()
+      .eq("student_id", id).eq("institution_id", student.institution_id)
+      .is("superseded_by", null).is("superseded_at", null).select(studentDocumentFields).maybeSingle()
     if (error) throw error
-    if (!data) return NextResponse.json({ error: "Document not found" }, { status: 404 })
+    if (!data) {
+      const { data: existing, error: lookupError } = await admin.from("student_documents").select("id")
+        .eq("id", documentId).eq("student_id", id).eq("institution_id", student.institution_id).maybeSingle()
+      if (lookupError) throw lookupError
+      if (!existing) return NextResponse.json({ error: "Document not found" }, { status: 404 })
+      return NextResponse.json({ error: "This document has been replaced. Refresh to review the current version." }, { status: 409 })
+    }
     await admin.from("audit_logs").insert({ user_id: actor.id, action: "STUDENT_DOCUMENT_REVIEWED", entity_type: "STUDENT", entity_id: id, metadata: { document_id: documentId, status: body.status, review_feedback: update.review_feedback } })
     return NextResponse.json({ document: data })
   } catch (error) {

@@ -393,8 +393,10 @@ function ProfileGroup({ title, children }: { title: string; children: React.Reac
   return <section className="space-y-3 rounded-2xl bg-slate-50/70 p-3"><h3 className="text-sm font-semibold text-slate-800">{title}</h3>{children}</section>
 }
 
+const defaultDocumentCategory = "OTHER_SUPPORTING_EVIDENCE"
+
 function DocumentsPanel({ studentId, documents, setDocuments, busy, setBusy }: { studentId: string; documents: StudentDocument[]; setDocuments: (docs: StudentDocument[]) => void; busy: boolean; setBusy: (busy: boolean) => void }) {
-  const [category, setCategory] = useState<typeof STUDENT_DOCUMENT_CATEGORIES[number]>("OTHER_SUPPORTING_EVIDENCE")
+  const [category, setCategory] = useState<typeof STUDENT_DOCUMENT_CATEGORIES[number]>(defaultDocumentCategory)
   const [filterCategory, setFilterCategory] = useState("ALL")
   const [filterStatus, setFilterStatus] = useState("ALL")
   const [title, setTitle] = useState("")
@@ -409,7 +411,8 @@ function DocumentsPanel({ studentId, documents, setDocuments, busy, setBusy }: {
 
   async function upload(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const file = new FormData(event.currentTarget).get("file")
+    const form = event.currentTarget
+    const file = new FormData(form).get("file")
     if (!(file instanceof File) || !title.trim()) return
     setBusy(true)
     setError("")
@@ -424,9 +427,10 @@ function DocumentsPanel({ studentId, documents, setDocuments, busy, setBusy }: {
       const response = await fetch(`/api/students/${studentId}/documents`, { method: "POST", body })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || "Document upload failed")
-      await reload()
-      event.currentTarget.reset()
+      form.reset()
       setTitle("")
+      setCategory(defaultDocumentCategory)
+      await reload()
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : "Document upload failed")
     } finally {
@@ -511,20 +515,20 @@ function GuardianPanel({
   const [error, setError] = useState("")
   const [saved, setSaved] = useState(false)
 
-  const [parentName, setParentName] = useState(initialGuardian?.parent?.name ?? "")
-  const [parentEmail, setParentEmail] = useState(initialGuardian?.parent?.email ?? "")
-  const [parentPhone, setParentPhone] = useState(initialGuardian?.parent?.phone ?? "")
-  const [relationship, setRelationship] = useState(initialGuardian?.relationship ?? "Guardian")
+  const [parentName, setParentName] = useState("")
+  const [parentEmail, setParentEmail] = useState("")
+  const [parentPhone, setParentPhone] = useState("")
+  const [relationship, setRelationship] = useState("Guardian")
 
   const [resetInputs0, setResetInputs0] = useState<readonly unknown[] | null>(null)
-  const nextResetInputs0 = [initialGuardian, studentId]
+  const nextResetInputs0 = [studentId]
   if (resetInputs0 === null || nextResetInputs0.some((value, index) => !Object.is(value, resetInputs0[index]))) {
     setResetInputs0(nextResetInputs0)
 
-    setParentName(initialGuardian?.parent?.name ?? "")
-    setParentEmail(initialGuardian?.parent?.email ?? "")
-    setParentPhone(initialGuardian?.parent?.phone ?? "")
-    setRelationship(initialGuardian?.relationship ?? "Guardian")
+    setParentName("")
+    setParentEmail("")
+    setParentPhone("")
+    setRelationship("Guardian")
     setEditing(false)
     setError("")
     setSaved(false)
@@ -581,14 +585,14 @@ function GuardianPanel({
       <div className="flex items-center justify-between">
         <div>
           <h3 className="font-semibold text-base">Guardian / Parent</h3>
-          <p className="text-sm text-muted-foreground mt-0.5">Primary contact linked to this student</p>
+          <p className="text-sm text-muted-foreground mt-0.5">One guardian linked to this student. Review all links and unlink students in Parents.</p>
         </div>
         {!editing && (
           <button
             onClick={() => setEditing(true)}
             className="rounded-md border px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
           >
-            {initialGuardian ? "Edit" : "Add Guardian"}
+            {initialGuardian ? "Add Another Guardian" : "Add Guardian"}
           </button>
         )}
       </div>
@@ -609,8 +613,11 @@ function GuardianPanel({
         </div>
       )}
 
+      {saved && !editing && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">Guardian linked. Existing guardian links remain. Review or unlink them in Parents.</p>}
+
       {editing && (
         <form onSubmit={handleSave} className="space-y-4">
+          <p className="text-sm text-slate-600">This adds a guardian; existing guardian links remain. Review or unlink them in Parents.</p>
           <div className="grid grid-cols-2 gap-3">
             <label className="block rounded-xl border p-3">
               <span className="block text-xs uppercase tracking-wide text-muted-foreground mb-1">Full Name <span className="text-red-500">*</span></span>
@@ -658,7 +665,6 @@ function GuardianPanel({
             </label>
           </div>
           {error && <p role="alert" className="rounded-lg bg-red-50 p-3 text-sm text-red-700">{error}</p>}
-          {saved && <p role="status" className="rounded-lg bg-green-50 p-3 text-sm text-green-700">Guardian saved and linked.</p>}
           <div className="flex gap-2">
             <button
               type="button"
@@ -672,7 +678,7 @@ function GuardianPanel({
               disabled={saving}
               className="rounded-md bg-violet-600 px-4 py-2 text-sm font-medium text-white disabled:opacity-50 hover:bg-violet-700 transition-colors"
             >
-              {saving ? "Saving…" : initialGuardian ? "Update Guardian" : "Create & Link Guardian"}
+              {saving ? "Saving…" : "Create & Link Guardian"}
             </button>
           </div>
           <p className="text-xs text-slate-400">
