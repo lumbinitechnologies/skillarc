@@ -351,40 +351,23 @@ export async function submitAssignmentAction(data: {
     return {success:false,error:"Could not submit. Check your answers, attachment and access, then retry."}
   }
 
-  // Insert notification for the faculty member
   try {
-    const { data: assignment } = await supabase
-      .from("assignments")
-      .select("title, faculty_id")
-      .eq("id", data.assignment_id)
-      .single()
-
-    if (assignment) {
-      const { data: faculty } = await supabase
-        .from("staff")
-        .select("user_id")
-        .eq("id", assignment.faculty_id)
-        .single()
-
-      const { data: studentUser } = await supabase
-        .from("students")
-        .select("users(name)")
-        .eq("id", user.id)
-        .single()
-
-      if (faculty?.user_id) {
-        const studentName = (Array.isArray(studentUser?.users) ? studentUser.users[0] : studentUser?.users)?.name || "A student"
-        await dispatchNotification({
-          userId: faculty.user_id,
-          category: "submissions",
-          title: "📥 New Submission Received",
-          message: `${studentName} submitted their solution for "${assignment.title}".`,
-          link: `/dashboard/faculty/subjects/${data.subject_id}`,
-        })
-      }
+    const recipient = await createSupabaseAdminClient().rpc("coursework_notification_recipient", {
+      p_learner: user.id,
+      p_submission: saved.id,
+    })
+    if (recipient.error) throw recipient.error
+    if (recipient.data) {
+      await dispatchNotification({
+        userId: recipient.data,
+        category: "submissions",
+        title: "New submission received",
+        message: `A learner submitted work for “${assignment.title}”.`,
+        link: `/dashboard/faculty/subjects/${assignment.subject_id}`,
+      })
     }
-  } catch (notifErr) {
-    console.error("Failed to dispatch submission notification:", notifErr)
+  } catch {
+    console.error("Could not confirm coursework notification delivery")
   }
 
   revalidatePath(`/dashboard/faculty/subjects/${data.subject_id}`)

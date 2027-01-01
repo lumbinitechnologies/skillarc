@@ -31,7 +31,7 @@ createServer(async (req, res) => {
       body += part;
       if (body.length > 262144) return send(413, {});
     }
-    const { to, subject, text } = JSON.parse(body);
+    const { to, subject, text, html } = JSON.parse(body);
     const recipients = [to].flat();
     if (recipients.some(email => typeof email !== 'string' || !/^[^@\s]+@[^@\s]+\.invalid$/i.test(email)))
       return send(400, {});
@@ -41,7 +41,7 @@ createServer(async (req, res) => {
     }
     for (const email of recipients) {
       const messages = inbox.get(email) ?? [];
-      messages.push({ subject, text });
+      messages.push({ subject, text, html });
       inbox.set(email, messages);
     }
     send(200, { id: randomUUID() });

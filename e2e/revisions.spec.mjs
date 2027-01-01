@@ -1,5 +1,6 @@
 import { test, expect, signIn } from './roles.mjs';
 import { asUser, fixtures, rows } from './local.mjs';
+import { messages } from './mail.mjs';
 import { fixtureId as id } from '../scripts/fixtures/academic.mjs';
 import { task, course, subject, facultyPage, assignmentPage, person } from './course.mjs';
 
@@ -17,17 +18,33 @@ test('faculty-review-submissions compare both versions and evaluate only the int
 })=>{
   const name='Harbour study';
   const key=await task(1550,name);
-  const {reader,partner}=await course();
+  const {db,teacher,reader,partner}=await course();
+  const teacherEmail='lab-tutor@skillarc-fixtures.invalid';
+  const notification=()=>rows(db.from('notifications').select('id,link').eq('user_id',teacher)
+    .eq('title','New submission received').like('message','%'+name+'%'));
+  const delivered=async()=>(await messages(teacherEmail)).filter(mail=>mail.subject==='New submission received | SkillArc'
+    && (mail.html ?? mail.text ?? '').includes(name));
+  const override=db.from('notification_preferences');
+  const [settings]=await rows(override.select('user_id,category,email_enabled,push_enabled')
+    .eq('user_id',teacher).eq('category','submissions'));
+  const setChannels=(enabled)=>rows(db.from('notification_preferences').upsert({
+    user_id:teacher,category:'submissions',email_enabled:enabled,push_enabled:enabled,
+  },{onConflict:'user_id,category'}));
   const staff=await browser.newPage();
   const peer=await browser.newPage();
   const first='Walk along the southern bank.';
   const second='Take the ferry upriver.';
   const separate='Follow the signs to the pier.';
   try {
+    await setChannels(true);
+    const beforeDelivery=(await delivered()).length;
     await login('lab-reader',assignmentPage(key));
     await answer(page).fill(first);
     await submit(page).click();
     await expect(edit(page)).toBeVisible();
+    await expect.poll(async()=>(await notification()).map(item=>item.link)).toEqual([facultyPage]);
+    await expect.poll(async()=>(await delivered()).length).toBe(beforeDelivery+1);
+    await setChannels(false);
     await page.reload();
     await expect(page.getByText(first,{exact:true})).toBeVisible();
     const [original]=await read(key,reader);
@@ -77,7 +94,13 @@ test('faculty-review-submissions compare both versions and evaluate only the int
     await expect(staff.getByText(/Draft saved/i).first()).toBeVisible();
     expect(await read(key,partner)).toEqual(before);
     expect((await read(key,reader))[0]).toMatchObject({revision:2,grade:null,feedback:null});
-  } finally {await Promise.all([staff.close(),peer.close()]);}
+    expect(await notification()).toHaveLength(1);
+    expect(await delivered()).toHaveLength(beforeDelivery+1);
+  } finally {
+    if(settings) await rows(db.from('notification_preferences').upsert(settings,{onConflict:'user_id,category'}));
+    else await rows(db.from('notification_preferences').delete().eq('user_id',teacher).eq('category','submissions'));
+    await Promise.all([staff.close(),peer.close()]);
+  }
 });
 
 test('submission-conflicts simultaneous first attempts, stale changes, duplicate content and revocation',async ()=>{

@@ -165,12 +165,7 @@ export function NotificationsFormClient() {
     try {
       const res = await fetch("/api/account/notifications/test", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          category: "announcements",
-          title: "🔔 SkillArc Notification Test",
-          message: "This is a test of your notification settings.",
-        }),
+
       })
 
       const data = await res.json()
@@ -338,12 +333,12 @@ export function NotificationsFormClient() {
               {testingNotif ? (
                 <>
                   <Loader2 size={13} className="animate-spin" />
-                  <span>Dispatching...</span>
+                  <span>Running simulation...</span>
                 </>
               ) : (
                 <>
                   <Sparkles size={13} />
-                  <span>⚡ Send Test Notification</span>
+                  <span>Run notification simulation</span>
                 </>
               )}
             </button>
@@ -374,7 +369,7 @@ export function NotificationsFormClient() {
                 <CheckCircle2 size={16} />
               </div>
               <div className="space-y-1">
-                <p className="text-xs font-black text-slate-950">Test Notification Result</p>
+                <p className="text-xs font-black text-slate-950">Simulation result</p>
                 <div className="text-xs text-slate-700 space-y-0.5">
                   <p>
                     • <strong>In-app Bell</strong>: {!testResult.pushEnabled ? "In-app alerts are off or unavailable." : testResult.pushSaved ? "An in-app test was saved." : "The in-app test could not be saved."}
@@ -383,10 +378,8 @@ export function NotificationsFormClient() {
                     • <strong>Email Delivery</strong>:{" "}
                     {!testResult.emailEnabled ? (
                       <span className="text-slate-500 font-semibold">⏸️ Announcements email channel disabled.</span>
-                    ) : testResult.emailSent ? (
-                      <span className="text-emerald-700 font-semibold">Email test accepted for delivery.</span>
                     ) : (
-                      <span className="text-rose-700 font-semibold">Email delivery is unavailable. Try again later.</span>
+                      <span className="text-slate-700 font-semibold">Simulated only; no email was sent.</span>
                     )}
                   </p>
                 </div>
