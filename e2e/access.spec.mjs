@@ -83,35 +83,51 @@ test('faculty-advisor-leave-identities distinguish two learners without granting
   const campus = fixtureId(100);
   const advisor = process.env.WEB_UNASSIGNED;
   const learners = [process.env.WEB_JUNIOR, process.env.WEB_SENIOR];
-  const ids = [fixtureId(1851), fixtureId(1852)];
+  const ids = [fixtureId(1851), fixtureId(1852), fixtureId(1853)];
   const reason = 'Synthetic identical advisor request';
-  const day = new Date(Date.now() + 2 * 86400000).toISOString().slice(0,10);
+  const laterReason = 'Synthetic later request without registration';
+  const day = offset => new Date(Date.now() + offset*86400000).toISOString().slice(0,10);
+  const status = id => rows(db.from('leave_applications').select('status').eq('id',id).single());
   const previous = await rows(db.from('sections').select('faculty_advisor_id').eq('id',section).single());
+  const senior = () => db.from('students').select('registration_number').eq('id',learners[1]).single();
+  const oldRegistration = await rows(senior());
+  const setRegistration = registration_number => rows(db.from('students').update({registration_number}).eq('id',learners[1]));
   const appointment = id => rows(db.from('sections').update({faculty_advisor_id:id}).eq('id',section));
   const review = () => page.getByRole('button', {name:/Student Leave Requests/}).click();
 
   try {
     await appointment(advisor);
-    await rows(db.from('leave_applications').insert(learners.map((student_id,index) => ({
-      id:ids[index],institution_id:campus,section_id:section,student_id,advisor_id:advisor,from_date:day,to_date:day,reason,status:'PENDING',
+    await setRegistration(null);
+    await rows(db.from('leave_applications').insert(ids.map((id,index) => ({
+      id, institution_id:campus, section_id:section, student_id:learners[index === 0 ? 0 : 1],
+      advisor_id:advisor, from_date:day(2+index), to_date:day(2+index),
+      reason:index === 2 ? laterReason : reason, status:'PENDING',
     }))));
     const teacher = await asUser('unassigned');
     expect(await rows(teacher.from('students').select('id').in('id',learners))).toEqual([]);
     await login('unassigned','/dashboard/faculty/attendance');
     await review();
-    for (const name of ['junior','senior']) {
-      await expect(page.getByRole('heading',{name:'[Synthetic] '+name,exact:true})).toBeVisible();
-      await expect(page.getByText('SYN-'+name,{exact:true})).toBeVisible();
-    }
-    await expect(page.getByText(reason,{exact:true})).toHaveCount(2);
+    await expect(page.getByRole('heading',{name:'[Synthetic] junior',exact:true})).toBeVisible();
+    await expect(page.getByText('SYN-junior',{exact:true})).toBeVisible();
+    await expect(page.getByText('Student ID '+learners[1],{exact:true})).toHaveCount(2);
+    await expect(page.getByText(reason)).toHaveCount(2);
+    const decide = (requestReason, action) => page.locator('div').filter({
+      has: page.getByRole('heading',{name:'[Synthetic] senior',exact:true}),
+      hasText: requestReason,
+    }).filter({has:page.getByRole('button',{name:action,exact:true})}).last()
+      .getByRole('button',{name:action,exact:true}).click();
+    await decide(reason,'Approve Leave');
+    await expect.poll(() => status(ids[1])).toEqual({status:'APPROVED'});
+    await decide(laterReason,'Reject Leave');
+    await expect.poll(() => status(ids[2])).toEqual({status:'REJECTED'});
     await appointment(previous.faculty_advisor_id);
     await page.reload();
     await review();
-    await expect(page.getByText(reason,{exact:true})).toHaveCount(0);
-    const pending = await rows(db.from('leave_applications').select('status').in('id',ids));
-    expect(pending).toEqual([{status:'PENDING'},{status:'PENDING'}]);
+    await expect(page.getByText(reason)).toHaveCount(0);
+    expect(await status(ids[0])).toEqual({status:'PENDING'});
   } finally {
     await appointment(previous.faculty_advisor_id);
+    await setRegistration(oldRegistration.registration_number);
     await rows(db.from('leave_applications').delete().in('id',ids));
   }
 });

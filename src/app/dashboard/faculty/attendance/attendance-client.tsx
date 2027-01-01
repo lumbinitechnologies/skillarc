@@ -385,7 +385,7 @@ export default function AttendanceClient({
                           <div>
                             <div className="flex items-center gap-2">
                               <h3 className="text-sm font-bold text-slate-900">{leave.studentName}</h3>
-                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-200 text-slate-700">
+                              <span className="break-all text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-200 text-slate-700">
                                 {leave.registrationNumber}
                               </span>
                               <span className="text-xs text-slate-500 font-medium">

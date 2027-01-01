@@ -90,18 +90,25 @@ test('institution-admin-student-drawer-selection ignore late learner data when s
   const firstStarted = Promise.withResolvers();
   const firstDelivered = Promise.withResolvers();
   const firstPath = '**/api/students/' + originalId + '/profile';
+  let requestStarted = false;
   await page.route(firstPath, async route => {
-    const response = await route.fetch();
-    firstStarted.resolve();
-    await delayed.promise;
-    await route.fulfill({response});
-    firstDelivered.resolve();
+    requestStarted = true;
+    try {
+      const response = await route.fetch();
+      firstStarted.resolve();
+      await delayed.promise;
+      await route.fulfill({response});
+      firstDelivered.resolve(null);
+    } catch (error) {
+      firstStarted.resolve();
+      firstDelivered.resolve(error);
+    }
   }, {times:1});
 
   const open = async (name, email) => {
     await page.getByPlaceholder('Search by name, email or registration number...').fill(email);
     await page.getByRole('row').filter({hasText:name}).click();
-    await expect(page.getByRole('heading', {name,exact:true})).toBeVisible();
+    await expect(page.getByRole('heading', {name,level:2,exact:true})).toBeVisible();
   };
   const input = page.locator('input[name="name"]');
   const newPhone = '5550107';
@@ -113,7 +120,7 @@ test('institution-admin-student-drawer-selection ignore late learner data when s
     await open(target.name, 'neighbor@skillarc-fixtures.invalid');
     await expect(input).toHaveValue(target.name);
     delayed.resolve();
-    await firstDelivered.promise;
+    expect(await firstDelivered.promise).toBeNull();
     await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
     await expect(input).toHaveValue(target.name);
     await page.locator('input[name="phone"]').fill(newPhone);
@@ -123,6 +130,7 @@ test('institution-admin-student-drawer-selection ignore late learner data when s
     expect(await studentProfile(originalId)).toEqual(original);
   } finally {
     delayed.resolve();
+    if (requestStarted) await firstDelivered.promise;
     await page.unroute(firstPath);
     await rows(db.from('users').update(target).eq('id',targetId));
     if (!hadTargetDetails) await rows(db.from('student_profile_details').delete().eq('student_id',targetId));

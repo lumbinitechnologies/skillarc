@@ -126,14 +126,14 @@ export default async function AttendancePage() {
   const leaveApplications = (rawLeaves ?? []).map((leave) => {
     const st = studentMap.get(leave.student_id)
     const identity = leaveIdentities.get(leave.id)
-    const identityResolved = !!identity?.student_name?.trim() && !!identity?.registration_number?.trim()
+    const identityResolved = Boolean(identity?.student_name?.trim())
     return {
       ...leave,
       identityResolved,
       studentName: identity?.student_name || st?.name || "Student",
       studentEmail: st?.email || "",
       studentProfileImageUrl: st?.profile_image_url || null,
-      registrationNumber: identity?.registration_number || st?.registration_number || "—",
+      registrationNumber: identity?.registration_number || st?.registration_number || (identityResolved ? `Student ID ${leave.student_id}` : "—"),
       sectionName: sectionMap.get(leave.section_id) || "—",
     }
   })
