@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto"
+import { execFileSync } from "node:child_process"
 import { test, expect, signIn } from "./roles.mjs"
 import { asUser, fixtures, rows } from "./local.mjs"
 import { fixtureId as id } from "../scripts/fixtures/academic.mjs"
@@ -64,6 +65,103 @@ const setup = async (page, email, destination) => {
   await expect(page).toHaveURL(destination)
   await expect(page.getByRole("button", { name: /Log out/ }).first()).toBeVisible()
 }
+
+test("admin-interrupted-identity-recovery review and recover only the original actor's bound invitation without sending mail", async ({ page, login, browser }) => {
+  const db = fixtures()
+  const actor = await person("org-admin")
+  const request = randomUUID()
+  const email = mail("interrupted-identity")
+  const name = "Synthetic interrupted administrator"
+  await login("org-admin", home)
+  const reservation = await rows(db.rpc("change_directory", {
+    p_actor: actor, p: { ...member(campus, email, name), request },
+  }))
+  expect(reservation).toMatchObject({ status: 100, email, binding: expect.any(String) })
+  const created = await db.auth.admin.generateLink({
+    type: "invite", email, options: { data: { directory_reservation: reservation.binding } },
+  })
+  expect(created.error).toBeNull()
+  const identity = created.data.user.id
+  expect(await users(email)).toEqual([])
+  expect(await messages(email)).toHaveLength(0)
+
+  // The disposable runner generates its project name dynamically. Select only
+  // its database on the dedicated test port and age exactly this reservation.
+  const containers = execFileSync("docker", ["ps", "--filter", "publish=58522", "--format", "{{.Names}}"], { encoding: "utf8" }).trim().split("\n")
+  expect(containers).toHaveLength(1)
+  expect(containers[0]).toMatch(/^supabase_db_skillarc-web-[0-9a-f]{8}-[0-9a-f]{3}$/)
+  expect(actor).toMatch(/^[0-9a-f-]{36}$/i)
+  expect(request).toMatch(/^[0-9a-f-]{36}$/i)
+  execFileSync("docker", ["exec", "-i", containers[0], "psql", "-U", "postgres", "-v", "ON_ERROR_STOP=1"], {
+    input: `DO $$ DECLARE changed integer; BEGIN
+      UPDATE skillarc_private.directory_invites SET reserved_at=clock_timestamp()-interval '6 minutes'
+      WHERE actor='${actor}'::uuid AND request_id='${request}'::uuid AND status='RESERVED' AND target_id IS NULL;
+      GET DIAGNOSTICS changed = ROW_COUNT;
+      IF changed <> 1 THEN RAISE EXCEPTION 'Expected one synthetic reservation'; END IF;
+    END $$;`,
+  })
+
+  const recovery = route + "/recovery"
+  const outsider = await enter(browser, "super-admin", admins)
+  try {
+    const foreign = await result(await outsider.request.get(recovery))
+    expect(foreign.some((item) => item.request === request)).toBe(false)
+    expect((await outsider.request.post(recovery, { data: { request } })).status()).toBe(403)
+    expect(await users(email)).toEqual([])
+    const peerEmail = mail("recovery-peer")
+    const peerAuth = await db.auth.admin.createUser({ email: peerEmail, password: process.env.WEB_TEST_PASSWORD, email_confirm: true })
+    expect(peerAuth.error).toBeNull()
+    const peerId = peerAuth.data.user.id
+    let peer
+    try {
+      await rows(db.from("users").insert({ id: peerId, email: peerEmail, name: "Synthetic recovery peer", role: "ORG_ADMIN", organization_id: org, is_active: true }))
+      peer = await browser.newPage()
+      await peer.goto("/auth/login")
+      await peer.getByPlaceholder("institutional.email@edu.com").fill(peerEmail)
+      await peer.getByPlaceholder("Enter your password").fill(process.env.WEB_TEST_PASSWORD)
+      await button(peer, "Sign in").click()
+      await expect(peer).toHaveURL(home)
+      const peerPending = await result(await peer.request.get(recovery))
+      expect(peerPending.some((entry) => entry.request === request)).toBe(false)
+      expect((await peer.request.post(recovery, { data: { request } })).status()).toBe(403)
+      expect(await users(email)).toEqual([])
+    } finally {
+      if (peer) await peer.close()
+      const removed = await db.from("users").delete().eq("id", peerId)
+      const removedAuth = await db.auth.admin.deleteUser(peerId)
+      expect(removed.error).toBeNull()
+      expect(removedAuth.error).toBeNull()
+    }
+    const pending = await result(await page.request.get(recovery))
+    expect(pending).toContainEqual(expect.objectContaining({ request, email, name, role: "INSTITUTION_ADMIN" }))
+    await button(page, "Check interrupted invitations").click()
+    // Scope the control to its text container.
+    const item = page.locator("div").filter({ hasText: email }).filter({ has: button(page, "Review recovery") }).last()
+    await expect(item).toContainText(name)
+    await button(item, "Review recovery").click()
+    const dialog = panel(page, "Recover administrator invitation?")
+    await expect(dialog).toContainText("No email will be sent")
+    const response = page.waitForResponse((value) => value.url().endsWith(recovery) && value.request().method() === "POST")
+    await button(dialog, "Recover administrator").click()
+    expect(await result(await response)).toMatchObject({ id: identity, delivery: "failed", status: 202 })
+    await expect(dialog).toHaveCount(0)
+    await expect(page.getByText(/Administrator recovered\. No email was sent/)).toBeVisible()
+    await expect(item).toHaveCount(0)
+    const recovered = office(page, "[Synthetic v1] India example campus").getByRole("listitem").filter({ hasText: email })
+    await expect(recovered).toBeVisible()
+    await expect(button(recovered, "Resend invitation")).toBeEnabled()
+    const saved = await users(email)
+    expect(saved).toEqual([expect.objectContaining({ id: identity, name, role: "INSTITUTION_ADMIN", is_active: true, institution_id: campus, organization_id: org })])
+    expect(await messages(email)).toHaveLength(0)
+    expect((await result(await page.request.get(recovery))).some((item) => item.request === request)).toBe(false)
+    expect((await page.request.post(recovery, { data: { request } })).status()).toBe(409)
+    expect(await users(email)).toEqual(saved)
+    const history = await rows(db.from("audit_logs").select("action,user_id,metadata").eq("entity_id", identity).eq("action", "ADMINISTRATOR_INVITED"))
+    expect(history).toEqual([expect.objectContaining({ user_id: actor, metadata: expect.objectContaining({ recovered: true, institution_id: campus }) })])
+  } finally {
+    await outsider.close()
+  }
+})
 
 test("organization-admin-cross-institution-management create and update two owned campuses, verify independent records and reject reassignment", async ({
   page,
