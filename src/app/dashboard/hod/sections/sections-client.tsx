@@ -32,7 +32,7 @@ export default function HodSectionsClient({
         icon={<Layers className="h-5 w-5" />}
         eyebrow="HOD Portal"
         title={t.section_plural}
-        subtitle={`${sections.length} ${t.section_plural.toLowerCase()} across the institution.`}
+        subtitle={`${sections.length} ${t.section_plural.toLowerCase()} in your department.`}
       />
 
       {sections.length === 0 ? (
@@ -66,7 +66,7 @@ export default function HodSectionsClient({
               <div className="mt-4 space-y-2">
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <Users className="h-3.5 w-3.5 text-[var(--primary)]" />
-                  <span><span className="font-bold text-slate-800">{sec.studentCount}</span> students enrolled</span>
+                  <span><span className="font-bold text-slate-800">{sec.studentCount}</span> {sec.studentCount === 1 ? "student" : "students"} assigned</span>
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <UserCheck className="h-3.5 w-3.5 text-emerald-500" />

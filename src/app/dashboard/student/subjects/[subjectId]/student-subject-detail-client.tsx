@@ -31,7 +31,6 @@ import {
   Play,
   ClipboardList,
   FolderKanban,
-  Star,
   Printer,
   X
 } from "lucide-react"
@@ -54,6 +53,7 @@ interface StudentSubjectDetailClientProps {
   assignments: AcademicAssignment[]
   submissions: AcademicSubmission[]
   classmates: AcademicStudent[]
+  videoEnabled: boolean
   meetings: CourseMeeting[]
   attendanceEntries: AttendanceEntry[]
   attendanceSummary: { total: number; present: number; absent: number; rate: number }
@@ -72,13 +72,14 @@ export function StudentSubjectDetailClient({
   assignments,
   submissions,
   classmates,
+  videoEnabled,
   meetings,
   attendanceEntries,
   attendanceSummary,
   projectGroups,
   subjectAnnouncements,
-  gradeColumns = EMPTY_DEFAULT_OPTIONS,
-  gradeEntries = EMPTY_DEFAULT_OPTIONS,
+  gradeColumns: columns = EMPTY_DEFAULT_OPTIONS,
+  gradeEntries: entries = EMPTY_DEFAULT_OPTIONS,
 }: StudentSubjectDetailClientProps) {
   const now = useCurrentTime()
   const [activeTab, setActiveTab] = useState<"assignments" | "modules" | "syllabus" | "grades" | "meetings" | "stream" | "people" | "attendance" | "groups">("assignments")
@@ -121,6 +122,7 @@ export function StudentSubjectDetailClient({
   }
 
   useEffect(() => {
+    if (!videoEnabled) return
     const channel = supabase
       .channel("student_live_meetings")
       .on<CourseMeeting>(
@@ -144,7 +146,7 @@ export function StudentSubjectDetailClient({
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [subject.id])
+  }, [subject.id, videoEnabled])
 
   // Merge announcements (materials with no due date) and other materials into Stream
   const legacyAnnouncements = assignments.filter(a => a.type === "Material" && !a.due_date)
@@ -160,6 +162,24 @@ export function StudentSubjectDetailClient({
   const moduleItems = assignments.filter(item => item.type === "Material")
   const syllabusItems = assignments.filter(item => item.type === "Syllabus")
 
+  const {gradeColumns,gradeEntries} = React.useMemo(()=>{
+    const gradeEntries = entries.filter(row=>row.student_id===studentId && row.score!=null)
+    const gradeColumns = columns.filter(col=>gradeEntries.some(row=>row.column_id===col.id))
+    for(const sub of submissions) {
+      if (sub.status!=="graded" || sub.grade==null || sub.student_id!==studentId) continue
+      const assignment = assignments.find(item=>item.id===sub.assignment_id)
+      if (!assignment || !assignment.max_score) continue
+      const id = "assignment/" + assignment.id
+      gradeColumns.push({
+        id, subject_id:assignment.subject_id, created_by:assignment.faculty_id,
+        title:assignment.title, type:assignment.type, max_score:assignment.max_score,
+        weight:0, display_order:gradeColumns.length, is_active:true,
+      })
+      gradeEntries.push({column_id:id,student_id:studentId,score:sub.grade,feedback:sub.feedback})
+    }
+    return {gradeColumns,gradeEntries}
+  },[columns,entries,submissions,assignments,studentId])
+
   const gradeValueMap = React.useMemo(() => {
     const map: Record<string, string | null> = {}
     ;(gradeEntries || []).forEach((entry) => {
@@ -173,12 +193,12 @@ export function StudentSubjectDetailClient({
   const gradeSummary = React.useMemo(() => {
     const validColumns = (gradeColumns || []).filter((column) => Number(column.max_score || 0) > 0)
     const graded = validColumns.filter((column) => gradeValueMap[column.id] != null && gradeValueMap[column.id] !== "")
-    const totalScore = validColumns.reduce((sum, column) => {
+    const totalScore = graded.reduce((sum, column) => {
       const value = Number(gradeValueMap[column.id] ?? 0)
       if (!Number.isFinite(value)) return sum
       return sum + Math.min(value, Number(column.max_score || 0))
     }, 0)
-    const totalMax = validColumns.reduce((sum, column) => sum + Number(column.max_score || 0), 0)
+    const totalMax = graded.reduce((sum, column) => sum + Number(column.max_score || 0), 0)
     const pct = totalMax > 0 ? Math.round((totalScore / totalMax) * 100) : 0
 
     return {
@@ -231,7 +251,6 @@ export function StudentSubjectDetailClient({
     setIsReplying(prev => ({ ...prev, [announcementId]: true }))
     const res = await replyToAnnouncementAction({
       announcement_id: announcementId,
-      student_id: studentId,
       subject_id: subject.id,
       content: replyText,
     })
@@ -324,7 +343,7 @@ export function StudentSubjectDetailClient({
           { id: "modules", label: "Modules", icon: BookOpen },
           { id: "syllabus", label: "Syllabus", icon: Book },
           { id: "grades", label: "Grades", icon: ClipboardList },
-          { id: "meetings", label: "Video Classroom", icon: Video },
+          ...(videoEnabled ? [{ id: "meetings", label: "Video Classroom", icon: Video }] : []),
           { id: "stream", label: "Feed", icon: MessageSquare },
           { id: "people", label: "Class Roster", icon: Users },
           { id: "attendance", label: "Attendance", icon: ClipboardList },
@@ -352,7 +371,7 @@ export function StudentSubjectDetailClient({
       <div className="space-y-6">
         
         {/* Real-time Live Lecture Banner Alert (Premium alert gradient) */}
-        {localMeetings.some(m => m.is_active) && (
+        {videoEnabled && localMeetings.some(m => m.is_active) && (
           <div className="bg-gradient-to-r from-[#F04438] to-[#FFB020] rounded-3xl p-6 text-white shadow-lg flex flex-col sm:flex-row items-center justify-between gap-6 animate-pulse">
             <div className="flex items-center gap-4">
               <span className="w-3.5 h-3.5 rounded-full bg-white animate-ping flex-shrink-0" />
@@ -510,13 +529,13 @@ export function StudentSubjectDetailClient({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Grade Book</p>
-                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.average}%</h3>
-                <p className="text-[11px] text-slate-500 mt-1">Average across custom evaluation columns</p>
+                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.gradedCount ? gradeSummary.average+"%" : "—"}</h3>
+                <p className="text-[11px] text-slate-500 mt-1">Points earned across published results</p>
               </div>
               <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Graded</p>
-                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.gradedCount}/{gradeSummary.totalColumns}</h3>
-                <p className="text-[11px] text-slate-500 mt-1">Columns with marks recorded</p>
+                <h3 className="mt-2 text-2xl font-black text-slate-900 font-['Space_Grotesk']">{gradeSummary.gradedCount}</h3>
+                <p className="text-[11px] text-slate-500 mt-1">Published results</p>
               </div>
               <div className="bg-white border border-slate-100 rounded-3xl p-5 shadow-sm">
                 <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Course</p>
@@ -528,8 +547,8 @@ export function StudentSubjectDetailClient({
             {gradeColumns.length === 0 ? (
               <div className="text-center py-20 bg-white border border-slate-100 rounded-3xl">
                 <ClipboardList className="w-12 h-12 text-slate-300 mx-auto mb-3" />
-                <p className="text-slate-900 font-bold text-sm">No grade columns yet</p>
-                <p className="text-slate-400 text-xs mt-1 max-w-sm mx-auto">Your instructor has not created assessment columns for this subject yet.</p>
+                <p className="text-slate-900 font-bold text-sm">No published results yet</p>
+                <p className="text-slate-400 text-xs mt-1 max-w-sm mx-auto">Your marks will appear here after your instructor publishes them.</p>
               </div>
             ) : (
               <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden">
@@ -546,7 +565,7 @@ export function StudentSubjectDetailClient({
                       <Printer size={13} className="text-[#6C63FF]" /> Print Statement of Marks
                     </button>
                     <span className="text-[10px] font-bold bg-indigo-50 border border-indigo-100/50 text-[#6C63FF] px-2.5 py-1 rounded-full font-['Space_Grotesk']">
-                      {gradeColumns.length} Columns
+                      {gradeColumns.length} results
                     </span>
                   </div>
                 </div>
@@ -575,7 +594,7 @@ export function StudentSubjectDetailClient({
                             <td className="px-6 py-4 text-xs font-bold text-slate-800">{column.title}</td>
                             <td className="px-6 py-4 text-[11px] text-slate-500 uppercase tracking-wider">{column.type || "Custom"}</td>
                             <td className="px-6 py-4 text-[11px] text-slate-600 font-semibold">{maxScore}</td>
-                            <td className="px-6 py-4 text-[11px] text-slate-600 font-semibold">{Number(column.weight ?? 0)}%</td>
+                            <td className="px-6 py-4 text-[11px] text-slate-600 font-semibold">{column.id.startsWith("assignment/") ? "—" : Number(column.weight ?? 0)+"%"}</td>
                             <td className="px-6 py-4">
                               {numericScore == null ? (
                                 <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2.5 py-1 rounded-full">Not graded</span>
@@ -661,6 +680,8 @@ export function StudentSubjectDetailClient({
                                 value={replyTextByAnnouncement[item.id] || ""}
                                 onChange={(e) => setReplyTextByAnnouncement(prev => ({ ...prev, [item.id]: e.target.value }))}
                                 className="w-full rounded-3xl border border-slate-200 p-3 text-sm text-slate-700 focus:border-indigo-500 focus:outline-none"
+                                aria-label="Reply to this announcement"
+                                maxLength={4000}
                                 placeholder="Write a reply to this announcement..."
                               />
                               <button
@@ -753,7 +774,7 @@ export function StudentSubjectDetailClient({
         )}
 
         {/* Tab 4: Video classroom lectures log */}
-        {activeTab === "meetings" && (
+        {videoEnabled && activeTab === "meetings" && (
           <div className="bg-white border border-slate-100 rounded-3xl shadow-sm overflow-hidden">
             <div className="px-6 py-5 border-b border-slate-100 bg-slate-50/50 flex items-center justify-between gap-4">
               <h3 className="font-bold text-slate-800 flex items-center gap-2 text-sm">
@@ -925,12 +946,6 @@ export function StudentSubjectDetailClient({
                       <div>
                         <div className="flex items-center gap-2">
                           <h3 className="text-lg font-bold text-slate-900">{proj?.title || "Class Project"}</h3>
-                          {group?.synergy_score && (
-                            <span className="flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-600">
-                              <Star size={10} className="fill-emerald-600" />
-                              {group?.synergy_score}% Synergy
-                            </span>
-                          )}
                         </div>
                         <p className="mt-1 text-sm text-slate-500">{proj?.description || "Collaborative course group assignment."}</p>
                       </div>
@@ -945,7 +960,7 @@ export function StudentSubjectDetailClient({
                     </div>
 
                     <div>
-                      <h4 className="font-extrabold text-slate-700 text-xs mb-3 uppercase tracking-wider">Teammates & Roles</h4>
+                      <h4 className="font-extrabold text-slate-700 text-xs mb-3 uppercase tracking-wider">Teammates</h4>
                       <div className="grid gap-3 sm:grid-cols-2">
                         {(group?.group_members || []).map((member, idx: number) => {
                           const isSelf = member.student_id === studentId
@@ -968,12 +983,8 @@ export function StudentSubjectDetailClient({
                                   <span className={`text-xs font-extrabold block ${isSelf ? "text-indigo-955" : "text-slate-800"}`}>
                                     {relationOne(member.users)?.name || "Student"} {isSelf && " (You)"}
                                   </span>
-                                  <span className="text-[10px] text-slate-400 font-semibold">{relationOne(member.users)?.email || ""}</span>
                                 </div>
                               </div>
-                              <span className="rounded-full bg-white px-2.5 py-1 text-[10px] font-bold text-slate-500 border shadow-2xs">
-                                {member.role || "Developer"}
-                              </span>
                             </div>
                           )
                         })}
@@ -995,7 +1006,6 @@ export function StudentSubjectDetailClient({
         subjectName={subject.name}
         subjectCode={subject.code}
         instructorName={facultyName}
-        academicTerm="Academic Session 2026"
         gradeColumns={gradeColumns}
         gradeValueMap={gradeValueMap}
         gradeEntries={gradeEntries}

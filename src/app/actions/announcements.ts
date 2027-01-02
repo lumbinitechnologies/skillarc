@@ -1,177 +1,81 @@
 "use server"
 
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { revalidatePath } from "next/cache"
+import type { CourseAnnouncement } from "@/lib/academic-content-types"
+import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { getCurrentUserContext } from "@/lib/user-context"
 import { dispatchBatchNotifications } from "@/lib/notification-service"
 
-export async function getSubjectAnnouncementsAction(subjectId: string) {
-  const supabase = createSupabaseAdminClient()
+type StreamOperation = "read" | "post" | "reply" | "remove"
+type Options = { p_body?: string; p_sections?: string[]; p_id?: string; p_title?: string }
 
-  const { data: announcements, error } = await supabase
-    .from("subject_announcements")
-    .select(`
-      *,
-      faculty:faculty_id(id, name)
-    `)
-    .eq("subject_id", subjectId)
-    .order("created_at", { ascending: false })
-
-  if (error) {
-    console.error("Failed to load subject announcements:", JSON.stringify(error))
-    return []
-  }
-
-  if (!announcements || announcements.length === 0) {
-    return []
-  }
-
-  const announcementIds = announcements.map((announcement) => announcement.id)
-  const { data: replies, error: repliesError } = await supabase
-    .from("announcement_replies")
-    .select(`
-      *,
-      users:author_id(id, name)
-    `)
-    .in("post_id", announcementIds)
-    .order("created_at", { ascending: true })
-
-  if (repliesError) {
-    console.error("Failed to load announcement replies:", JSON.stringify(repliesError))
-    return announcements.map((announcement) => ({ ...announcement, replies: [] }))
-  }
-
-  const repliesByAnnouncement = new Map<string, NonNullable<typeof replies>>()
-  ;(replies || []).forEach((reply) => {
-    const list = repliesByAnnouncement.get(reply.post_id) || []
-    list.push(reply)
-    repliesByAnnouncement.set(reply.post_id, list)
+// Both tables are server-only. The database checks the current course, full
+// audience and authenticated actor together with each read or write.
+async function stream(subjectId: string, operation: StreamOperation, options: Options = {}) {
+  const actor = await getCurrentUserContext()
+  if (!actor?.is_active || actor.isImpersonating) return null
+  const {data,error} = await createSupabaseAdminClient().rpc("course_stream", {
+    p_actor:actor.id, p_subject:subjectId, p_operation:operation, ...options,
   })
-
-  return announcements.map((announcement) => ({
-    ...announcement,
-    replies: repliesByAnnouncement.get(announcement.id) || [],
-  }))
+  return error ? null : data
 }
 
-export async function createSubjectAnnouncementAction(data: {
+function refresh(subjectId: string) {
+  revalidatePath(`/dashboard/faculty/subjects/${subjectId}`)
+  revalidatePath(`/dashboard/student/subjects/${subjectId}`)
+}
+
+export async function getSubjectAnnouncementsAction(subjectId: string): Promise<CourseAnnouncement[]> {
+  const result = await stream(subjectId,"read")
+  return Array.isArray(result) ? result : []
+}
+
+export async function createSubjectAnnouncementAction(input: {
   subject_id: string
-  faculty_id: string
   title: string
   description: string
-  section_ids?: string[]
+  section_ids: string[]
 }) {
-  const supabase = createSupabaseAdminClient()
-
-  const announcementPayload = {
-    subject_id: data.subject_id,
-    faculty_id: data.faculty_id,
-    title: data.title,
-    description: data.description,
-    section_ids: data.section_ids || [],
-  }
-
-  const { data: inserted, error } = await supabase
-    .from("subject_announcements")
-    .insert(announcementPayload)
-    .select(`
-      *,
-      faculty:faculty_id(id, name)
-    `)
-    .single()
-
-  if (error) {
-    console.error("Error creating subject announcement:", JSON.stringify(error))
-    return { success: false, error: error.message }
-  }
-
+  const { subject_id, section_ids, title, description } = input
+  const posts = await stream(subject_id,"post",{
+    p_sections:section_ids, p_title:title, p_body:description,
+  })
+  const announcement: CourseAnnouncement | undefined = posts?.[0]
+  if (!announcement) return {success:false,error:"Check your assigned sections and announcement, then retry."}
   try {
-    const { data: studentsList } = await supabase
-      .from("students")
-      .select("id")
-      .in("section_id", data.section_ids || [])
-
-    if (studentsList && studentsList.length > 0) {
-      const studentIds = studentsList.map((st) => st.id)
+    const {data} = await createSupabaseAdminClient().rpc("course_notification_recipients",{
+      p_subject:subject_id,p_sections:section_ids,
+    })
+    if (data?.length) {
       await dispatchBatchNotifications(
-        studentIds,
-        "announcements",
-        "📢 New Course Announcement",
-        `A new announcement "${data.title}" has been posted for your class.`,
-        `/dashboard/student/subjects/${data.subject_id}`
+        data.map((recipient: { id:string }) => recipient.id), "announcements",
+        "New course announcement", `A new announcement "${announcement.title}" has been posted for your class.`,
+        `/dashboard/student/subjects/${subject_id}`
       )
     }
-  } catch (notifErr) {
-    console.error("Failed to dispatch announcement notifications:", notifErr)
+  } catch {
+    console.warn("Course announcement notification unavailable")
   }
-
-  revalidatePath(`/dashboard/faculty/subjects/${data.subject_id}`)
-  revalidatePath(`/dashboard/student/subjects/${data.subject_id}`)
-
-  return { success: true, announcement: inserted }
+  refresh(subject_id)
+  return {success:true,announcement}
 }
 
 export async function replyToAnnouncementAction(data: {
-  announcement_id: string
-  student_id: string
-  subject_id: string
-  content: string
-  author_role?: string
+  announcement_id:string
+  subject_id:string
+  content:string
 }) {
-  const supabase = createSupabaseAdminClient()
-
-  const { data: inserted, error } = await supabase
-    .from("announcement_replies")
-    .insert({
-      post_id: data.announcement_id,
-      author_id: data.student_id,
-      author_role: data.author_role || "STUDENT",
-      message: data.content,
-    })
-    .select(`
-      id,
-      message,
-      created_at,
-      author_id,
-      users:author_id (id, name)
-    `)
-    .single()
-
-  if (error) {
-    console.error("Error saving announcement reply:", error)
-    return { success: false, error: error.message }
-  }
-
-  revalidatePath(`/dashboard/faculty/subjects/${data.subject_id}`)
-  revalidatePath(`/dashboard/student/subjects/${data.subject_id}`)
-
-  return { success: true, reply: inserted }
+  const reply: NonNullable<CourseAnnouncement["replies"]>[number] | null = await stream(data.subject_id,"reply",{
+    p_id:data.announcement_id, p_body:data.content,
+  })
+  if (!reply) return {success:false,error:"Check your course access and reply, then retry."}
+  refresh(data.subject_id)
+  return {success:true,reply}
 }
 
 export async function deleteSubjectAnnouncementAction(announcementId: string, subjectId: string) {
-  const supabase = createSupabaseAdminClient()
-
-  const { error: replyError } = await supabase
-    .from("announcement_replies")
-    .delete()
-    .eq("post_id", announcementId)
-
-  if (replyError) {
-    console.error("Error deleting announcement replies:", replyError)
-    return { success: false, error: replyError.message }
-  }
-
-  const { error } = await supabase
-    .from("subject_announcements")
-    .delete()
-    .eq("id", announcementId)
-
-  if (error) {
-    console.error("Error deleting subject announcement:", error)
-    return { success: false, error: error.message }
-  }
-
-  revalidatePath(`/dashboard/faculty/subjects/${subjectId}`)
-  revalidatePath(`/dashboard/student/subjects/${subjectId}`)
-
-  return { success: true }
+  const removed = await stream(subjectId, "remove", {p_id:announcementId})
+  if (removed !== announcementId) return {success:false,error:"Only the assigned author can remove this post."}
+  refresh(subjectId)
+  return {success:true}
 }

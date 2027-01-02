@@ -4,15 +4,16 @@ import PHCoursesClient from "./courses-client"
 export const dynamic = "force-dynamic"
 
 export default async function PHCoursesPage() {
-  const { admin, institutionId, profile } = await getProgramHeadContext()
+  const { db, institutionId, profile, programs } = await getProgramHeadContext()
 
   const [subjectsRes, facultySubjectsRes] = await Promise.all([
-    admin
+    db
       .from("subjects")
       .select("id, name, code, program_id, programs:program_id(id, name)")
       .eq("institution_id", institutionId)
+      .in("program_id", programs)
       .order("name"),
-    admin
+    db
       .from("faculty_subjects")
       .select("subject_id, faculty_id, section_id, users:faculty_id(id, name), sections:section_id(id, name)")
       .eq("institution_id", institutionId),

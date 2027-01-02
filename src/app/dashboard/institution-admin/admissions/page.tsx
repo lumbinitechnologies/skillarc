@@ -55,9 +55,10 @@ type Application = {
   visa_expiry?: string | null
   english_evidence?: string | null
   application_data?: Record<string, unknown> | null
-  status: "APPLIED" | "UNDER_REVIEW" | "APPROVED" | "OFFER_SENT" | "OFFER_ACCEPTED" | "DECLINED" | "REJECTED" | "ENROLLED"
+  status: "APPLIED" | "UNDER_REVIEW" | "APPROVED" | "OFFER_SENT" | "OFFER_ACCEPTED" | "DECLINED" | "REJECTED" | "EXPIRED" | "ENROLLED"
   program_id?: string
   intake_id?: string
+  fee_configuration_id?: string
   course_start_date?: string
   course_end_date?: string
   created_at?: string
@@ -66,16 +67,18 @@ type Application = {
   admission_documents?: Array<{
     id: string
     document_name: string
-    file_url: string
     status: string
   }>
+  agreement_uploads?: Array<{ id: string; version: number; document_type: string; status: string }>
   offer_letters?: Array<{
     id: string
     version: number
     status: string
+    currency: string
     course_fees: number
     term_start: string
-    term_end: string
+    term_end: string | null
+    agreement_document_id?: string | null
     rendered_html?: string | null
     signed_at?: string | null
     acceptance_reference?: string | null
@@ -84,6 +87,7 @@ type Application = {
 
 type EnrolmentOptions = {
   application: Application
+  accepted_offer_id: string
   sections: Array<Option & { semester: number; program_id: string }>
   trainers: Array<Option & { email: string }>
   subjects: Array<Option & { code?: string; semester?: number }>
@@ -128,7 +132,10 @@ export default function AdmissionsPage() {
   const [activeTab, setActiveTab] = useState<string>("ALL")
   const [search, setSearch] = useState("")
   const [busy, setBusy] = useState(false)
+  const [actionError, setActionError] = useState("")
   const [selectedApp, setSelectedApp] = useState<Application | null>(null)
+  const [agreementChoice, setAgreementChoice] = useState<{ application: string; id: string } | null>(null)
+  const [renewing, setRenewing] = useState<string | null>(null)
   const [previewDoc, setPreviewDoc] = useState<{ name: string; url: string } | null>(null)
 
   // Modals
@@ -144,6 +151,9 @@ export default function AdmissionsPage() {
     timetable: Array<{ subject_id: string; slot_id: string }>
   }>({ section_id: "", trainer_id: "", course_start: "", course_end: "", units: [], timetable: [] })
   const [enrolmentError, setEnrolmentError] = useState("")
+  const placementSemester = enrolment?.sections.find(section => section.id === enrolmentForm.section_id)?.semester
+  const needsCohortReview = placementSemester != null &&
+    enrolment?.subjects.some(subject => subject.semester !== placementSemester) === true
 
   // New Application Form
   const [form, setForm] = useState({
@@ -174,7 +184,9 @@ export default function AdmissionsPage() {
 
       if (appsRes.ok) {
         const json = await appsRes.json()
-        setApplications(json.applications || [])
+        const current: Application[] = json.applications ?? []
+        setApplications(current)
+        setSelectedApp(selected => current.find(row => row.id === selected?.id) ?? null)
       }
 
       if (configRes.ok) {
@@ -247,42 +259,22 @@ export default function AdmissionsPage() {
       return
     }
 
+    if (actionName === "REJECTED" && !window.confirm("Reject this application? This ends the review.")) return
     setBusy(true)
+    setActionError("")
     try {
-      const endpoint =
-        actionName === "OFFER"
-          ? `/api/admissions/${id}/offer`
-          : actionName === "ACCEPT" || actionName === "DECLINE"
-          ? `/api/admissions/${id}/accept`
-          : `/api/admissions/${id}`
-
-      const method =
-        actionName === "OFFER" || actionName === "ACCEPT" || actionName === "DECLINE"
-          ? "POST"
-          : "PATCH"
-
-      const body =
-        actionName === "ACCEPT"
-          ? { decision: "accept" }
-          : actionName === "DECLINE"
-          ? { decision: "decline" }
-          : actionName === "OFFER"
-          ? undefined
-          : { status: actionName }
-
-      const res = await fetch(endpoint, {
-        method,
+      const res = await fetch("/api/admissions/" + id, {
+        method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: body ? JSON.stringify(body) : undefined,
+        body: JSON.stringify({ status: actionName }),
       })
-
-      if (res.ok) {
-        await loadData()
-        if (selectedApp?.id === id) {
-          const updated = applications.find((a) => a.id === id)
-          if (updated) setSelectedApp(updated)
-        }
+      if (!res.ok) {
+        const data = await res.json()
+        setActionError(data.error || "Review action failed. Refresh before retrying.")
       }
+      await loadData()
+    } catch {
+      setActionError("Unable to verify the change. Refresh before retrying.")
     } finally {
       setBusy(false)
     }
@@ -295,40 +287,28 @@ export default function AdmissionsPage() {
       const res = await fetch(`/api/admissions/${id}/enrolment`)
       const data = await res.json()
       if (!res.ok) {
-        setEnrolmentError(data.error || "Unable to load enrolment options")
+        setActionError(data.error || "Unable to load enrolment options")
         return
       }
 
       const app = data.application
-      const intake = Array.isArray(app.intakes) ? app.intakes[0] : app.intakes
-      const start = app.course_start_date || intake?.start_date || ""
-      const end = app.course_end_date || intake?.end_date || ""
+      const start = app.course_start_date || ""
+      const end = app.course_end_date || ""
 
       setEnrolment(data)
 
-      // Prepopulate sequential dates for each unit
+      // Require an administrator to review each unit's dates and teaching duty.
       const subjects = data.subjects || []
-      const unitDrafts: UnitDraft[] = subjects.map((sub: { id: string; name: string; code?: string }, idx: number) => {
-        // Divide course term into equal sequential blocks for units
-        const startDateObj = new Date(start)
-        const endDateObj = new Date(end)
-        const totalDurationDays = Math.max(30, (endDateObj.getTime() - startDateObj.getTime()) / (1000 * 60 * 60 * 24))
-        const daysPerUnit = Math.floor(totalDurationDays / Math.max(1, subjects.length))
-
-        const unitStart = new Date(startDateObj.getTime() + idx * daysPerUnit * 24 * 60 * 60 * 1000)
-        const unitEnd = new Date(startDateObj.getTime() + (idx + 1) * daysPerUnit * 24 * 60 * 60 * 1000)
-
-        return {
-          subject_id: sub.id,
-          planned_start: unitStart.toISOString().split("T")[0],
-          planned_end: unitEnd.toISOString().split("T")[0],
-          trainer_id: "",
-        }
-      })
+      const unitDrafts: UnitDraft[] = subjects.map((sub: { id: string }) => ({
+        subject_id: sub.id,
+        planned_start: "",
+        planned_end: "",
+        trainer_id: "",
+      }))
 
       setEnrolmentForm({
-        section_id: data.sections?.[0]?.id || "",
-        trainer_id: data.trainers?.[0]?.id || "",
+        section_id: "",
+        trainer_id: "",
         course_start: start,
         course_end: end,
         units: unitDrafts,
@@ -341,16 +321,61 @@ export default function AdmissionsPage() {
     }
   }
 
+  async function uploadAgreement(application: string, file: File) {
+    setBusy(true)
+    setActionError("")
+    try {
+      const form = new FormData()
+      form.set("file", file)
+      const response = await fetch(`/api/admissions/${application}/agreement`, { method: "POST", body: form })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || "Could not upload the agreement.")
+      setAgreementChoice({ application, id: data.agreement.id })
+      await loadData()
+    } catch (error) {
+      setActionError(readErrorMessage(error) || "Could not upload the agreement.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function issueOffer(application: string, renewal?: {
+    expected_offer_id: string
+    fee_configuration_id: string
+    course_start_date: string
+    course_end_date: string
+  }) {
+    setBusy(true)
+    setActionError("")
+    try {
+      const agreementId = agreementChoice?.application === application ? agreementChoice.id || undefined : undefined
+      const response = await fetch(`/api/admissions/${application}/offer`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ agreementId, renewal }),
+      })
+      const data = await response.json()
+      if (!response.ok) throw new Error(data.error || "Could not issue the offer.")
+      setAgreementChoice(null)
+      setRenewing(null)
+      await loadData()
+    } catch (error) {
+      setActionError(readErrorMessage(error) || "Could not confirm issuance. Refresh before retrying.")
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function submitEnrolment(e: FormEvent) {
     e.preventDefault()
     if (
       !enrolment ||
       !enrolmentForm.section_id ||
       !enrolmentForm.trainer_id ||
-      enrolmentForm.units.some((u) => !u.planned_start || !u.planned_end) ||
+      enrolmentForm.units.some((u) => !u.planned_start || !u.planned_end || !u.trainer_id ||
+        u.planned_start >= u.planned_end || u.planned_start < enrolmentForm.course_start || u.planned_end > enrolmentForm.course_end) ||
       enrolmentForm.timetable.length !== enrolmentForm.units.length
     ) {
-      setEnrolmentError("Please select a section, trainer, valid unit dates, and a timetable slot for each unit.")
+      setEnrolmentError("Select a section and lead trainer, then choose a timetable duty and valid dates within the accepted course dates for every unit.")
       return
     }
 
@@ -370,6 +395,7 @@ export default function AdmissionsPage() {
           trainer_id: enrolmentForm.trainer_id,
           course_start: enrolmentForm.course_start,
           course_end: enrolmentForm.course_end,
+          expected_offer_id: enrolment.accepted_offer_id,
           semester: selectedSection?.semester || 1,
           units: enrolmentForm.units,
           timetable: enrolmentForm.timetable,
@@ -396,20 +422,14 @@ export default function AdmissionsPage() {
     const matchSearch =
       `${app.first_name} ${app.last_name} ${app.email}`.toLowerCase().includes(search.toLowerCase())
 
-    if (activeTab === "ALL") return matchSearch
-    if (activeTab === "APPLIED") return matchSearch && app.status === "APPLIED"
-    if (activeTab === "UNDER_REVIEW") return matchSearch && app.status === "UNDER_REVIEW"
-    if (activeTab === "OFFER_SENT") return matchSearch && (app.status === "OFFER_SENT" || app.status === "APPROVED")
-    if (activeTab === "OFFER_ACCEPTED") return matchSearch && app.status === "OFFER_ACCEPTED"
-    if (activeTab === "ENROLLED") return matchSearch && app.status === "ENROLLED"
-    return matchSearch
+    return matchSearch && (activeTab === "ALL" || app.status === activeTab)
   })
 
   // Metrics
   const totalCount = applications.length
   const appliedCount = applications.filter((a) => a.status === "APPLIED").length
   const reviewCount = applications.filter((a) => a.status === "UNDER_REVIEW").length
-  const offerCount = applications.filter((a) => a.status === "OFFER_SENT" || a.status === "APPROVED").length
+  const offerCount = applications.filter((a) => a.status === "OFFER_SENT").length
   const acceptedCount = applications.filter((a) => a.status === "OFFER_ACCEPTED").length
   const enrolledCount = applications.filter((a) => a.status === "ENROLLED").length
 
@@ -427,7 +447,7 @@ export default function AdmissionsPage() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-1">
-            Review online applications, issue legally compliant offer letters, and finalize academic course enrolments.
+            Review online applications, issue offers, and finalize academic course enrolments.
           </p>
         </div>
 
@@ -546,7 +566,8 @@ export default function AdmissionsPage() {
         </div>
 
         <div className="flex items-center gap-1.5 overflow-x-auto w-full sm:w-auto">
-          {["ALL", "APPLIED", "UNDER_REVIEW", "OFFER_SENT", "OFFER_ACCEPTED", "ENROLLED"].map((t) => (
+          {actionError && !selectedApp && <p role="alert" className="text-red-700">{actionError}</p>}
+          {["ALL", "APPLIED", "UNDER_REVIEW", "APPROVED", "OFFER_SENT", "OFFER_ACCEPTED", "REJECTED", "DECLINED", "EXPIRED", "ENROLLED"].map((t) => (
             <button
               key={t}
               onClick={() => setActiveTab(t)}
@@ -631,7 +652,7 @@ export default function AdmissionsPage() {
                           </button>
                         )}
 
-                        {(a.status === "APPROVED" || a.status === "UNDER_REVIEW") && (
+                        {a.status === "APPROVED" && (
                           <button
                             disabled={busy}
                             onClick={() => handleAction(a.id, "OFFER")}
@@ -641,13 +662,13 @@ export default function AdmissionsPage() {
                           </button>
                         )}
 
-                        {a.status === "OFFER_SENT" && (
+                        {a.status === "UNDER_REVIEW" && (
                           <button
                             disabled={busy}
-                            onClick={() => handleAction(a.id, "ACCEPT")}
-                            className="rounded-lg bg-emerald-50 border border-emerald-200 px-3 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100"
+                            onClick={() => handleAction(a.id, "REJECTED")}
+                            className="rounded-lg bg-rose-50 border border-rose-200 px-3 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-100"
                           >
-                            Mark Accepted
+                            Reject
                           </button>
                         )}
 
@@ -759,16 +780,9 @@ export default function AdmissionsPage() {
                 const appVisa = profileValue(selectedApp.visa_type, selectedApp.application_data?.visa_type)
                 const appEnglish = profileValue(selectedApp.english_evidence, selectedApp.application_data?.english_evidence, selectedApp.application_data?.englishEvidence)
 
-                const allDocs = (selectedApp.admission_documents && selectedApp.admission_documents.length > 0)
-                  ? selectedApp.admission_documents
-                  : (Array.isArray(selectedApp.application_data?.documents))
-                  ? selectedApp.application_data.documents.filter((item): item is Record<string, unknown> => item !== null && typeof item === "object").map((doc, idx) => ({
-                      id: `doc-${idx}`,
-                      document_name: profileValue(doc.name, doc.file_name, doc.document_type),
-                      file_url: profileValue(doc.file_url, doc.url),
-                      status: "UPLOADED",
-                    }))
-                  : []
+                const allDocs = (selectedApp.admission_documents ?? []).map(doc => ({
+                  ...doc, file_url: "/api/admissions/" + selectedApp.id + "/documents/" + doc.id,
+                }))
 
                 return (
                   <>
@@ -859,7 +873,8 @@ export default function AdmissionsPage() {
                                     <span>Preview</span>
                                   </button>
                                   <a
-                                    href={doc.file_url}
+                                    aria-label={"Download " + doc.document_name}
+                                    href={doc.file_url + "?download"}
                                     download={doc.document_name}
                                     target="_blank"
                                     rel="noopener noreferrer"
@@ -893,7 +908,7 @@ export default function AdmissionsPage() {
                     </div>
                     <div>
                       <p className="text-slate-400 font-semibold text-[10px] uppercase">Tuition Fee</p>
-                      <p className="font-bold text-slate-900">${latestOffer.course_fees?.toLocaleString()} AUD</p>
+                      <p className="font-bold text-slate-900">{latestOffer.currency} {latestOffer.course_fees?.toLocaleString()}</p>
                     </div>
                     <div>
                       <p className="text-slate-400 font-semibold text-[10px] uppercase">Signed At</p>
@@ -909,6 +924,73 @@ export default function AdmissionsPage() {
                 </div>
               )}
 
+              {["APPROVED", "OFFER_SENT", "OFFER_ACCEPTED"].includes(selectedApp.status) && (
+                <section className="space-y-3 rounded-2xl border border-slate-200 p-4">
+                  <label className="block text-sm font-semibold">
+                    Agreement for the next offer
+                    <select className="mt-1 block w-full rounded-lg border p-2"
+                      value={agreementChoice?.application === selectedApp.id ? agreementChoice.id : ""}
+                      disabled={busy}
+                      onChange={event => setAgreementChoice({ application: selectedApp.id, id: event.target.value })}>
+                      <option value="">Generate from the current template</option>
+                      {selectedApp.agreement_uploads?.filter(item => item.document_type === "AGREEMENT" &&
+                        item.status === "UPLOADED" && !selectedApp.offer_letters?.some(o => o.agreement_document_id === item.id))
+                        .map(item => <option key={item.id} value={item.id}>Uploaded agreement version {item.version}</option>)}
+                    </select>
+                  </label>
+                  <label className="block text-sm font-semibold">
+                    Upload an agreement PDF
+                    <input type="file" accept="application/pdf,.pdf" className="mt-1 block"
+                      disabled={busy} onChange={event => {
+                        const file = event.target.files?.[0]
+                        if (file) void uploadAgreement(selectedApp.id, file)
+                        event.target.value = ""
+                      }} />
+                  </label>
+                  {latestOffer && selectedApp.status !== "APPROVED" && (
+                    renewing === selectedApp.id ? (
+                      <form className="grid gap-3 sm:grid-cols-2" onSubmit={event => {
+                        event.preventDefault()
+                        const fields = new FormData(event.currentTarget)
+                        void issueOffer(selectedApp.id, {
+                          expected_offer_id: latestOffer.id,
+                          fee_configuration_id: String(fields.get("fee")),
+                          course_start_date: String(fields.get("start")),
+                          course_end_date: String(fields.get("end")),
+                        })
+                      }}>
+                        <p className="text-sm text-slate-600 sm:col-span-2">
+                          The previous offer stays in history. The applicant must accept the new version before enrolment.
+                        </p>
+                        <label className="text-sm">Start date
+                          <input name="start" type="date" required className="block w-full rounded-lg border p-2"
+                            defaultValue={latestOffer.term_start} />
+                        </label>
+                        <label className="text-sm">End date
+                          <input name="end" type="date" required className="block w-full rounded-lg border p-2"
+                            defaultValue={latestOffer.term_end ?? selectedApp.course_end_date} />
+                        </label>
+                        <label className="text-sm sm:col-span-2">Fee version
+                          <select name="fee" required className="block w-full rounded-lg border p-2"
+                            defaultValue={selectedApp.fee_configuration_id}>
+                            <option value="">Choose an active fee configuration</option>
+                            {fees.filter(fee => fee.program_id === selectedApp.program_id && fee.intake_id === selectedApp.intake_id)
+                              .map(fee => <option key={fee.id} value={fee.id}>{fee.currency} {fee.amount.toLocaleString()}</option>)}
+                          </select>
+                        </label>
+                        <button disabled={busy} className="rounded-xl bg-indigo-700 px-3 py-2 text-sm font-semibold text-white">Issue replacement offer</button>
+                        <button type="button" onClick={() => setRenewing(null)} className="rounded-xl border px-3 py-2 text-sm">Cancel</button>
+                      </form>
+                    ) : (
+                      <button type="button" disabled={busy} onClick={() => setRenewing(selectedApp.id)}
+                        className="rounded-xl border px-3 py-2 text-sm font-semibold">
+                        Renew offer terms
+                      </button>
+                    )
+                  )}
+                </section>
+              )}
+
               {/* Action Toolbar Footer */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-5 border-t border-slate-100">
                 <button
@@ -920,6 +1002,7 @@ export default function AdmissionsPage() {
                 </button>
 
                 <div className="flex items-center gap-2 flex-wrap">
+                  {actionError && <p role="alert" className="text-red-700">{actionError}</p>}
                   {selectedApp.status === "APPLIED" && (
                     <button
                       disabled={busy}
@@ -940,23 +1023,23 @@ export default function AdmissionsPage() {
                     </button>
                   )}
 
-                  {(selectedApp.status === "APPROVED" || selectedApp.status === "UNDER_REVIEW") && (
+                  {selectedApp.status === "APPROVED" && (
                     <button
                       disabled={busy}
-                      onClick={() => handleAction(selectedApp.id, "OFFER")}
+                      onClick={() => void issueOffer(selectedApp.id)}
                       className="flex items-center gap-1.5 rounded-2xl bg-gradient-to-r from-[#6C63FF] to-[#8B5CF6] px-5 py-2.5 text-xs font-bold text-white shadow-md shadow-indigo-200 hover:opacity-95 transition-all"
                     >
                       <Send className="h-3.5 w-3.5" /> Issue Formal Offer Letter
                     </button>
                   )}
 
-                  {selectedApp.status === "OFFER_SENT" && (
+                  {selectedApp.status === "UNDER_REVIEW" && (
                     <button
                       disabled={busy}
-                      onClick={() => handleAction(selectedApp.id, "ACCEPT")}
-                      className="rounded-2xl bg-emerald-50 border border-emerald-200 px-5 py-2.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition-all shadow-sm"
+                      onClick={() => handleAction(selectedApp.id, "REJECTED")}
+                      className="rounded-2xl bg-rose-50 border border-rose-200 px-5 py-2.5 text-xs font-bold text-rose-700 hover:bg-rose-100 transition-all shadow-sm"
                     >
-                      Mark Offer Accepted
+                      Reject application
                     </button>
                   )}
 
@@ -1020,7 +1103,7 @@ export default function AdmissionsPage() {
                 <select
                   required
                   value={enrolmentForm.section_id}
-                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, section_id: e.target.value, timetable: [] })}
+                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, section_id: e.target.value, timetable: [], units: enrolmentForm.units.map((unit) => ({ ...unit, trainer_id: "" })) })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#6C63FF]"
                 >
                   <option value="">Select class section</option>
@@ -1057,9 +1140,8 @@ export default function AdmissionsPage() {
                 </label>
                 <input
                   type="date"
-                  required
+                  readOnly
                   value={enrolmentForm.course_start}
-                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, course_start: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#6C63FF]"
                 />
               </div>
@@ -1070,9 +1152,8 @@ export default function AdmissionsPage() {
                 </label>
                 <input
                   type="date"
-                  required
+                  readOnly
                   value={enrolmentForm.course_end}
-                  onChange={(e) => setEnrolmentForm({ ...enrolmentForm, course_end: e.target.value })}
                   className="w-full rounded-xl border border-slate-200 bg-slate-50 p-3 text-xs font-semibold text-slate-900 outline-none focus:border-[#6C63FF]"
                 />
               </div>
@@ -1084,6 +1165,8 @@ export default function AdmissionsPage() {
                 <Award className="h-4 w-4 text-[#6C63FF]" /> Enrolled Units & Timetable Schedule Allocation
               </h3>
 
+              <p className="text-xs text-slate-500">Choose dates within the accepted course dates and a scheduled duty for each unit. The selected duty determines the unit trainer.</p>
+              {needsCohortReview && <p role="status" className="text-xs text-amber-800">Review the cohort timetable for units in other semesters before confirming this enrolment.</p>}
               <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
                 {enrolment.subjects.map((sub, idx) => (
                   <div
@@ -1100,6 +1183,8 @@ export default function AdmissionsPage() {
                       <input
                         type="date"
                         required
+                        min={enrolmentForm.course_start}
+                        max={enrolmentForm.course_end}
                         value={enrolmentForm.units[idx]?.planned_start || ""}
                         onChange={(e) => {
                           const u = [...enrolmentForm.units]
@@ -1115,6 +1200,8 @@ export default function AdmissionsPage() {
                       <input
                         type="date"
                         required
+                        min={enrolmentForm.course_start}
+                        max={enrolmentForm.course_end}
                         value={enrolmentForm.units[idx]?.planned_end || ""}
                         onChange={(e) => {
                           const u = [...enrolmentForm.units]
@@ -1132,21 +1219,22 @@ export default function AdmissionsPage() {
                         value={enrolmentForm.timetable.find((t) => t.subject_id === sub.id)?.slot_id || ""}
                         onChange={(e) => {
                           const t = enrolmentForm.timetable.filter((item) => item.subject_id !== sub.id)
-                          t.push({ subject_id: sub.id, slot_id: e.target.value })
-                          setEnrolmentForm({ ...enrolmentForm, timetable: t })
+                          const selectedSlot = enrolment.timetable.find((slot) => slot.id === e.target.value)
+                          if (selectedSlot) t.push({ subject_id: sub.id, slot_id: selectedSlot.id })
+                          const units = [...enrolmentForm.units]
+                          units[idx] = { ...units[idx], trainer_id: selectedSlot?.faculty_id || "" }
+                          setEnrolmentForm({ ...enrolmentForm, timetable: t, units })
                         }}
                         className="w-full rounded-lg border border-slate-200 bg-white p-2 text-xs font-semibold text-slate-900"
                       >
                         <option value="">Select slot</option>
                         {enrolment.timetable
-                          .filter((slot) => slot.subject_id === sub.id && slot.section_id === enrolmentForm.section_id)
+                          .filter((slot) => slot.subject_id === sub.id && slot.section_id === enrolmentForm.section_id && enrolment.trainers.some((trainer) => trainer.id === slot.faculty_id))
                           .map((slot) => (
                             <option key={slot.id} value={slot.id}>
-                              {slot.day} · Period {slot.period}
+                              {slot.day} · Period {slot.period} · {enrolment.trainers.find((trainer) => trainer.id === slot.faculty_id)?.name}
                             </option>
                           ))}
-                        {/* Fallback general slot if specific not mapped */}
-                        <option value={sub.id}>Monday · Period 1 (Assigned)</option>
                       </select>
                     </div>
                   </div>
@@ -1164,7 +1252,7 @@ export default function AdmissionsPage() {
               </button>
               <button
                 type="submit"
-                disabled={busy}
+                disabled={busy || needsCohortReview}
                 className="flex items-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 px-6 py-2.5 text-xs font-extrabold text-white shadow-lg shadow-emerald-200 hover:scale-[1.02] transition-all disabled:opacity-50"
               >
                 <CheckCircle2 className="h-4 w-4" />
@@ -1301,7 +1389,7 @@ export default function AdmissionsPage() {
 
               <div className="flex items-center gap-2">
                 <a
-                  href={previewDoc.url}
+                  href={previewDoc.url + "?download"}
                   download={previewDoc.name}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -1320,13 +1408,13 @@ export default function AdmissionsPage() {
             </div>
 
             <div className="flex-1 bg-slate-100 p-4 sm:p-6 overflow-y-auto flex items-center justify-center min-h-[400px]">
-              {previewDoc.url.startsWith("data:image/") || previewDoc.url.endsWith(".png") || previewDoc.url.endsWith(".jpg") || previewDoc.url.endsWith(".jpeg") ? (
+              {/[.](png|jpe?g)[)]?$/i.test(previewDoc.name) ? (
                 <img
                   src={previewDoc.url}
                   alt={previewDoc.name}
                   className="max-h-[70vh] max-w-full rounded-2xl object-contain shadow-lg border border-slate-200"
                 />
-              ) : previewDoc.url.startsWith("data:application/pdf") || previewDoc.url.endsWith(".pdf") ? (
+              ) : /[.]pdf[)]?$/i.test(previewDoc.name) ? (
                 <iframe
                   src={previewDoc.url}
                   title={previewDoc.name}
@@ -1340,7 +1428,7 @@ export default function AdmissionsPage() {
                     This file format cannot be rendered inline. Click below to download or view in a dedicated viewer.
                   </p>
                   <a
-                    href={previewDoc.url}
+                    href={previewDoc.url + "?download"}
                     download={previewDoc.name}
                     target="_blank"
                     rel="noopener noreferrer"

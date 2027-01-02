@@ -113,7 +113,7 @@ export default async function StudentTodoPage() {
   const pendingByType = {
     Assignment: pendingAssignments.filter(a => a.type === "Assignment" || a.type === "assignment"),
     Quiz: pendingAssignments.filter(a => a.type === "Quiz" || a.type === "quiz"),
-    "Coding Assignment": pendingAssignments.filter(a => a.type === "Coding Assignment" || a.type === "coding"),
+    "Coding Assignment": pendingAssignments.filter(a => a.type === "Coding Assignment" || a.type === "Coding" || a.type === "coding"),
   }
 
   const totalPending = pendingAssignments.length

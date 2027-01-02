@@ -1,5 +1,5 @@
-import AuditLogsClient from "./audit-logs-client"
+import ReportPage from "@/modules/administration/report-page"
 
-export default async function AuditLogsPage() {
-  return <AuditLogsClient logs={[]} />
+export default function Page() {
+  return <ReportPage view="audit" />
 }

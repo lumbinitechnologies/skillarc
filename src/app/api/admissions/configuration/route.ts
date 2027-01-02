@@ -1,10 +1,11 @@
+import { actorHasFeature } from "@/lib/institution-feature"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
 
 async function auth() {
   const actor = await getCurrentUserContext()
-  if (!actor?.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return null
+  if (!actor || !(await actorHasFeature(actor, "admissions_workflow")) || !actor.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return null
   return { actor, admin: createSupabaseAdminClient() }
 }
 
@@ -39,7 +40,16 @@ export async function POST(request: NextRequest) {
   if (type === "fee") {
     const amount = Number(body.amount)
     const currency = typeof body.currency === "string" ? body.currency.trim().toUpperCase() : "AUD"
-    if (!Number.isFinite(amount) || amount <= 0 || typeof body.program_id !== "string" || typeof body.intake_id !== "string" || !/^[A-Z]{3}$/.test(currency)) return NextResponse.json({ error: "A positive amount, program, intake, and ISO currency are required" }, { status: 400 })
+    if (!Number.isFinite(amount) || amount < 0.03 || amount > 9999999999.99 ||
+      !/^\d+(?:\.\d{1,2})?$/.test(String(amount)) ||
+      typeof body.program_id !== "string" || typeof body.intake_id !== "string" || !/^[A-Z]{3}$/.test(currency)) {
+      return NextResponse.json({ error: "Enter a fee from 0.03 to 9,999,999,999.99 with at most two decimal places, a program, an intake, and a currency." }, { status: 400 })
+    }
+    const [program, intake] = await Promise.all([
+      admin.from("programs").select("id").eq("id", body.program_id).eq("institution_id", actor.institution_id).maybeSingle(),
+      admin.from("intakes").select("id").eq("id", body.intake_id).eq("institution_id", actor.institution_id).maybeSingle(),
+    ])
+    if (!program.data || !intake.data) return NextResponse.json({ error: "Choose a program and intake at this campus." }, { status: 400 })
     const { data: previous } = await admin.from("admission_fee_configurations").select("id,version").eq("institution_id", actor.institution_id).eq("program_id", body.program_id).eq("intake_id", body.intake_id).order("version", { ascending: false }).limit(1).maybeSingle()
     const { data, error } = await admin.from("admission_fee_configurations").insert({ institution_id: actor.institution_id, program_id: body.program_id, intake_id: body.intake_id, amount, currency, version: (previous?.version ?? 0) + 1, is_active: false, created_by: actor.id }).select().single()
     if (error) return NextResponse.json({ error: error.message }, { status: 400 })

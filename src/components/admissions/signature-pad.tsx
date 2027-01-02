@@ -139,10 +139,10 @@ export function SignaturePad({ signerName, onSignatureChange, disabled = false }
         <div>
           <h4 className="text-xs font-bold uppercase tracking-widest font-['Space_Mono',monospace] text-[#EAAD62] flex items-center gap-1.5">
             <ShieldCheck className="h-4 w-4 text-[#E57D37]" />
-            Legal Digital E-Signature
+            Electronic signature
           </h4>
           <p className="text-xs text-slate-300 font-sans mt-0.5">
-            Provide your verified signature to execute this Student Enrolment Agreement.
+            Review the offer and agreement before signing.
           </p>
         </div>
 
@@ -192,6 +192,7 @@ export function SignaturePad({ signerName, onSignatureChange, disabled = false }
               disabled={disabled}
               value={typedName}
               onChange={(e) => setTypedName(e.target.value)}
+              aria-label="Full legal name"
               placeholder="e.g. Alex Morgan"
               className="w-full rounded-xl border border-[#3A6DAF]/40 bg-[#14234B]/60 px-3.5 py-2 text-xs font-bold text-[#EFEAD8] outline-none focus:border-[#E57D37]"
             />
@@ -269,10 +270,10 @@ export function SignaturePad({ signerName, onSignatureChange, disabled = false }
         />
         <div className="space-y-0.5 text-xs text-slate-300">
           <p className="font-bold text-[#EFEAD8] font-['Space_Grotesk',sans-serif]">
-            Electronic Signature & Binding Enrolment Agreement
+            Confirm the offer and student agreement
           </p>
           <p className="text-[11px] text-slate-400 leading-relaxed font-sans">
-            By checking this box and providing my signature, I acknowledge that I have read, understood, and agree to the Terms of Enrolment, Refund Policy, and Academic Code of Conduct. I agree that this electronic signature is the legally binding equivalent of a handwritten signature under the Electronic Transactions Act.
+            I have read and agree to the offer and the student agreement shown above. I understand that confirming my signature does not reserve a seat.
           </p>
         </div>
       </label>

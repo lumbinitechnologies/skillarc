@@ -1,12 +1,15 @@
 "use client"
 
-import React, { useRef, useId } from "react"
-import { Printer, Download, FileSpreadsheet, Calendar as CalendarIcon, X, CheckCircle, ExternalLink } from "lucide-react"
-import { Slot, TimetableWeek, Subject } from "../types/timetable.types"
+import { useRef, useEffect } from "react"
+import { useCurrentTime } from "@/hooks/use-current-time"
+import { timetableCsv, timetableCalendar } from "../timetable-export"
+import { Printer, FileSpreadsheet, Calendar as CalendarIcon, X } from "lucide-react"
+import type { Slot } from "../types/timetable.types"
 
 interface Props {
   open: boolean
   onClose: () => void
+  timeZone: string | null
   institutionName?: string
   programName?: string
   sectionName?: string
@@ -22,201 +25,86 @@ interface Props {
   periods: Array<{ id: string; label: string; time: string }>
 }
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 export default function TimetablePrintModal({
   open,
   onClose,
-  institutionName = "SkillArc Institute of Management",
-  programName = "Graduate Diploma of Management (Learning) - BSB80120",
-  sectionName = "Section A",
-  semester = 1,
+  timeZone,
+  institutionName = "SkillArc",
+  programName,
+  sectionName = "Timetable",
+  semester,
   week,
   slots,
   periods,
 }: Props) {
   const printRef = useRef<HTMLDivElement>(null)
-  const documentReference = useId()
+  const dialog = useRef<HTMLDialogElement>(null)
+  const now = useCurrentTime()
+  useEffect(() => {
+    const modal = dialog.current
+    if (!modal || !open) return
+    const trigger = document.activeElement
+    modal.showModal()
+    return () => {
+      modal.close()
+      if (trigger instanceof HTMLElement && trigger.isConnected) trigger.focus({ preventScroll: true })
+    }
+  }, [open])
 
   if (!open) return null
 
-  // Trigger browser print
-  const handlePrint = () => {
-    window.print()
-  }
-
-  // Generate and download CSV
-  const handleExportCSV = () => {
-    const headers = [
-      "Day",
-      "Period",
-      "Time",
-      "Subject Code",
-      "Subject Name",
-      "Trainer",
-      "Room",
-      "Delivery Mode",
-      "Meeting Link",
-    ]
-
-    const rows: string[][] = []
-
-    DAYS.forEach((day) => {
-      periods.forEach((p) => {
-        const slot = slots.find((s) => s.day === day && s.period === p.id)
-        if (slot && slot.subject) {
-          rows.push([
-            day,
-            p.label,
-            p.time,
-            `"${slot.subject.code || ""}"`,
-            `"${slot.subject.name || ""}"`,
-            `"${slot.faculty_name || slot.subject.faculty_name || "Unassigned"}"`,
-            `"${slot.room || "TBA"}"`,
-            `"${slot.delivery_mode || "ON_CAMPUS"}"`,
-            `"${slot.meeting_link || ""}"`,
-          ])
-        }
-      })
-    })
-
-    const csvContent =
-      "data:text/csv;charset=utf-8," +
-      [headers.join(","), ...rows.map((e) => e.join(","))].join("\n")
-
-    const encodedUri = encodeURI(csvContent)
-    const link = document.createElement("a")
-    link.setAttribute("href", encodedUri)
-    link.setAttribute(
-      "download",
-      `Timetable_${sectionName.replace(/\s+/g, "_")}_${week ? week.title?.replace(/\s+/g, "_") : "Master"}.csv`
-    )
-    document.body.appendChild(link)
-    link.click()
-    document.body.removeChild(link)
-  }
-
-  // Generate and download .ICS (iCalendar) file
-  const handleExportICS = () => {
-    const dayMap: Record<string, number> = {
-      Monday: 1,
-      Tuesday: 2,
-      Wednesday: 3,
-      Thursday: 4,
-      Friday: 5,
-      Saturday: 6,
-    }
-
-    let icsEvents = ""
-    const nowStr = new Date().toISOString().replace(/[-:]/g, "").split(".")[0] + "Z"
-
-    // Base date for calculation (current Monday)
-    const today = new Date()
-    const currentDayOfWeek = today.getDay()
-    const distanceToMonday = currentDayOfWeek === 0 ? -6 : 1 - currentDayOfWeek
-    const baseMonday = new Date(today)
-    baseMonday.setDate(today.getDate() + distanceToMonday)
-
-    slots.forEach((slot) => {
-      if (!slot.subject) return
-      const dayOffset = (dayMap[slot.day] ?? 1) - 1
-      const eventDate = new Date(baseMonday)
-      eventDate.setDate(baseMonday.getDate() + dayOffset)
-
-      const periodObj = periods.find((p) => p.id === slot.period)
-      const timeStr = periodObj?.time || "09:00 - 10:00"
-      const [startTimePart, endTimePart] = timeStr.split("–").map((s) => s.trim())
-
-      // Parse hours
-      const parseTime = (tPart?: string) => {
-        if (!tPart) return { h: 9, m: 0 }
-        const [h, m] = tPart.split(":").map(Number)
-        return { h: isNaN(h) ? 9 : h, m: isNaN(m) ? 0 : m }
-      }
-
-      const st = parseTime(startTimePart)
-      const et = parseTime(endTimePart)
-
-      const dtStart = new Date(eventDate)
-      dtStart.setHours(st.h, st.m, 0, 0)
-      const dtEnd = new Date(eventDate)
-      dtEnd.setHours(et.h, et.m, 0, 0)
-
-      const formatICSDate = (d: Date) =>
-        d.toISOString().replace(/[-:]/g, "").split(".")[0] + "Z"
-
-      const summary = `${slot.subject.code}: ${slot.subject.name}`
-      const location = slot.room ? `Room ${slot.room}` : slot.delivery_mode === "ONLINE" ? "Online Session" : "Campus"
-      const description = `Trainer: ${slot.faculty_name || "Assigned Faculty"}\\nDelivery Mode: ${slot.delivery_mode || "On Campus"}${slot.meeting_link ? `\\nLink: ${slot.meeting_link}` : ""}`
-
-      icsEvents += `
-BEGIN:VEVENT
-UID:${slot.id || `slot-${Math.random()}`}@skillarc.edu
-DTSTAMP:${nowStr}
-DTSTART:${formatICSDate(dtStart)}
-DTEND:${formatICSDate(dtEnd)}
-SUMMARY:${summary}
-LOCATION:${location}
-DESCRIPTION:${description}
-STATUS:CONFIRMED
-END:VEVENT`
-    })
-
-    const icsContent = `BEGIN:VCALENDAR
-VERSION:2.0
-PRODID:-//SkillArc//Timetable Export//EN
-CALSCALE:GREGORIAN
-METHOD:PUBLISH
-X-WR-CALNAME:Timetable - ${sectionName}
-${icsEvents}
-END:VCALENDAR`
-
-    const blob = new Blob([icsContent], { type: "text/calendar;charset=utf-8" })
-    const url = window.URL.createObjectURL(blob)
+  const ics = now ? timetableCalendar(slots, periods, timeZone, new Date(now), week) : null
+  function download(text: string, format: "csv" | "ics") {
+    const mime = format === "csv" ? "text/csv" : "text/calendar"
+    const url = URL.createObjectURL(new Blob([text], { type: mime + ";charset=utf-8" }))
     const link = document.createElement("a")
     link.href = url
-    link.setAttribute(
-      "download",
-      `Timetable_${sectionName.replace(/\s+/g, "_")}.ics`
-    )
+    link.download = "Timetable_" + sectionName.replace(/[^\p{L}\p{N}-]+/gu, "_") +
+      (week ? "_" + week.start_date : "") + "." + format
     document.body.appendChild(link)
     link.click()
-    document.body.removeChild(link)
+    link.remove()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-xs p-4 animate-in fade-in duration-200">
+    <dialog ref={dialog} aria-label="Timetable export" onCancel={onClose}
+      className="fixed inset-0 m-auto w-[calc(100%-2rem)] max-w-5xl rounded-3xl bg-white p-0 backdrop:bg-slate-950/45">
       <div className="relative flex max-h-[92vh] w-full max-w-5xl flex-col rounded-3xl bg-white shadow-2xl border border-slate-100 overflow-hidden font-sans">
         {/* Modal Top Actions */}
-        <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 bg-slate-50">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-6 py-4 print:hidden bg-slate-50">
           <div>
             <h2 className="text-base font-bold text-slate-900 font-['Plus_Jakarta_Sans']">
               Timetable Export & Print Center
             </h2>
             <p className="text-xs text-slate-500">
-              Generate official A4 printable PDF documents, Excel/CSV schedules, or iCalendar feeds
+              Print the displayed schedule or download a spreadsheet or calendar file.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={handleExportCSV}
+              onClick={() => download(timetableCsv(slots, periods), "csv")}
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition shadow-xs"
             >
               <FileSpreadsheet size={15} className="text-emerald-600" /> Export CSV
             </button>
             <button
-              onClick={handleExportICS}
+              disabled={!ics}
+              onClick={() => ics && download(ics, "ics")}
               className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 transition shadow-xs"
             >
               <CalendarIcon size={15} className="text-[#E57D37]" /> Export .ICS
             </button>
             <button
-              onClick={handlePrint}
+              onClick={() => window.print()}
               className="flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-[#E57D37] to-[#EAAD62] px-4 py-2 text-xs font-bold text-white hover:opacity-95 transition shadow-sm"
             >
               <Printer size={15} /> Print Timetable
             </button>
             <button
+              aria-label="Close timetable export"
               onClick={onClose}
               className="ml-2 flex h-8 w-8 items-center justify-center rounded-full text-slate-400 hover:bg-slate-200/60 hover:text-slate-700 transition"
             >
@@ -224,6 +112,10 @@ END:VCALENDAR`
             </button>
           </div>
         </div>
+
+        {!ics && <p role="status" className="px-6 py-2 text-sm text-amber-900 print:hidden">
+          Calendar export needs classes with valid period times and a configured campus time zone.
+        </p>}
 
         {/* Printable View Area */}
         <div className="flex-1 overflow-y-auto p-6 bg-slate-100/60">
@@ -243,7 +135,7 @@ END:VCALENDAR`
                       {institutionName}
                     </h1>
                     <p className="text-[10px] text-slate-500 font-semibold tracking-wider uppercase">
-                      Official Academic Class Timetable
+                      Academic timetable
                     </p>
                   </div>
                 </div>
@@ -252,7 +144,7 @@ END:VCALENDAR`
               <div className="text-right text-xs space-y-0.5">
                 <p className="font-bold text-slate-800">{programName}</p>
                 <p className="text-slate-500">
-                  Class: <span className="font-semibold text-slate-700">{sectionName}</span> · Semester {semester}
+                  <span className="font-semibold text-slate-700">{sectionName}</span>{semester && <> · Semester {semester}</>}
                 </p>
                 {week && (
                   <p className="text-[#E57D37] font-semibold text-[11px]">
@@ -356,17 +248,10 @@ END:VCALENDAR`
               </table>
             </div>
 
-            {/* Document Footer Notes */}
-            <div className="mt-6 pt-4 border-t border-slate-200 flex flex-col sm:flex-row items-center justify-between text-[10px] text-slate-400 gap-2">
-              <p>
-                Generated by SkillArc Academic Timetable System · Document Ref: SA-TT-
-                {documentReference}
-              </p>
-              <p>Authorised Academic Registrar Signature: __________________________</p>
-            </div>
+            <p className="mt-4 text-xs text-slate-500">{timeZone ? "Campus time · " + timeZone : "Campus time zone unavailable"}</p>
           </div>
         </div>
       </div>
-    </div>
+    </dialog>
   )
 }

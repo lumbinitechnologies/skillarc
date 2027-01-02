@@ -29,3 +29,7 @@ export async function POST(request: NextRequest) {
 export async function GET(request: NextRequest) {
   return POST(request)
 }
+
+export async function HEAD() {
+  return new NextResponse(null, { status: 405, headers: { Allow: "GET, POST" } })
+}

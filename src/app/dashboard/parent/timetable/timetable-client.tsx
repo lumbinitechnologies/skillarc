@@ -1,14 +1,16 @@
 "use client"
 
-import { useCurrentTime } from "@/hooks/use-current-time"
-
+import { useTeachingSchedule } from "@/modules/timetable/use-teaching-schedule"
+import type { TeachingWeek } from "@/modules/timetable/teaching-schedule"
+import type { AcademicEvent } from "@/modules/timetable/types/timetable.types"
+import AcademicEventsBanner from "@/modules/timetable/components/academic-events-banner"
 
 import { useState } from "react"
 import { motion, AnimatePresence } from "framer-motion"
 import { Calendar, Clock } from "lucide-react"
 import { PageShell, PageHeader, itemVariants } from "@/components/ui/page-shell"
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 const container = { hidden: { opacity: 0 }, show: { opacity: 1, transition: { staggerChildren: 0.07 } } }
 const item = { hidden: { opacity: 0, y: 10 }, show: { opacity: 1, y: 0, transition: { type: "spring" as const, stiffness: 120, damping: 18 } } }
 
@@ -24,6 +26,8 @@ const PERIOD_COLORS = [
 ]
 
 interface Slot {
+  section_id: string
+  week_id: string | null
   day: string
   period: number
   subjectName: string
@@ -34,7 +38,7 @@ interface Slot {
 interface ChildWithTimetable {
   id: string
   name: string
-  relationship: string
+  weeks: TeachingWeek[]
   sectionName: string
   programName: string
   semester: number | null
@@ -42,25 +46,23 @@ interface ChildWithTimetable {
 }
 
 export default function ParentTimetableClient({
-  parentName,
+  timeZone,
+  events,
   students,
 }: {
-  parentName: string
+  timeZone: string | null
+  events: AcademicEvent[]
   students: ChildWithTimetable[]
 }) {
-  const now = useCurrentTime()
   const [selectedIdx, setSelectedIdx] = useState(0)
-  const [selectedDay, setSelectedDay] = useState(() =>
-    new Date().toLocaleDateString("en-US", { weekday: "long" })
-  )
+  const [dayChoice, setSelectedDay] = useState<string | null>(null)
   const [view, setView] = useState<"day" | "week">("day")
-
   const child = students[selectedIdx] ?? null
-  const daySlots = child?.slots.filter((s) => s.day === selectedDay).sort((a, b) => a.period - b.period) ?? []
-  const today = now ? new Date(now).toLocaleDateString("en-US", { weekday: "long" }) : ""
-
-  // Build week grid: period rows × day cols
-  const maxPeriod = child ? Math.max(0, ...child.slots.map((s) => s.period)) : 0
+  const { today, activeEvents, weeks, visible, selectedWeekId, setSelectedWeekId, notice } =
+    useTeachingSchedule(child?.slots ?? [], child?.weeks ?? [], events, timeZone)
+  const selectedDay = dayChoice ?? (today || "Monday")
+  const daySlots = visible.filter(s => s.day === selectedDay).sort((a, b) => a.period - b.period)
+  const maxPeriod = Math.max(0, ...visible.map(s => s.period))
 
   return (
     <PageShell>
@@ -73,7 +75,12 @@ export default function ParentTimetableClient({
           students.length > 1 ? (
             <select
               value={selectedIdx}
-              onChange={(e) => setSelectedIdx(Number(e.target.value))}
+              aria-label="Student"
+              onChange={(e) => {
+                setSelectedDay(null)
+                setSelectedWeekId(null)
+                setSelectedIdx(Number(e.target.value))
+              }}
               className="h-10 rounded-xl border border-slate-200 bg-white px-3 text-sm font-semibold text-slate-700 shadow-sm outline-none focus:border-[var(--primary)] transition"
             >
               {students.map((c, i) => <option key={c.id} value={i}>{c.name}</option>)}
@@ -99,20 +106,36 @@ export default function ParentTimetableClient({
               </div>
               <div className="ml-auto flex gap-1">
                 {(["day", "week"] as const).map((v) => (
-                  <button key={v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-bold capitalize transition-all ${view === v ? "bg-[var(--primary)] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{v}</button>
+                  <button key={v} aria-pressed={view === v} onClick={() => setView(v)} className={`rounded-lg px-3 py-1.5 text-xs font-bold capitalize transition-all ${view === v ? "bg-[var(--primary)] text-white" : "bg-slate-100 text-slate-600 hover:bg-slate-200"}`}>{v}</button>
                 ))}
               </div>
             </motion.div>
 
+            {weeks.length > 0 && (
+              <div role="group" aria-label="Academic week" className="flex flex-wrap gap-2">
+                {weeks.map(w => (
+                  <button key={w.id} aria-pressed={selectedWeekId === w.id}
+                    onClick={() => { setSelectedDay(null); setSelectedWeekId(w.id) }}
+                    className="rounded-xl border border-slate-200 bg-white px-4 py-2 text-left text-sm aria-pressed:border-[var(--primary)] aria-pressed:bg-[var(--primary)] aria-pressed:text-white">
+                    {w.title || `Week ${w.week_number}`}
+                    <span className="block text-xs">{w.start_date} – {w.end_date}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            {notice && <p role="status" className="text-sm text-slate-600">{notice}</p>}
+            <AcademicEventsBanner events={activeEvents} />
+            {view === "week" && maxPeriod === 0 && <p>No classes this week</p>}
             {view === "day" ? (
               <motion.div variants={item} className="rounded-3xl border border-slate-100 bg-white shadow-sm overflow-hidden">
                 {/* Day tabs */}
                 <div className="flex gap-1 flex-wrap p-4 border-b border-slate-50">
                   {DAYS.map((day) => {
-                    const hasClass = child.slots.some((s) => s.day === day)
+                    const hasClass = visible.some((s) => s.day === day)
                     return (
                       <button
                         key={day}
+                        aria-pressed={selectedDay === day}
                         onClick={() => setSelectedDay(day)}
                         className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition-all ${selectedDay === day ? "bg-[var(--primary)] text-white shadow-sm" : hasClass ? "bg-slate-100 text-slate-700 hover:bg-slate-200" : "bg-slate-50 text-slate-400"} ${day === today && selectedDay !== day ? "ring-1 ring-[var(--primary)]/40" : ""}`}
                       >
@@ -137,7 +160,7 @@ export default function ParentTimetableClient({
                         </div>
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-bold text-slate-900">{slot.subjectName}</p>
-                          <p className="text-[11px] text-slate-400 mt-0.5">{slot.subjectCode} · {slot.facultyName}</p>
+                          <p className="text-[11px] text-slate-400 mt-0.5"><span>{slot.subjectCode}</span> · {slot.facultyName}</p>
                         </div>
                       </div>
                     ))}
@@ -163,7 +186,7 @@ export default function ParentTimetableClient({
                       <tr key={period} className="border-b border-slate-50 last:border-0">
                         <td className="py-3 pl-6 pr-4 font-black text-slate-400 font-['Space_Grotesk']">P{period}</td>
                         {DAYS.map((day) => {
-                          const slot = child.slots.find((s) => s.day === day && s.period === period)
+                          const slot = visible.find((s) => s.day === day && s.period === period)
                           return (
                             <td key={day} className="py-2 px-2">
                               {slot ? (

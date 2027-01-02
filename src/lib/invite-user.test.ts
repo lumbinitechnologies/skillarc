@@ -46,3 +46,17 @@ test("returns a fallback message when the error response body is empty", async (
   const message = await readResponseError(response, "Failed to invite admin")
   assert.equal(message, "Failed to invite admin")
 })
+
+test("a configured origin cannot be overridden by the incoming request", () => {
+  const original = process.env.NEXT_PUBLIC_APP_URL
+  process.env.NEXT_PUBLIC_APP_URL = "https://campus.invalid/path"
+  try {
+    const headers = new Headers({ "x-forwarded-host": "localhost.secondary.invalid", host: "other.invalid" })
+    assert.equal(resolveAppOrigin(headers), "https://campus.invalid")
+    process.env.NEXT_PUBLIC_APP_URL = "http://campus.invalid"
+    assert.throws(() => resolveAppOrigin(headers), /secure application URL/)
+  } finally {
+    if (original === undefined) delete process.env.NEXT_PUBLIC_APP_URL
+    else process.env.NEXT_PUBLIC_APP_URL = original
+  }
+})

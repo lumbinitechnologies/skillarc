@@ -139,9 +139,10 @@ export default function ParentAttendanceClient({
               <div className="mt-4 h-2 rounded-full bg-white/60">
                 <div className={`h-2 rounded-full ${rateBar(child.overall.rate)} transition-all duration-700`} style={{ width: `${child.overall.rate}%` }} />
               </div>
-              {child.overall.rate < 75 && (
+              {child.overall.total > 0 && child.overall.rate < 75 && (
                 <p className="mt-3 text-sm font-semibold text-red-600">
-                  ⚠️ Attendance is below the 75% requirement. {child.overall.total > 0 ? `Needs ${Math.ceil(0.75 * child.overall.total) - child.overall.present} more present days to reach 75%.` : ""}
+                  Attendance is below the 75% target. Attending {3 * child.overall.total - 4 * child.overall.present} more consecutive
+                  {3 * child.overall.total - 4 * child.overall.present === 1 ? " class" : " classes"} would reach the target.
                 </p>
               )}
             </motion.div>

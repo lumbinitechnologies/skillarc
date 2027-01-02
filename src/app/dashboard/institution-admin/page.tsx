@@ -4,6 +4,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { redirect } from "next/navigation"
 import InstitutionAdminDashboardClient from "./institution-admin-dashboard-client"
 import { ROLES } from "@/constants/roles"
+import { loadEventsDashboardData } from "@/lib/dashboard-read-models"
 import { getCurrentUserContext } from "@/lib/user-context"
 
 export default async function InstitutionAdminPage() {
@@ -37,7 +38,7 @@ export default async function InstitutionAdminPage() {
     assignedFacultyRes,
     programsListRes,
     sectionsListRes,
-    pendingInvitesRes,
+    inactiveStaffRes,
     eventsRes,
     auditLogsRes,
     attendanceRecordsRes,
@@ -82,11 +83,13 @@ export default async function InstitutionAdminPage() {
     supabase.from("programs").select("id, name").eq("institution_id", profile.institution_id),
     supabase.from("sections").select("program_id").eq("institution_id", profile.institution_id),
 
-    // Pending invitations
-    supabase.from("users").select("id, email, role, created_at").eq("institution_id", profile.institution_id).eq("is_active", false),
+    // A revoked administrator or former learner is not a pending invitation.
+    supabase.from("users").select("id", { count: "exact", head: true })
+      .eq("institution_id", profile.institution_id).eq("is_active", false)
+      .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD]),
 
     // Events
-    supabase.from("events").select("id, title, description, event_date, venue").eq("institution_id", profile.institution_id).order("event_date", { ascending: true }).limit(5),
+    loadEventsDashboardData(profile).catch(() => null),
 
     // Direct Audit Logs by institution
     supabase.from("audit_logs").select("id, action, entity_type, created_at, user:user_id(name, email, institution_id)").order("created_at", { ascending: false }).limit(30),
@@ -121,15 +124,14 @@ export default async function InstitutionAdminPage() {
       }
     })
 
-  // Map events to expected shape (event_date → start_time, venue → location)
-  const rawEvents = (eventsRes.data ?? [])
-  const mappedEvents = rawEvents.map(e => ({
-    id: e.id,
-    title: e.title,
-    description: e.description,
-    start_time: e.event_date,
-    location: e.venue,
-  }))
+  // The board resolves each start on the institution clock.
+  const mappedEvents = eventsRes?.events
+    .filter(event => event.future && event.state !== "CANCELLED")
+    .slice(0, 5)
+    .map(event => ({
+      id: event.id, title: event.title, start_time: event.event_date!.slice(0, 16),
+      location: event.venue, zone: event.zone,
+    })) ?? null
 
   const attendanceRecords = attendanceRecordsRes.data ?? []
 
@@ -147,9 +149,6 @@ export default async function InstitutionAdminPage() {
   const sectionsList = sectionsListRes.data ?? []
   const activeProgramIds = new Set(sectionsList.map(s => s.program_id))
   const programsWithoutSections = programsList.filter(p => !activeProgramIds.has(p.id))
-
-  // Pending invites
-  const pendingInvites = pendingInvitesRes.data ?? []
 
   // Format timetable slots to prevent array types issues
   const rawSlots = (timetableSlotsRes.data ?? [])
@@ -189,11 +188,10 @@ export default async function InstitutionAdminPage() {
       attendanceRate={attendanceRate}
       attentionMetrics={{
         unassignedFacultyCount: unassignedFaculty.length,
-        pendingInvitesCount: pendingInvites.length,
+        inactiveStaffCount: inactiveStaffRes.count ?? 0,
         programsWithoutSectionsCount: programsWithoutSections.length,
       }}
       recentActivity={auditLogs}
-      recentInvites={pendingInvites.slice(0, 5)}
       upcomingEvents={mappedEvents}
     />
   )

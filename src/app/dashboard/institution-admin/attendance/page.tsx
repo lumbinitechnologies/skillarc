@@ -1,3 +1,5 @@
+import { actorHasFeature } from "@/lib/institution-feature"
+import { attendanceClock } from "@/modules/attendance/clock"
 import { measureServer } from "@/lib/perf"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { redirect } from "next/navigation"
@@ -13,21 +15,21 @@ export default async function AttendancePage() {
 
 
   if (!context) redirect("/auth/login")
-  if (context.role !== ROLES.INSTITUTION_ADMIN) redirect("/dashboard")
+  if (!context.is_active || context.isImpersonating || context.role !== ROLES.INSTITUTION_ADMIN) redirect("/dashboard")
   if (!context.institution_id) redirect("/dashboard")
 
   const institutionId = context.institution_id
   const supabase = await createSupabaseServerClient()
 
-  // Consolidated parallel batch: Fetch programs, sections, subjects, joined students, departments, and analytics in ONE single Promise.all
-
+  // Student identity is loaded only after a register has been selected.
   const [
     programsRes,
     sectionsRes,
     subjectsRes,
-    studentsRes,
     departmentsRes,
-    statsRes,
+    allStats,
+    clock,
+    showAdvisories,
   ] = await measureServer("app.dashboard.institution-admin.attendance.data", () => Promise.all([
     supabase
       .from("programs")
@@ -45,26 +47,13 @@ export default async function AttendancePage() {
       .eq("institution_id", institutionId)
       .order("semester"),
     supabase
-      .from("students")
-      .select(`
-        id,
-        institution_id,
-        program_id,
-        section_id,
-        semester,
-        registration_number,
-        admission_year,
-        dob,
-        gender,
-        users:users!id(id, name, email, role, profile_image_url)
-      `)
-      .eq("institution_id", institutionId),
-    supabase
       .from("departments")
       .select("id, name")
       .eq("institution_id", institutionId)
       .order("name"),
-    getInstitutionAllAttendanceAnalyticsAction(institutionId),
+    getInstitutionAllAttendanceAnalyticsAction(),
+    attendanceClock(institutionId),
+    actorHasFeature(context, "interventions"),
   ]))
 
 
@@ -72,30 +61,15 @@ export default async function AttendancePage() {
   const programs = programsRes.data ?? []
   const sections = sectionsRes.data ?? []
   const subjects = subjectsRes.data ?? []
-  const rawStudents = (studentsRes.data ?? [])
   const departments = departmentsRes.data ?? []
-  const allStats = statsRes.success ? statsRes.stats || [] : []
-
-  const students = rawStudents.map((s) => {
-    const user = Array.isArray(s.users) ? s.users[0] : s.users
-    return {
-      ...s,
-      name: user?.name || "Unknown Student",
-      email: user?.email || "",
-      role: user?.role || "STUDENT",
-      profile_image_url: user?.profile_image_url || null,
-    }
-  })
-
-
 
   return (
     <AttendanceClient
-      institutionId={institutionId}
+      clock={clock}
+      showAdvisories={showAdvisories}
       programs={programs}
       sections={sections}
       subjects={subjects}
-      students={students}
       departments={departments}
       allStats={allStats}
     />

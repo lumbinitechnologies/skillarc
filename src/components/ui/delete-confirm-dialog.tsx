@@ -11,6 +11,8 @@ interface DeleteConfirmDialogProps {
   title?: string
   description?: string
   loading?: boolean
+  confirmLabel?: string
+  loadingLabel?: string
 }
 
 export function DeleteConfirmDialog({
@@ -20,6 +22,8 @@ export function DeleteConfirmDialog({
   title = "Delete Record",
   description = "Are you sure you want to delete this record? This action cannot be undone.",
   loading = false,
+  confirmLabel = "Delete",
+  loadingLabel = "Deleting...",
 }: DeleteConfirmDialogProps) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -54,7 +58,7 @@ export function DeleteConfirmDialog({
             onClick={onConfirm}
             className="flex-1 h-11 text-xs font-bold text-white bg-red-600 hover:bg-red-500 rounded-2xl transition-all hover:scale-[1.02] active:scale-[0.98] duration-200 flex items-center justify-center border-none outline-none disabled:opacity-50"
           >
-            {loading ? "Deleting..." : "Delete"}
+            {loading ? loadingLabel : confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

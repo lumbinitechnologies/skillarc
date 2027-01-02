@@ -1,6 +1,5 @@
 "use client"
 
-import { useState } from "react"
 import { useRouter } from "next/navigation"
 import { motion } from "framer-motion"
 import { BookOpen, GraduationCap, LayoutGrid, Award, CheckCircle2, ChevronRight, Settings } from "lucide-react"
@@ -15,21 +14,18 @@ interface Course {
 
 export default function ProgramHeadDashboardClient({
   programHead,
+  cohorts,
+  assigned,
   stats,
   courses,
 }: {
   programHead: { name: string; email: string; institution: string }
   stats: { studentsCount: number; coursesCount: number }
+  cohorts: { id: string; name: string; students: number }[]
+  assigned: boolean
   courses: Course[]
 }) {
   const router = useRouter()
-  
-  // High-fidelity Mock cohort batches under this program for visual excellence
-  const [cohorts] = useState([
-    { id: "c1", name: "B.Tech CSE - Batch 2024 (Semester IV)", students: 120, coordinator: "Dr. Alan Turing", compliance: 95 },
-    { id: "c2", name: "B.Tech CSE - Batch 2023 (Semester VI)", students: 114, coordinator: "Dr. Grace Hopper", compliance: 88 },
-    { id: "c3", name: "B.Tech CSE - Batch 2025 (Semester II)", students: 128, coordinator: "Dr. Richard Feynman", compliance: 100 },
-  ])
 
   return (
     <motion.div 
@@ -67,7 +63,7 @@ export default function ProgramHeadDashboardClient({
           </div>
         </div>
         <button
-          onClick={() => router.push("/dashboard/courses")}
+          onClick={() => router.push("/dashboard/program-head/courses")}
           style={{
             display: "flex", alignItems: "center", gap: 6,
             padding: "8px 14px", borderRadius: 10, border: "none",
@@ -75,16 +71,16 @@ export default function ProgramHeadDashboardClient({
             fontSize: 12, fontWeight: 600, cursor: "pointer", fontFamily: font,
           }}
         >
-          <BookOpen size={13} /> Manage Curriculum
+          <BookOpen size={13} /> View courses
         </button>
       </motion.div>
 
       {/* Stats Cards */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(3, 1fr)", gap: 12, marginBottom: 16 }}>
         {[
-          { label: "Active Cohorts", value: cohorts.length, accent: "#ede9fe", text: "#6d28d9", icon: <LayoutGrid size={17} color="#6d28d9" /> },
+          { label: "Sections", value: cohorts.length, accent: "#ede9fe", text: "#6d28d9", icon: <LayoutGrid size={17} color="#6d28d9" /> },
           { label: "Core Courses", value: stats.coursesCount, accent: "#dbeafe", text: "#1d4ed8", icon: <BookOpen size={17} color="#1d4ed8" /> },
-          { label: "Total Students Enrolled", value: stats.studentsCount, accent: "#fef3c7", text: "#b45309", icon: <GraduationCap size={17} color="#b45309" /> },
+          { label: "Students on roster", value: stats.studentsCount, accent: "#fef3c7", text: "#b45309", icon: <GraduationCap size={17} color="#b45309" /> },
         ].map((s, idx) => (
           <motion.div
             key={s.label}
@@ -125,11 +121,13 @@ export default function ProgramHeadDashboardClient({
             display: "flex", flexDirection: "column", gap: 14,
           }}>
           <div>
-            <h2 style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Academic Cohorts & Batches</h2>
-            <p style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>Monitor batch schedules, student density, and syllabus progress</p>
+            <h2 style={{ fontSize: 14, fontWeight: 700, color: "#111827" }}>Sections</h2>
+            <p style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>Sections in your assigned programs</p>
           </div>
 
           <div style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+            {!assigned && <p role="status">No programs assigned. Contact your institution administrator.</p>}
+            {assigned && !cohorts.length && <p>No sections in these programs yet.</p>}
             {cohorts.map(c => (
               <div key={c.id} style={{
                 border: "1px solid #f3f4f6", borderRadius: 14, padding: 16,
@@ -139,9 +137,6 @@ export default function ProgramHeadDashboardClient({
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start" }}>
                   <div>
                     <h3 style={{ fontSize: 13, fontWeight: 700, color: "#111827" }}>{c.name}</h3>
-                    <p style={{ fontSize: 11, color: "#9ca3af", marginTop: 2 }}>
-                      Advisor/Coordinator: <strong>{c.coordinator}</strong>
-                    </p>
                   </div>
                   <span style={{
                     fontSize: 10, fontWeight: 700, padding: "3px 8px", borderRadius: 6,
@@ -151,16 +146,6 @@ export default function ProgramHeadDashboardClient({
                   </span>
                 </div>
 
-                {/* Progress bar */}
-                <div>
-                  <div style={{ display: "flex", justifyContent: "space-between", marginBottom: 4 }}>
-                    <span style={{ fontSize: 10, color: "#9ca3af" }}>Timetable / Curriculum Compliance</span>
-                    <span style={{ fontSize: 10, fontWeight: 600, color: "#374151" }}>{c.compliance}%</span>
-                  </div>
-                  <div style={{ height: 6, borderRadius: 999, backgroundColor: "#e5e7eb", overflow: "hidden" }}>
-                    <div style={{ height: "100%", borderRadius: 999, backgroundColor: "#8b5cf6", width: `${c.compliance}%`, transition: "width 0.4s" }} />
-                  </div>
-                </div>
               </div>
             ))}
           </div>
@@ -188,7 +173,6 @@ export default function ProgramHeadDashboardClient({
                 border: "1.5px dashed #e5e7eb", borderRadius: 12,
               }}>
                 <p style={{ fontSize: 13, color: "#9ca3af" }}>No core courses assigned yet</p>
-                <p style={{ fontSize: 11, color: "#d1d5db", marginTop: 4 }}>Access org setting dashboard to provision.</p>
               </div>
             ) : (
               courses.map(co => (

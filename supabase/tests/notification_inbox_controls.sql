@@ -1,0 +1,14 @@
+BEGIN;
+CREATE EXTENSION IF NOT EXISTS pgtap WITH SCHEMA extensions;
+SET search_path=public,extensions;
+SELECT no_plan();
+INSERT INTO organizations(id,name) VALUES('95800000-0000-4000-8000-000000000001','Synthetic');
+INSERT INTO institutions(id,organization_id,name) VALUES('95800000-0000-4000-8000-000000000002','95800000-0000-4000-8000-000000000001','Synthetic');
+INSERT INTO users(id,role,organization_id,institution_id) VALUES('95800000-0000-4000-8000-000000000003','STUDENT','95800000-0000-4000-8000-000000000001','95800000-0000-4000-8000-000000000002');
+SELECT ok(NOT has_function_privilege('authenticated','public.reserve_notification_test(uuid)','execute'),'clients cannot reserve another account');
+SELECT ok(public.reserve_notification_test('95800000-0000-4000-8000-000000000003'),'first reservation succeeds');
+SELECT ok(NOT public.reserve_notification_test('95800000-0000-4000-8000-000000000003'),'immediate repeat is denied');
+UPDATE skillarc_private.notification_test_reservations SET reserved_at=clock_timestamp()-interval '61 seconds';
+SELECT ok(public.reserve_notification_test('95800000-0000-4000-8000-000000000003'),'expired reservation can be renewed');
+SELECT * FROM finish();
+ROLLBACK;

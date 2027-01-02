@@ -202,15 +202,15 @@ export function CreateStudentDialog({
       setDirection(1)
       setStep(2)
     } else if (step === 2) {
-      if (!formData.program_id) {
+      if (!student && !formData.program_id) {
         toast({ title: "Validation Error", description: `Please select a ${t.program}.`, variant: "destructive" })
         return
       }
-      if (!isSchool && !formData.semester) {
+      if (!student && !isSchool && !formData.semester) {
         toast({ title: "Validation Error", description: `Please select a ${t.semester}.`, variant: "destructive" })
         return
       }
-      if (!formData.section_id) {
+      if (!student && !formData.section_id) {
         toast({ title: "Validation Error", description: `Please select a ${t.section}.`, variant: "destructive" })
         return
       }
@@ -226,12 +226,20 @@ export function CreateStudentDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!formData.name || (!student && !(formData).email) || !formData.section_id) {
+    if (!formData.name || (!student && (!formData.email || !formData.section_id))) {
       toast({ title: "Missing fields", description: "Name, email, and section are required", variant: "destructive" })
       return
     }
     try {
-      await onSubmit(formData, !!student)
+      if (student) {
+        const profile: UpdateStudentInput = { ...formData }
+        delete profile.program_id
+        delete profile.section_id
+        delete profile.semester
+        await onSubmit(profile, true)
+      } else {
+        await onSubmit(formData, false)
+      }
       onOpenChange(false)
     } catch (error) {
       toast({ title: "Error", description: error instanceof Error ? error.message : "Something went wrong", variant: "destructive" })
@@ -426,7 +434,14 @@ export function CreateStudentDialog({
                 </>
               )}
 
-              {step === 2 && (
+              {step === 2 && isEdit && (
+                <p className="rounded-xl bg-slate-50 p-4 text-sm">
+                  Use Manage enrolment in the student list to transfer or withdraw a student.
+                  Saving this profile keeps the current placement.
+                </p>
+              )}
+
+              {step === 2 && !isEdit && (
                 <>
                   {/* Program */}
                   <div className="space-y-1.5">

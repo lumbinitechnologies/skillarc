@@ -1,3 +1,4 @@
+import { campusCalendar } from "@/modules/timetable/campus-calendar"
 import { relationOne } from "@/lib/academic-content-types"
 import { redirect } from "next/navigation"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
@@ -46,13 +47,7 @@ export default async function StudentTimetablePage() {
               .eq("institution_id", context.institution_id)
               .order("week_number", { ascending: true })
           : Promise.resolve({ data: [] }),
-        context.institution_id
-          ? supabase
-              .from("academic_calendar_events")
-              .select("id, institution_id, title, event_type, start_date, end_date, description, affects_classes")
-              .eq("institution_id", context.institution_id)
-              .order("start_date", { ascending: true })
-          : Promise.resolve({ data: [] }),
+        campusCalendar(context),
         context.institution_id
           ? supabase
               .from("institution_timetable_settings")
@@ -71,7 +66,9 @@ export default async function StudentTimetablePage() {
 
   const allSlots = (timetableRes.data ?? [])
   const allWeeks = (weeksRes.data ?? [])
-  const academicEvents = eventsRes.data ?? []
+  const { events: academicEvents, campusName, timeZone, unavailable } = eventsRes
+  if (unavailable || ("error" in timetableRes && timetableRes.error) || ("error" in weeksRes && weeksRes.error))
+    return <p role="alert">The timetable could not be loaded. Please try again.</p>
 
   // Session RLS already returns the student's current validated section or
   // sections covered by active formal enrollment. Do not narrow by a stale profile section.
@@ -112,6 +109,8 @@ export default async function StudentTimetablePage() {
       subjectMap={subjectObj}
       facultyMap={facultyObj}
       periodTimings={periodTimings}
+      campusName={campusName}
+      timeZone={timeZone}
       weeks={weeks}
       academicEvents={academicEvents}
       multiWeekEnabled={multiWeekEnabled}

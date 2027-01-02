@@ -1,3 +1,4 @@
+import { isPortrait } from "@/modules/account/picture-address"
 import { relationOne } from "@/lib/academic-content-types"
 import { redirect } from "next/navigation"
 import Link from "next/link"
@@ -93,7 +94,7 @@ export default async function FacultyProfilePage() {
         <div className="relative overflow-hidden rounded-[28px] bg-gradient-to-br from-[#6C63FF] to-[#8B5CF6] p-6 text-white shadow-lg md:col-span-2">
           <div className="relative z-10 flex flex-col gap-5 sm:flex-row sm:items-center">
             <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-full border-4 border-white/20 bg-white/10 shadow-inner">
-              {profile.profile_image_url ? (
+              {isPortrait(profile.profile_image_url) ? (
                 <img
                   src={profile.profile_image_url}
                   alt={profile.name}

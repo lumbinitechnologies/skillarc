@@ -53,3 +53,7 @@ yarn-error.log*
 next-env.d.ts
 
 /.local/fixture-credentials.json
+
+# Private local browser results
+/test-results/
+/playwright-report/

@@ -30,7 +30,7 @@ export default function PHSectionsClient({
         icon={<Layers className="h-5 w-5" />}
         eyebrow="Program Head Portal"
         title="Sections"
-        subtitle={`${sections.length} sections across the institution.`}
+        subtitle={`${sections.length} sections in your assigned programs.`}
       />
 
       {sections.length === 0 ? (
@@ -43,6 +43,8 @@ export default function PHSectionsClient({
           {sections.map((sec) => (
             <motion.div
               key={sec.id}
+              role="article"
+              aria-labelledby={"section-" + sec.id}
               variants={item}
               whileHover={{ y: -4, boxShadow: "0 12px 32px rgba(22,144,199,0.10)" }}
               className="rounded-3xl border border-slate-100 bg-white p-5 shadow-sm transition-all"
@@ -57,12 +59,12 @@ export default function PHSectionsClient({
                   </span>
                 )}
               </div>
-              <h3 className="text-base font-black text-slate-900">Section {sec.name}</h3>
+              <h3 id={"section-" + sec.id} className="text-base font-black text-slate-900">Section {sec.name}</h3>
               <p className="text-[11px] text-slate-400 mt-0.5">{sec.programName}</p>
               <div className="mt-4 space-y-2">
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <Users className="h-3.5 w-3.5 text-[var(--primary)]" />
-                  <span><span className="font-bold text-slate-800">{sec.studentCount}</span> students enrolled</span>
+                  <span><span className="font-bold text-slate-800">{sec.studentCount}</span> {sec.studentCount === 1 ? "student" : "students"} assigned</span>
                 </div>
                 <div className="flex items-center gap-2 text-[11px] text-slate-500">
                   <UserCheck className="h-3.5 w-3.5 text-emerald-500" />

@@ -2,7 +2,7 @@
 
 ## From issue to handoff
 
-GitHub Projects is the sole active tracker. Use the issue for agreed behavior and decisions, and the PR for the change, review, and evidence. Jira references are historical.
+GitHub Projects is the sole active tracker. Use the issue for agreed behavior and decisions, and the PR for the change, review, and evidence. Jira references are historical. For programme assignments, follow the programme checkpoints in [AGENTS.md](AGENTS.md).
 
 1. **Pick up the issue.** Read its latest comments, linked PRs, dependencies and Project status. Use the human-agreed task owner recorded on the issue and check the repository's delivery requirements below. Confirm the user outcome, scope, acceptance criteria and finish line in your own words. Ask the humans to resolve missing ownership, conflicting behavior or a material scope decision. Record the agreed choice, why it was made and what it affects in the issue.
 2. **Agree on cross-repo behavior.** Link the server and mobile issues in both directions and name the dependency. Keep private source, artifacts and implementation details out of public records. Agree on the canonical server OpenAPI revision and synthetic examples for success, empty, denied and error cases that apply. Verify the deployed server revision on staging before updating the mobile contract snapshot. Record the deployed commit, verification run and any remaining dependency on the issues or PRs.

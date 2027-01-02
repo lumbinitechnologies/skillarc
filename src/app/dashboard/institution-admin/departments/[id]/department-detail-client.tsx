@@ -1,10 +1,12 @@
 "use client"
 
+import { useDashboardSession } from "@/components/dashboard-session-provider"
+
 import type { ComponentProps } from "react"
 import type { CatalogSubject, SubjectFormValues } from "@/lib/catalog-types"
 
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useMemo } from "react"
 import Link from "next/link"
 import { useToast } from "@/components/ui/use-toast"
 import { Button } from "@/components/ui/button"
@@ -29,6 +31,7 @@ import { SectionsList } from "@/components/sections/sections-list"
 import { FacultyList } from "@/components/faculty/faculty-list"
 import { StudentList } from "@/components/students/student-list"
 import { ParentList } from "@/components/parents/parent-list"
+import { updateParentAccess } from "@/modules/parents"
 import { SubjectsList } from "@/components/subjects/subjects-list"
 
 // Import Dialogs & Modules
@@ -126,15 +129,17 @@ export function DepartmentDetailClient({
   const [selectedSubject, setSelectedSubject] = useState<CatalogSubject | null>(null)
   const [subjectSearchQuery, setSubjectSearchQuery] = useState("")
 
+  const canOnboard = useDashboardSession()?.features.includes("direct_onboarding")
   const [isImportOpen, setIsImportOpen] = useState(false)
   const [importEntity, setImportEntity] = useState<"students" | "faculty" | "parents" | "subjects">("students")
 
   const [isLoading, setIsLoading] = useState(false)
-  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "student" | "parent" | "subject" } | null>(null)
+  const [parentAccessTarget, setParentAccessTarget] = useState<Parent | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<{ id: string; type: "program" | "section" | "faculty" | "subject"; revision?: number } | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
 
-  const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "student" | "parent" | "subject") => {
-    setDeleteTarget({ id, type })
+  const triggerDelete = (id: string, type: "program" | "section" | "faculty" | "subject") => {
+    setDeleteTarget({ id, type, revision: type === "faculty" ? faculty.find((f) => f.id === id)?.membership_revision : undefined })
     setDeleteOpen(true)
   }
 
@@ -146,9 +151,7 @@ export function DepartmentDetailClient({
 
     if (type === "program") await handleDeleteProgram(id)
     else if (type === "section") await handleDeleteSection(id)
-    else if (type === "faculty") await handleDeleteFaculty(id)
-    else if (type === "student") await handleDeleteStudent(id)
-    else if (type === "parent") await handleDeleteParent(id)
+    else if (type === "faculty") await handleDeleteFaculty(id, deleteTarget.revision)
     else if (type === "subject") await handleDeleteSubject(id)
   }
 
@@ -168,18 +171,8 @@ export function DepartmentDetailClient({
         }
       case "faculty":
         return {
-          title: "Delete Faculty Member",
-          desc: "Are you sure you want to remove this faculty member? Their timetable slots and subject assignments will be unassigned."
-        }
-      case "student":
-        return {
-          title: "Delete Student Profile",
-          desc: "Are you sure you want to remove this student? This will permanently delete their portal access and enrollment details."
-        }
-      case "parent":
-        return {
-          title: "Delete Parent Account",
-          desc: "Are you sure you want to delete this parent account? The student link relations will be unlinked."
+          title: `Suspend ${faculty.find((f) => f.id === deleteTarget.id)?.name ?? "Faculty Member"}?`,
+          desc: "This suspends access and retains teaching records and timetable assignments. Program Head oversight assignments are revoked and must be assigned again if access is restored. Review teaching coverage separately."
         }
       case "subject":
         return {
@@ -193,7 +186,7 @@ export function DepartmentDetailClient({
   const deleteConfig = getDeleteConfig()
 
   // Wrap department object into array for single selection locking in create dialogs
-  const lockedDepartment = [{ id: department.id, name: department.name }]
+  const lockedDepartment = useMemo(() => [{ id: department.id, name: department.name }], [department.id, department.name])
 
   // --- API Loaders ---
   const loadPrograms = async () => {
@@ -464,12 +457,15 @@ export function DepartmentDetailClient({
           method: isEdit ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(
-            isEdit ? data : { ...data, institution_id: institutionId }
+            isEdit ? { ...data, revision: selectedFaculty?.membership_revision } : { ...data, institution_id: institutionId }
           ),
         }
       )
 
-      if (!response.ok) throw new Error("Failed to save faculty")
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        throw new Error(response.status === 409 ? "STALE_STAFF_PROFILE" : result.error || "Failed to save faculty")
+      }
       await loadFaculty()
       setIsFacultyOpen(false)
       setSelectedFaculty(null)
@@ -478,27 +474,24 @@ export function DepartmentDetailClient({
         description: `Faculty ${isEdit ? "updated" : "created"} successfully`,
       })
     } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to save faculty",
-        variant: "destructive",
-      })
+      throw error
     } finally {
       setIsLoading(false)
     }
   }
 
-  const handleDeleteFaculty = async (facultyId: string) => {
+  const handleDeleteFaculty = async (facultyId: string, revision?: number) => {
     setIsLoading(true)
     try {
-      const res = await fetch(`/api/faculty/${facultyId}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete faculty")
+      const res = await fetch(`/api/faculty/${facultyId}`, { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision }) })
+      const result = await res.json().catch(() => ({}))
+      if (!res.ok) throw new Error(result.error || "Failed to suspend faculty")
       await loadFaculty()
-      toast({ title: "Success", description: "Faculty member removed" })
+      toast({ title: "Suspended", description: "Staff access is suspended. Teaching records remain; program oversight must be reassigned if needed." })
     } catch (error) {
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete faculty",
+        description: error instanceof Error ? error.message : "Failed to suspend faculty",
         variant: "destructive",
       })
     } finally {
@@ -537,26 +530,6 @@ export function DepartmentDetailClient({
     }
   }
 
-  const handleDeleteStudent = async (studentId: string) => {
-    setIsLoading(true)
-    try {
-      const res = await fetch(`/api/students/${studentId}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete student")
-      const newPage = students.length === 1 && studentPage > 1 ? studentPage - 1 : studentPage
-      setStudentPage(newPage)
-      await loadStudents(newPage, studentLimit)
-      toast({ title: "Success", description: "Student removed" })
-    } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete student",
-        variant: "destructive",
-      })
-    } finally {
-      setIsLoading(false)
-    }
-  }
-
   // 5. Parents CRUD
   const handleCreateOrUpdateParent = async (data: Parameters<ComponentProps<typeof CreateParentDialog>["onSubmit"]>[0], isEdit: boolean) => {
     setIsLoading(true)
@@ -588,17 +561,19 @@ export function DepartmentDetailClient({
     }
   }
 
-  const handleDeleteParent = async (parentId: string) => {
+  const handleParentAccess = async () => {
+    if (!parentAccessTarget) return
+    const active = parentAccessTarget.is_active !== true
     setIsLoading(true)
     try {
-      const res = await fetch(`/api/parents/${parentId}`, { method: "DELETE" })
-      if (!res.ok) throw new Error("Failed to delete parent")
+      await updateParentAccess(parentAccessTarget, active)
       await loadParents()
-      toast({ title: "Success", description: "Parent removed" })
+      setParentAccessTarget(null)
+      toast({ title: active ? "Parent access restored" : "Parent access suspended" })
     } catch (error) {
       toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete parent",
+        title: "Could not update parent access",
+        description: error instanceof Error ? error.message : "Reload the parent record and retry.",
         variant: "destructive",
       })
     } finally {
@@ -899,6 +874,7 @@ export function DepartmentDetailClient({
             <Card className="p-6 shadow-sm border border-slate-100">
               <SectionsList
                 sections={sections}
+                eligibleAdvisorIds={allFacultyAdvisors.map((advisor) => advisor.id)}
                 isLoading={isLoading}
                 onEdit={(s) => {
                   setSelectedSection(s)
@@ -1021,7 +997,7 @@ export function DepartmentDetailClient({
           <div className="space-y-6">
             <div className="flex justify-between items-center bg-white p-4 rounded-2xl shadow-sm border border-slate-100 gap-2 flex-wrap">
               <span className="text-sm font-medium text-slate-500">Manage registered students and section assignments.</span>
-              <div className="flex gap-2">
+              {canOnboard && <div className="flex gap-2">
                 <Button
                   variant="outline"
                   onClick={() => triggerImport("students")}
@@ -1040,7 +1016,7 @@ export function DepartmentDetailClient({
                   <Plus className="h-4 w-4 mr-2" />
                   New Student
                 </Button>
-              </div>
+              </div>}
             </div>
 
             <StudentSearch value={studentSearch} onChange={(v) => { setStudentSearch(v); setStudentPage(1) }} />
@@ -1068,7 +1044,7 @@ export function DepartmentDetailClient({
                   setSelectedStudent(s)
                   setIsStudentDrawerOpen(true)
                 }}
-                onDelete={(id) => triggerDelete(id, "student")}
+                onPlacementChange={() => void loadStudents(studentPage, studentLimit)}
                 totalCount={studentCount}
                 page={studentPage}
                 limit={studentLimit}
@@ -1114,7 +1090,8 @@ export function DepartmentDetailClient({
               <ParentList
                 parents={parents}
                 isLoading={isLoading}
-                onDelete={(id) => triggerDelete(id, "parent")}
+                onChangeAccess={setParentAccessTarget}
+                onRefresh={loadParents}
               />
             </Card>
           </div>
@@ -1203,9 +1180,23 @@ export function DepartmentDetailClient({
 
       {/* Drawer: View Student Details */}
       <StudentDrawer
+        key={selectedStudent?.id}
         open={isStudentDrawerOpen}
         student={selectedStudent}
         onClose={() => setIsStudentDrawerOpen(false)}
+      />
+
+      <DeleteConfirmDialog
+        open={parentAccessTarget !== null}
+        onOpenChange={(open) => { if (!open) setParentAccessTarget(null) }}
+        onConfirm={handleParentAccess}
+        title={parentAccessTarget?.is_active === true ? "Suspend parent access?" : "Restore parent access?"}
+        description={parentAccessTarget?.is_active === true
+          ? "This blocks the parent’s portal access and keeps the student links for review."
+          : "The parent will regain access to students who are still linked. Review those links before restoring access."}
+        confirmLabel={parentAccessTarget?.is_active === true ? "Suspend" : "Restore"}
+        loadingLabel="Saving…"
+        loading={isLoading}
       />
 
       <DeleteConfirmDialog
@@ -1214,6 +1205,8 @@ export function DepartmentDetailClient({
         onConfirm={handleConfirmDelete}
         title={deleteConfig.title}
         description={deleteConfig.desc}
+        confirmLabel={deleteTarget?.type === "faculty" ? "Suspend" : "Delete"}
+        loadingLabel={deleteTarget?.type === "faculty" ? "Suspending..." : "Deleting..."}
         loading={isLoading}
       />
 

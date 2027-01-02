@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import test from "node:test"
 import {
   ALL_ORG_FEATURES,
+  canShowDashboardItem,
   normalizeOrganizationFeatures,
   ORGANIZATION_FEATURE_CACHE_SECONDS,
   resolveDashboardFeatures,
@@ -59,4 +60,18 @@ test("dashboard session stays serializable for the client provider", () => {
   }
 
   assert.deepEqual(JSON.parse(JSON.stringify(session)), session)
+})
+
+test("optional navigation stays consistent across the sidebar and command search", () => {
+  for (const [item, feature] of [
+    ["Admissions", "admissions_workflow"], ["Intake Cohorts", "intake_cohorts"], ["Interventions", "interventions"],
+    ["Billing Desk", "billing"], ["Fees & Billing", "billing"], ["Grades", "report_cards"],
+    ["Report Card", "report_cards"], ["Placements", "placements"], ["Career Guidance", "placements"],
+  ]) {
+    assert.equal(canShowDashboardItem(item, undefined), false)
+    assert.equal(canShowDashboardItem(item, []), false)
+    assert.equal(canShowDashboardItem(item, ["video_call"]), false)
+    assert.equal(canShowDashboardItem(item, [feature]), true)
+  }
+  assert.equal(canShowDashboardItem("Attendance", []), true)
 })

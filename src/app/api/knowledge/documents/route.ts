@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from "next/server"
 
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
+import { previewFailure, rejectPreview } from "@/modules/administration/preview-access"
 import {
   KNOWLEDGE_MANAGE_ROLES,
   enqueueUploadedKnowledgeDocument,
@@ -13,7 +15,8 @@ export const dynamic = "force-dynamic"
 
 export async function POST(request: NextRequest) {
   const actor = await getCurrentUserContext()
-  if (!actor) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!actor) return previewFailure()
+  if (actor.isImpersonating) return rejectPreview()
   if (!KNOWLEDGE_MANAGE_ROLES.has(actor.role) || !actor.organization_id || !actor.institution_id) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
@@ -37,6 +40,17 @@ export async function POST(request: NextRequest) {
       visibility: visibilityValue as "private" | "department" | "institution" | "organization",
       allowedRoles: parseAllowedRoles(form.get("allowed_roles")),
     }
+    const session = await createSupabaseServerClient()
+    const permission = await session.rpc("can_publish_knowledge_document", {
+      p_organization: scope.organizationId,
+      p_institution: scope.institutionId,
+      p_department: scope.departmentId,
+      p_subject: scope.subjectId,
+      p_section: scope.sectionId,
+      p_visibility: scope.visibility,
+    })
+    if (permission.error) return NextResponse.json({ error: "Unable to confirm publication scope" }, { status: 503 })
+    if (permission.data !== true) return NextResponse.json({ error: "Publication scope is unavailable" }, { status: 403 })
     const result = await enqueueUploadedKnowledgeDocument(createSupabaseAdminClient(), file, scope)
     return NextResponse.json({ ...result, status: "queued" }, { status: 202 })
   } catch (error) {

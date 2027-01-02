@@ -4,9 +4,8 @@ import { Fragment } from "react"
 import TimetableCell from "./timetable-cell"
 import AcademicEventsBanner from "./academic-events-banner"
 import { useTimetable } from "../context/timetable-context"
-import { Calendar, ShieldAlert } from "lucide-react"
 
-const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAYS = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 const font = "'Plus Jakarta Sans', 'Inter', sans-serif"
 
@@ -29,11 +28,12 @@ const dayLabelCell: React.CSSProperties = {
   minHeight: 88,
 }
 
-export default function TimetableGrid() {
-  const { periods, academicEvents = [], selectedWeek, clashes = [] } = useTimetable()
+export default function TimetableGrid({onEdit}:{onEdit:(day:string,period:string)=>void}) {
+  const { periods, academicEvents = [], selectedWeek } = useTimetable()
 
   return (
     <div
+      className="order-first xl:order-none"
       style={{
         backgroundColor: "#ffffff",
         borderRadius: 20,
@@ -57,7 +57,7 @@ export default function TimetableGrid() {
             Timetable Schedule Grid
           </p>
           <p style={{ fontSize: 11, color: "#64748b", marginTop: 2 }}>
-            Drag subjects from the sidebar to assign class slots · Real-time conflict checking active
+            Choose a period or drag a subject to it. Room and faculty bookings are checked when you save.
           </p>
         </div>
       </div>
@@ -66,7 +66,7 @@ export default function TimetableGrid() {
         <div
           style={{
             display: "grid",
-            gridTemplateColumns: `116px repeat(${periods.length || 5}, minmax(0, 1fr))`,
+            gridTemplateColumns: `116px repeat(${periods.length || 5}, minmax(110px, 1fr))`,
             gap: 6,
           }}
         >
@@ -91,7 +91,7 @@ export default function TimetableGrid() {
                 <span style={{ fontSize: 12, fontWeight: 700, color: "#1e293b" }}>{day}</span>
               </div>
               {periods.map((p) => (
-                <TimetableCell key={`${day}-${p.id}`} day={day} period={p.id} />
+                <TimetableCell key={`${day}-${p.id}`} day={day} period={p.id} onEdit={onEdit} />
               ))}
             </Fragment>
           ))}

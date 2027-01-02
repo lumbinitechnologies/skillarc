@@ -1,3 +1,4 @@
+import { actorHasFeature } from "@/lib/institution-feature"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { getCurrentUserContext } from "@/lib/user-context"
@@ -6,7 +7,7 @@ type Context = { params: Promise<{ id: string }> }
 
 async function auth() {
   const actor = await getCurrentUserContext()
-  if (!actor?.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return null
+  if (!actor || !(await actorHasFeature(actor, "admissions_workflow")) || !actor.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return null
   return { actor, admin: createSupabaseAdminClient() }
 }
 
@@ -25,7 +26,12 @@ export async function PATCH(request: NextRequest, { params }: Context) {
   const { id } = await params
   const body = await request.json() as { status?: string; reason?: string }
   const status = body.status
-  if (!status) return NextResponse.json({ error: "status is required" }, { status: 400 })
+  if (!status || !["UNDER_REVIEW", "APPROVED", "REJECTED", "EXPIRED"].includes(status)) {
+    return NextResponse.json({ error: "Choose a valid staff review action." }, { status: 400 })
+  }
+  const { data: target } = await access.admin.from("admissions_applications").select("id")
+    .eq("id", id).eq("institution_id", access.actor.institution_id).maybeSingle()
+  if (!target) return NextResponse.json({ error: "Application unavailable" }, { status: 403 })
   const { data, error } = await access.admin.rpc("admissions_transition", { p_application_id: id, p_new_status: status, p_actor_id: access.actor.id, p_reason: body.reason ?? null })
   if (error) return NextResponse.json({ error: error.message }, { status: 409 })
   return NextResponse.json({ application: data })

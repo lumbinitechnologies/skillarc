@@ -1,6 +1,5 @@
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { NextRequest, NextResponse } from "next/server"
 import { ROLES } from "@/constants/roles"
 import { getCurrentUserContext } from "@/lib/user-context"
@@ -9,19 +8,20 @@ export async function GET(request: NextRequest) {
   try {
     const supabase = await createSupabaseServerClient()
 
-    const {
-      data: { user },
-    } = await supabase.auth.getUser()
-    if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    const profile = await getCurrentUserContext()
+    if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+    if (!profile.is_active || profile.isImpersonating) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
 
+    // Use the caller's session on both sides of each relationship, including
+    // nested profiles. The current link must still exist on every request.
     const { searchParams } = request.nextUrl
     const student_id = searchParams.get("student_id")
     const parent_id = searchParams.get("parent_id")
 
-    const adminClient = createSupabaseAdminClient()
-
     if (student_id) {
-      const { data, error } = await adminClient
+      const { data, error } = await supabase
         .from("parent_student_relations")
         .select(`
           id,
@@ -37,7 +37,7 @@ export async function GET(request: NextRequest) {
     }
 
     if (parent_id) {
-      const { data, error } = await adminClient
+      const { data, error } = await supabase
         .from("parent_student_relations")
         .select(`
           id,
@@ -66,7 +66,8 @@ export async function POST(request: NextRequest) {
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (profile.role !== ROLES.INSTITUTION_ADMIN || !profile.institution_id ||
+        !profile.is_active || profile.isImpersonating) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
@@ -77,13 +78,12 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Parent ID is required" }, { status: 400 })
     }
 
-    const adminClient = createSupabaseAdminClient()
     let targetStudentId = student_id
 
     // Resolve student ID if email or registration number is provided
     if (!targetStudentId) {
       if (registration_number) {
-        const { data: studentRec } = await adminClient
+        const { data: studentRec } = await supabase
           .from("students")
           .select("id")
           .eq("institution_id", profile.institution_id)
@@ -92,7 +92,7 @@ export async function POST(request: NextRequest) {
         
         targetStudentId = studentRec?.id
       } else if (email) {
-        const { data: studentUser } = await adminClient
+        const { data: studentUser } = await supabase
           .from("users")
           .select("id")
           .eq("institution_id", profile.institution_id)
@@ -108,8 +108,20 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Student not found" }, { status: 404 })
     }
 
+    const { data: members, error: memberError } = await supabase
+      .from("users")
+      .select("id, role")
+      .in("id", [parent_id, targetStudentId])
+      .eq("institution_id", profile.institution_id)
+      .eq("is_active", true)
+    if (memberError) throw memberError
+    if (!members?.some(row => row.id === parent_id && row.role === ROLES.PARENT) ||
+        !members.some(row => row.id === targetStudentId && row.role === ROLES.STUDENT)) {
+      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+    }
+
     // Check if relationship already exists
-    const { data: existing } = await adminClient
+    const { data: existing } = await supabase
       .from("parent_student_relations")
       .select("id")
       .eq("parent_id", parent_id)
@@ -120,7 +132,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Relation already exists" }, { status: 400 })
     }
 
-    const { data: relation, error } = await adminClient
+    const { data: relation, error } = await supabase
       .from("parent_student_relations")
       .insert({
         parent_id,
@@ -134,8 +146,8 @@ export async function POST(request: NextRequest) {
 
     // Fetch student info to return
     const [userRes, studRes] = await Promise.all([
-      adminClient.from("users").select("name, email").eq("id", targetStudentId).single(),
-      adminClient.from("students").select("registration_number").eq("id", targetStudentId).single()
+      supabase.from("users").select("name, email").eq("id", targetStudentId).single(),
+      supabase.from("students").select("registration_number").eq("id", targetStudentId).single()
     ])
 
     return NextResponse.json({
@@ -160,7 +172,8 @@ export async function DELETE(request: NextRequest) {
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
 
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (profile.role !== ROLES.INSTITUTION_ADMIN || !profile.institution_id ||
+        !profile.is_active || profile.isImpersonating) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
@@ -169,8 +182,7 @@ export async function DELETE(request: NextRequest) {
     const parent_id = searchParams.get("parent_id")
     const student_id = searchParams.get("student_id")
 
-    const adminClient = createSupabaseAdminClient()
-    let deleteQuery = adminClient.from("parent_student_relations").delete()
+    let deleteQuery = supabase.from("parent_student_relations").delete()
 
     if (id && id !== "undefined" && id !== "null" && id !== "") {
       deleteQuery = deleteQuery.eq("id", id)
@@ -180,9 +192,9 @@ export async function DELETE(request: NextRequest) {
       return NextResponse.json({ error: "id or parent_id and student_id must be provided" }, { status: 400 })
     }
 
-    const { error } = await deleteQuery
-
+    const { data: removed, error } = await deleteQuery.select("id")
     if (error) throw error
+    if (!removed?.length) return NextResponse.json({ error: "Forbidden" }, { status: 403 })
 
     return NextResponse.json({ success: true })
   } catch (error: unknown) {

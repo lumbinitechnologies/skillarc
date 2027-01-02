@@ -2,6 +2,7 @@ import type { AcademicStudent } from "@/lib/academic-content-types"
 import { redirect } from "next/navigation"
 import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { ROLES } from "@/constants/roles"
+import { attendanceClock } from "@/modules/attendance/clock"
 import { FacultySubjectDetailClient } from "./faculty-subject-detail-client"
 import { getProjectsBySubjectAction } from "@/app/actions/project-groups"
 import { getSubjectAnnouncementsAction } from "@/app/actions/announcements"
@@ -9,6 +10,7 @@ import {
   getGradeColumnsBySubjectAction,
   getGradeEntriesBySubjectAction,
 } from "@/app/actions/gradebook"
+import { authorizedResults } from "@/app/actions/results"
 import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 import { canManageAcademicSubject } from "@/lib/assignment-authorization"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
@@ -30,10 +32,13 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
   const supabase = await createSupabaseServerClient()
   const profile = context
 
-  const [subjectResult, slotsResult, announcementItems] = await Promise.all([
+  const [subjectResult, slotsResult, announcementItems, clock, assignmentsForActor] = await Promise.all([
     supabase.from("subjects").select("id, name, code").eq("id", subjectId).single(),
     supabase.from("timetable_slots").select("section_id, semester").eq("faculty_id", context.id).eq("subject_id", subjectId),
     getSubjectAnnouncementsAction(subjectId),
+    attendanceClock(context.institution_id),
+    supabase.from("faculty_subjects").select("section_id")
+      .eq("faculty_id", context.id).eq("subject_id", subjectId),
   ])
   const subject = subjectResult.data
 
@@ -41,20 +46,29 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
     redirect("/dashboard/faculty/subjects")
   }
 
-  if (!await canManageAcademicSubject(context.id, subjectId)) {
+  if (context.isImpersonating || !await canManageAcademicSubject(context.id, subjectId)) {
     redirect("/dashboard/faculty/subjects")
   }
 
-  const { data: assignmentsResult = [] } = await createSupabaseAdminClient()
+  // Keep answer keys server-only until the session has selected the exact
+  // worksheets an instructor is entitled to manage.
+  const { data: visible } = await supabase.from("assignments").select("id").eq("subject_id", subjectId)
+  const { data: assignmentsResult = [] } = visible?.length ? await createSupabaseAdminClient()
     .from("assignments")
     .select("*")
     .eq("subject_id", subjectId)
-    .order("created_at", { ascending: false })
+    .in("id", visible.map(row => row.id))
+    .order("created_at", { ascending: false }) : { data: [] }
 
   // 2. Fetch Sections taught by this faculty for this subject
   const slots = slotsResult.data
 
-  const sectionIds = Array.from(new Set((slots ?? []).map((s) => s.section_id).filter(Boolean))) as string[]
+  const teaching = assignmentsForActor.data ?? []
+  // A class may have an assigned teacher before timetable slots are created.
+  const assigned = teaching.map(row => row.section_id).filter(Boolean)
+  const scheduled = (slots ?? []).map(row => row.section_id).filter(Boolean)
+  const sectionIds = Array.from(new Set(teaching.some(row => !row.section_id)
+    ? [...assigned, ...scheduled] : assigned)) as string[]
 
   // Fetch sections details
   const { data: sections = [] } = sectionIds.length
@@ -76,23 +90,18 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
         .in("assignment_id", assignmentIds)
     : { data: [] }
 
-  // Fetch plagiarism & AI verification details
+  // A cached navigation feature must not decide access after revocation.
+  const { data: flags } = context.organization_id ? await createSupabaseAdminClient()
+    .from("organizations").select("features").eq("id",context.organization_id).maybeSingle()
+    : { data:null }
+  const comparisonEnabled = flags?.features?.includes("plagiarism") === true && teaching.length > 0
   const subIds = (submissionsRaw || []).map((s) => s.id)
-  const { data: verifications = [] } = subIds.length
-    ? await supabase
-        .from("submission_verifications")
-        .select("submission_id, plagiarism_rate, ai_probability, status")
-        .in("submission_id", subIds)
-    : { data: [] }
-
+  type ComparisonRecord = {submission_id:string;revision:number;plagiarism_rate:number;compared:number}
+  const { data: verifications } = comparisonEnabled && subIds.length
+    ? await supabase.rpc("my_course_comparisons",{p_submissions:subIds}) : {data:[]}
   const submissions = (submissionsRaw || []).map((s) => {
-    const v = (verifications || []).find((ver) => ver.submission_id === s.id)
-    return {
-      ...s,
-      plagiarism_rate: v ? Number(v.plagiarism_rate) : null,
-      ai_probability: v ? (v.ai_probability != null ? Number(v.ai_probability) : null) : null,
-      verification_status: v ? v.status : null,
-    }
+    const v = (verifications as ComparisonRecord[] | null)?.find(ver=>ver.submission_id===s.id && ver.revision===s.revision)
+    return {...s,plagiarism_rate:v ? Number(v.plagiarism_rate) : null,compared:v?.compared}
   })
 
   // 5. Fetch Students enrolled in the sections taught
@@ -125,6 +134,8 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
     }
   }
 
+  const classroomSections = (sections ?? []).filter(section =>
+    teaching?.some(row => !row.section_id || row.section_id === section.id))
   // 6. Fetch Meetings for this subject
   const { data: meetings = [] } = await supabase
     .from("meetings")
@@ -136,11 +147,15 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
   const projects = await getProjectsBySubjectAction(subjectId)
 
   // 8. Fetch custom gradebook columns and entries
-  const gradeColumns = await getGradeColumnsBySubjectAction(subjectId)
-  const gradeEntries = await getGradeEntriesBySubjectAction(subjectId)
+  const [gradeColumns, gradeEntries, resultEvents] = await Promise.all([
+    getGradeColumnsBySubjectAction(subjectId),
+    getGradeEntriesBySubjectAction(subjectId),
+    authorizedResults(subjectId),
+  ])
 
   return (
     <FacultySubjectDetailClient
+      clock={clock}
       facultyId={context.id}
       facultyName={profile.name}
       institutionId={profile.institution_id ?? ""}
@@ -150,8 +165,12 @@ export default async function FacultySubjectDetailPage({ params }: PageProps) {
       assignments={assignments ?? []}
       submissions={submissions ?? []}
       students={students ?? []}
+      classroomSections={classroomSections}
+      comparisonEnabled={comparisonEnabled}
+      videoEnabled={context.features.includes("video_call") && classroomSections.length > 0 && !context.isImpersonating}
       meetings={meetings ?? []}
       projects={projects ?? []}
+      resultEvents={resultEvents}
       gradeColumns={gradeColumns}
       gradeEntries={gradeEntries}
     />

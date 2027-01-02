@@ -40,7 +40,7 @@ export default function HodAttendanceClient({
   sectionStats: SectionStat[]
 }) {
   const avgRate = sectionStats.filter((s) => s.rate !== null).length > 0
-    ? Math.round(sectionStats.filter((s) => s.rate !== null).reduce((a, s) => a + (s.rate ?? 0), 0) / sectionStats.filter((s) => s.rate !== null).length)
+    ? Math.floor(sectionStats.reduce((sum, s) => sum + Math.round((s.rate ?? 0) * 100), 0) / sectionStats.filter((s) => s.rate !== null).length) / 100
     : null
 
   const below75 = sectionStats.filter((s) => s.rate !== null && s.rate < 75)
@@ -51,7 +51,7 @@ export default function HodAttendanceClient({
         icon={<ClipboardCheck className="h-5 w-5" />}
         eyebrow="HOD Portal"
         title="Attendance Overview"
-        subtitle="Section-level attendance rates across the institution."
+        subtitle="Section attendance in your department. Each class can have several student marks."
       />
 
       {/* Summary bar */}
@@ -74,7 +74,7 @@ export default function HodAttendanceClient({
         <motion.div variants={item} className="flex items-start gap-3 rounded-2xl border border-red-100 bg-red-50 px-5 py-4">
           <AlertTriangle className="h-4 w-4 text-red-500 mt-0.5 shrink-0" />
           <p className="text-sm text-red-700 font-semibold">
-            {below75.length} section{below75.length !== 1 ? "s" : ""} ({below75.map((s) => `Section ${s.name}`).join(", ")}) are below the 75% attendance threshold and may need intervention.
+            {below75.length} section{below75.length !== 1 ? "s" : ""} ({below75.map((s) => `Section ${s.name}`).join(", ")}) {below75.length === 1 ? "is" : "are"} below the 75% attendance threshold and may need intervention.
           </p>
         </motion.div>
       )}
@@ -121,7 +121,7 @@ export default function HodAttendanceClient({
                       <div className="flex gap-4 mt-1.5 text-[10px] text-slate-400 font-medium">
                         <span className="text-emerald-600 font-semibold">{sec.present} present</span>
                         <span className="text-red-500 font-semibold">{sec.absent} absent</span>
-                        <span>{sec.totalClasses} total classes</span>
+                        <span>{sec.totalClasses} {sec.totalClasses === 1 ? "class" : "classes"}</span>
                       </div>
                     </>
                   )}

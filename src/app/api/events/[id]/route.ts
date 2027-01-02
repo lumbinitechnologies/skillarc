@@ -1,114 +1,41 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
-import { getCurrentUserContext } from "@/lib/user-context"
-import { ROLES } from "@/constants/roles"
+import { cancelEvent, changeEvent, eventBody, eventError, forbidden, getEvent, invalid,
+  reply, updateEvent, withEventUser } from "@/lib/event-api"
+import { createSupabaseServerClient } from "@/lib/supabase-server"
 
 export const dynamic = "force-dynamic"
+type Route = { params: Promise<{ id: string }> }
 
-const ALLOWED_ROLES: ReadonlySet<string> = new Set([
-  ROLES.SUPER_ADMIN,
-  ROLES.ORG_ADMIN,
-  ROLES.INSTITUTION_ADMIN,
-  ROLES.HOD,
-  ROLES.PROGRAM_HEAD,
-  ROLES.FACULTY,
-])
-
-export async function PATCH(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const { id } = await params
-    const profile = await getCurrentUserContext()
-
-    if (!profile) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    if (!ALLOWED_ROLES.has(profile.role)) {
-      return NextResponse.json(
-        { error: "Forbidden: You do not have permission to edit events." },
-        { status: 403 }
-      )
-    }
-
-    const admin = createSupabaseAdminClient()
-    const body = await request.json()
-    const updatePayload: Record<string, unknown> = {}
-
-    if (body.title !== undefined) updatePayload.title = body.title
-    if (body.description !== undefined) {
-      updatePayload.description = typeof body.description === "string" ? body.description : JSON.stringify(body.description)
-    }
-    if (body.event_date !== undefined) updatePayload.event_date = body.event_date
-    if (body.venue !== undefined) updatePayload.venue = body.venue
-    if (body.image_url !== undefined) updatePayload.image_url = body.image_url
-
-    const { data, error } = await admin
-      .from("events")
-      .update(updatePayload)
-      .eq("id", id)
-      .select()
-      .single()
-
-    if (error) {
-      if (updatePayload.image_url) {
-        delete updatePayload.image_url
-        const { data: retryData, error: retryError } = await admin
-          .from("events")
-          .update(updatePayload)
-          .eq("id", id)
-          .select()
-          .single()
-
-        if (retryError) {
-          return NextResponse.json({ error: retryError.message }, { status: 400 })
-        }
-        return NextResponse.json(retryData)
-      }
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    return NextResponse.json(data)
-  } catch (err: unknown) {
-    return NextResponse.json({ error: readErrorMessage(err) || "Internal server error" }, { status: 500 })
-  }
+export async function GET(request: Request, { params }: Route) {
+  return withEventUser(request, async actor => {
+    const event = await getEvent(actor, (await params).id)
+    if (event instanceof Response) return event
+    if (new URL(request.url).searchParams.get("roster") !== "1") return reply(event)
+    if (!event.can_manage) return forbidden()
+    const client = await createSupabaseServerClient()
+    const { data, error } = await client.rpc("event_roster", { p_id: event.id })
+    return error || !data ? eventError(error?.code) : reply(data)
+  })
 }
 
-export async function DELETE(
-  _request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const { id } = await params
-    const profile = await getCurrentUserContext()
+export async function PATCH(request: Request, { params }: Route) {
+  return withEventUser(request, async actor => {
+    const event = await getEvent(actor, (await params).id)
+    if (event instanceof Response) return event
+    if (!event.can_manage) return forbidden()
+    const form = updateEvent.safeParse(await eventBody(request))
+    if (!form.success) return invalid()
+    return changeEvent({ ...form.data, id: event.id })
+  })
+}
 
-    if (!profile) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    if (!ALLOWED_ROLES.has(profile.role)) {
-      return NextResponse.json(
-        { error: "Forbidden: You do not have permission to delete events." },
-        { status: 403 }
-      )
-    }
-
-    const admin = createSupabaseAdminClient()
-
-    // Clean up registrations first
-    await admin.from("event_registrations").delete().eq("event_id", id)
-
-    const { error } = await admin.from("events").delete().eq("id", id)
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    return NextResponse.json({ success: true })
-  } catch (err: unknown) {
-    return NextResponse.json({ error: readErrorMessage(err) || "Internal server error" }, { status: 500 })
-  }
+// Cancellation keeps the event, participants and original organizer intact.
+export async function DELETE(request: Request, { params }: Route) {
+  return withEventUser(request, async actor => {
+    const event = await getEvent(actor, (await params).id)
+    if (event instanceof Response) return event
+    if (!event.can_manage) return forbidden()
+    const form = cancelEvent.safeParse(await eventBody(request))
+    if (!form.success) return invalid()
+    return changeEvent({ ...form.data, id: event.id, action: "cancel" })
+  })
 }

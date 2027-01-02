@@ -167,12 +167,12 @@ export function StudentReportCardClient({
   const overallMax = allGraded.reduce((sum, g) => sum + g.maxScore, 0)
   const overallPct = overallMax > 0 ? Math.round((overallScored / overallMax) * 100) : 0
 
-  const radarData = subjectReports.map(r => ({
+  const radarData = subjectReports.filter(r=>r.overallPct!==null).map(r => ({
     subject: r.subject?.code || r.subject?.name || "Course",
     Performance: r.overallPct || 0,
   }))
 
-  const summaryBar = subjectReports.map(r => {
+  const summaryBar = subjectReports.filter(r=>r.overallPct!==null).map(r => {
     const sName = r.subject?.name || "Course"
     return {
       id: r.subject?.id || "course",
@@ -200,7 +200,7 @@ export function StudentReportCardClient({
             <Award className="w-7 h-7 text-indigo-600" />
             My Grades & Academic Report Card
           </h1>
-          <p className="text-gray-500 mt-1 text-sm font-medium">Track your academic progress across all enrolled subjects.</p>
+          <p className="text-gray-500 mt-1 text-sm font-medium">Published marks only. Grade bands are estimates for tracking progress.</p>
         </div>
 
         <button
@@ -215,11 +215,11 @@ export function StudentReportCardClient({
       {/* Cards */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 flex flex-col items-center justify-center text-center">
-          <div className="text-3xl font-black text-indigo-600 mb-1">{overallPct}%</div>
-          <div className="text-xs text-slate-500 font-bold uppercase tracking-wider">Overall Score</div>
-          <div className={`mt-2.5 px-3 py-0.5 rounded-full text-xs font-black border ${getGrade(overallPct).color}`}>
-            Grade {getGrade(overallPct).label}
-          </div>
+          <div className="text-3xl font-black text-indigo-600 mb-1">{overallMax ? overallPct+"%" : "—"}</div>
+          <div className="text-xs text-slate-500 font-bold uppercase tracking-wider">Published score</div>
+          {overallMax > 0 && <div className={`mt-2.5 px-3 py-0.5 rounded-full text-xs font-black border ${getGrade(overallPct).color}`}>
+            Grade band {getGrade(overallPct).label}
+          </div>}
         </div>
         <div className="bg-white rounded-3xl border border-slate-200 shadow-sm p-6 flex flex-col items-center justify-center text-center">
           <div className="text-3xl font-black text-emerald-600 mb-1">{allGraded.length}</div>

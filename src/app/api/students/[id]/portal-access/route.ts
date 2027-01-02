@@ -7,7 +7,7 @@ type Context = { params: Promise<{ id: string }> }
 
 async function adminContext() {
   const actor = await getCurrentUserContext()
-  if (!actor?.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return null
+  if (!actor?.is_active || actor.isImpersonating || !actor.institution_id || !["SUPER_ADMIN", "ORG_ADMIN", "INSTITUTION_ADMIN"].includes(actor.role)) return null
   return actor
 }
 

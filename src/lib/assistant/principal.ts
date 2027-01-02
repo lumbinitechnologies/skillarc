@@ -25,7 +25,7 @@ export function toAssistantPrincipal(profile: UserContext): AssistantPrincipal {
     name: profile.name,
     organizationId: profile.organization_id,
     institutionId: profile.institution_id,
-    departmentId: profile.department_id ?? profile.originalProfile.department_id ?? null,
+    departmentId: profile.department_id ?? (profile.isImpersonating ? null : profile.originalProfile.department_id ?? null),
     role,
     isImpersonating: profile.isImpersonating,
   }

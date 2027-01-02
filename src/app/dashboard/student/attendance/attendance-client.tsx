@@ -109,7 +109,7 @@ export default function AttendanceClient({
   const isAttendanceSafe = overallSummary.rate >= 75
   const isAttendanceWarning = overallSummary.rate >= 65 && overallSummary.rate < 75
 
-  // Calculations for 75% policy
+  // Student target, separate from staff advisories
   const effectivePresent = overallSummary.present + overallSummary.late
   const safeBuffer = isAttendanceSafe && overallSummary.total > 0
     ? Math.max(0, Math.floor((effectivePresent - 0.75 * overallSummary.total) / 0.75))
@@ -193,7 +193,7 @@ export default function AttendanceClient({
                 Attendance & Participation
               </h1>
               <p className="mt-1 text-xs sm:text-sm text-slate-300">
-                Track your attendance status, maintain academic thresholds (75% rule), and manage leave requests.
+                Track your attendance against the 75% target and manage leave requests.
               </p>
             </div>
           </div>
@@ -224,12 +224,12 @@ export default function AttendanceClient({
                 {isAttendanceSafe ? (
                   <>
                     <CheckCircle2 size={14} className="text-emerald-400" />
-                    <span>Eligible & Good Standing</span>
+                    <span>Attendance target met</span>
                   </>
                 ) : (
                   <>
                     <AlertTriangle size={14} className="text-rose-400" />
-                    <span>Attendance Shortage</span>
+                    <span>{overallSummary.total ? "Below target" : "No marked classes"}</span>
                   </>
                 )}
               </p>
@@ -313,7 +313,7 @@ export default function AttendanceClient({
             </div>
           </div>
 
-          {/* Smart Attendance Calculator / 75% Rule Engine */}
+          {/* Attendance calculator */}
           <div className="rounded-[28px] border border-slate-200/80 bg-white p-6 shadow-sm">
             <div className="flex items-center justify-between pb-4 border-b border-slate-100">
               <div className="flex items-center gap-3">
@@ -322,11 +322,11 @@ export default function AttendanceClient({
                 </div>
                 <div>
                   <h2 className="text-base font-bold text-slate-900 font-heading">Attendance Calculator & Goal Tracker</h2>
-                  <p className="text-xs text-slate-500">Calculates class buffers and recovery quotas based on the university 75% rule.</p>
+                  <p className="text-xs text-slate-500">See how future classes affect your attendance percentage.</p>
                 </div>
               </div>
               <span className="text-xs font-mono font-bold px-3 py-1 rounded-full border border-indigo-200 bg-indigo-50 text-indigo-700">
-                Min 75% Required
+                75% target
               </span>
             </div>
 
@@ -340,7 +340,7 @@ export default function AttendanceClient({
                       <AlertTriangle size={18} className="text-rose-600" />
                     )}
                     <h3 className="text-sm font-bold text-slate-900">
-                      {isAttendanceSafe ? "Safe Standing Status" : "Attendance Recovery Action"}
+                      {!overallSummary.total ? "No marked classes" : isAttendanceSafe ? "Attendance target met" : "Attendance Recovery Action"}
                     </h3>
                   </div>
                   <p className="text-xs text-slate-600 leading-relaxed">
@@ -348,13 +348,13 @@ export default function AttendanceClient({
                       "No session data has been recorded for your section yet."
                     ) : isAttendanceSafe ? (
                       <>
-                        You are currently in good academic standing at <strong className="text-emerald-700 font-bold">{overallSummary.rate}%</strong>.
+                        Your attendance is <strong className="text-emerald-700 font-bold">{overallSummary.rate}%</strong>.
                         You can miss up to <strong className="text-slate-900 font-bold">{safeBuffer} more {safeBuffer === 1 ? 'class' : 'classes'}</strong> without falling below the 75% threshold.
                       </>
                     ) : (
                       <>
-                        Your attendance is currently at <strong className="text-rose-700 font-bold">{overallSummary.rate}%</strong>, which is below the required 75% mark.
-                        You must attend the next <strong className="text-slate-900 font-bold">{requiredClasses} consecutive {requiredClasses === 1 ? 'class' : 'classes'}</strong> to recover your eligibility.
+                        Your attendance is currently at <strong className="text-rose-700 font-bold">{overallSummary.rate}%</strong>, which is below the 75% target.
+                        Attend the next <strong className="text-slate-900 font-bold">{requiredClasses} consecutive {requiredClasses === 1 ? 'class' : 'classes'}</strong> to reach the target.
                       </>
                     )}
                   </p>
@@ -372,7 +372,7 @@ export default function AttendanceClient({
               <div className="p-5 rounded-[22px] border border-slate-100 bg-slate-50 flex flex-col justify-between">
                 <div>
                   <div className="flex justify-between items-baseline mb-2">
-                    <span className="text-xs font-bold text-slate-700">Eligibility Progress</span>
+                    <span className="text-xs font-bold text-slate-700">Progress towards target</span>
                     <span className="text-xs font-mono font-bold text-slate-900">{overallSummary.rate}% / 100%</span>
                   </div>
                   <div className="w-full bg-slate-200 h-3.5 rounded-full overflow-hidden relative shadow-inner">
@@ -392,9 +392,9 @@ export default function AttendanceClient({
                 </div>
 
                 <div className="mt-4 pt-3 border-t border-slate-200/60 flex items-center justify-between text-xs">
-                  <span className="text-slate-500">Exam Eligibility:</span>
+                  <span className="text-slate-500">Attendance target</span>
                   <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold ${isAttendanceSafe ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"}`}>
-                    {isAttendanceSafe ? "✅ Eligible for Final Exams" : "⚠️ Shortage Detainment Risk"}
+                    {!overallSummary.total ? "No marks" : isAttendanceSafe ? "Met" : "Below 75%"}
                   </span>
                 </div>
               </div>

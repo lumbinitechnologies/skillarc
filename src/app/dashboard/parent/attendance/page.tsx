@@ -1,3 +1,4 @@
+import { studentAttendanceRate } from "@/modules/attendance/student-rate"
 import { getParentContext } from "@/lib/parent-context"
 import ParentAttendanceClient from "./attendance-client"
 
@@ -54,7 +55,7 @@ export default async function ParentAttendancePage() {
     const subjectMap: Record<string, { name: string; code: string; total: number; present: number; absent: number; late: number }> = {}
     for (const r of records) {
       if (r.status === "NOT_MARKED") continue
-      const key = r.subjectName
+      const key = r.subjectId || r.subjectCode || r.subjectName
       if (!subjectMap[key]) subjectMap[key] = { name: r.subjectName, code: r.subjectCode, total: 0, present: 0, absent: 0, late: 0 }
       subjectMap[key].total++
       if (r.status === "PRESENT" || r.status === "APPROVED_ABSENCE" || r.status === "EXCUSED") subjectMap[key].present++
@@ -64,14 +65,14 @@ export default async function ParentAttendancePage() {
 
     const marked = records.filter((r) => r.status !== "NOT_MARKED")
     const present = marked.filter((r) => r.status === "PRESENT" || r.status === "APPROVED_ABSENCE" || r.status === "EXCUSED" || r.status === "LATE").length
-    const overall = { total: marked.length, present, absent: marked.filter((r) => r.status === "ABSENT").length, rate: marked.length > 0 ? Math.round((present / marked.length) * 100) : 0 }
+    const overall = { total: marked.length, present, absent: marked.filter((r) => r.status === "ABSENT").length, rate: studentAttendanceRate(present, marked.length) }
 
     return {
       ...child,
       records,
       subjectSummaries: Object.values(subjectMap).map((s) => ({
         ...s,
-        rate: s.total > 0 ? Math.round(((s.present) / s.total) * 100) : 0,
+        rate: studentAttendanceRate(s.present, s.total),
       })),
       overall,
     }

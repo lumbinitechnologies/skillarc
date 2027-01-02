@@ -26,6 +26,8 @@ import { useToast } from "@/components/ui/use-toast"
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { useTerms } from "@/lib/org-type-context"
 
+import { useDashboardSession } from "@/components/dashboard-session-provider"
+
 interface Institution { id: string; name: string; domain: string | null; organization_id?: string | null }
 interface Stats { 
   faculty: number
@@ -53,7 +55,7 @@ interface Period {
 interface Event {
   id: string
   title: string
-  description: string | null
+  zone: string | null
   start_time: string
   location: string | null
 }
@@ -83,7 +85,6 @@ export default function InstitutionAdminDashboardClient({
   attendanceRate,
   attentionMetrics,
   recentActivity,
-  recentInvites,
   upcomingEvents,
 }: {
   institution: Institution | null
@@ -93,17 +94,17 @@ export default function InstitutionAdminDashboardClient({
   attendanceRate: number | null
   attentionMetrics: {
     unassignedFacultyCount: number
-    pendingInvitesCount: number
+    inactiveStaffCount: number
     programsWithoutSectionsCount: number
   }
   recentActivity: Activity[]
-  recentInvites: Array<{ id: string; email: string; role: string; created_at?: string }>
-  upcomingEvents: Event[]
+  upcomingEvents: Event[] | null
 }) {
   const router = useRouter()
   const { toast } = useToast()
   const t = useTerms()
 
+  const canOnboard = useDashboardSession()?.features.includes("direct_onboarding")
   const [isInviteOpen, setIsInviteOpen] = useState(false)
   const [inviteEmail, setInviteEmail] = useState("")
   const [inviteRole, setInviteRole] = useState<string>(ROLES.FACULTY)
@@ -143,7 +144,6 @@ export default function InstitutionAdminDashboardClient({
           email: inviteEmail,
           role: inviteRole,
           institutionId: institution.id,
-          organizationId: institution.organization_id, // Safe fallback
         }),
       })
 
@@ -343,11 +343,11 @@ export default function InstitutionAdminDashboardClient({
       desc: `Educators are registered but haven't been linked to any subjects.`,
       link: "/dashboard/institution-admin/faculty-subjects"
     }] : []),
-    ...(attentionMetrics.pendingInvitesCount > 0 ? [{
-      id: "invites",
+    ...(attentionMetrics.inactiveStaffCount > 0 ? [{
+      id: "inactive-staff",
       priority: "MEDIUM" as const,
-      title: `${attentionMetrics.pendingInvitesCount} Member invitations are still pending`,
-      desc: "Invites sent to emails that haven't registered passwords yet.",
+      title: `${attentionMetrics.inactiveStaffCount} inactive teaching accounts`,
+      desc: "Review current staff assignments before making changes.",
       link: "/dashboard/institution-admin/faculty"
     }] : []),
     ...(attentionMetrics.programsWithoutSectionsCount > 0 ? [{
@@ -760,7 +760,7 @@ export default function InstitutionAdminDashboardClient({
           </div>
 
           <div className="space-y-4">
-            {upcomingEvents.length === 0 ? (
+            {upcomingEvents === null ? <p role="status">Upcoming events are unavailable.</p> : upcomingEvents.length === 0 ? (
               <div className="border border-dashed border-slate-155 rounded-2xl p-8 flex flex-col items-center justify-center text-center space-y-2">
                 <div className="h-8 w-8 rounded-xl bg-slate-50 border border-slate-100 text-slate-400 flex items-center justify-center">
                   <Calendar size={16} />
@@ -769,9 +769,9 @@ export default function InstitutionAdminDashboardClient({
               </div>
             ) : (
               upcomingEvents.map(event => {
-                const eDate = new Date(event.start_time)
-                const dateStr = eDate.toLocaleDateString("en-US", { month: "short", day: "numeric" })
-                const timeStr = eDate.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })
+                const eDate = new Date(event.start_time + "Z")
+                const dateStr = eDate.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })
+                const timeStr = event.start_time.slice(11, 16) + " " + event.zone
 
                 return (
                   <div 
@@ -780,10 +780,10 @@ export default function InstitutionAdminDashboardClient({
                   >
                     <div className="flex flex-col items-center justify-center h-12 w-12 rounded-xl bg-slate-100 border border-slate-200/50 text-[#6C63FF] shrink-0 font-['Space_Grotesk']">
                       <span className="text-[10px] font-black tracking-wider uppercase opacity-55">
-                        {eDate.toLocaleDateString("en-US", { weekday: "short" })}
+                        {eDate.toLocaleDateString("en-US", { weekday: "short", timeZone: "UTC" })}
                       </span>
                       <span className="text-sm font-black leading-none mt-0.5">
-                        {eDate.getDate()}
+                        {eDate.getUTCDate()}
                       </span>
                     </div>
 
@@ -810,7 +810,7 @@ export default function InstitutionAdminDashboardClient({
           <DialogHeader className="border-b border-slate-100 pb-4 mb-4">
             <DialogTitle className="text-sm font-bold text-slate-900">Invite New Member</DialogTitle>
             <DialogDescription className="text-xs text-slate-500 mt-1">
-              Invite a student, faculty member, HOD, or program head to join your workspace.
+              Invite a member to join your institution.
             </DialogDescription>
           </DialogHeader>
 
@@ -826,8 +826,9 @@ export default function InstitutionAdminDashboardClient({
               </div>
             )}
             <div>
-              <label className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Email Address</label>
+              <label htmlFor="invite-email" className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Email Address</label>
               <input
+                id="invite-email"
                 value={inviteEmail}
                 type="email"
                 onChange={(e) => setInviteEmail(e.target.value)}
@@ -836,14 +837,15 @@ export default function InstitutionAdminDashboardClient({
               />
             </div>
             <div>
-              <label className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Select Role</label>
+              <label htmlFor="invite-role" className="block text-[9px] font-bold uppercase tracking-[0.2em] text-slate-400">Select Role</label>
               <select
+                id="invite-role"
                 value={inviteRole}
                 onChange={(e) => setInviteRole(e.target.value)}
                 className="mt-2 w-full rounded-2xl border border-slate-200 bg-slate-50/50 px-4 py-3 text-sm text-slate-800 outline-none transition focus:border-indigo-500 focus:bg-white"
               >
                 <option value={ROLES.FACULTY}>Faculty</option>
-                <option value={ROLES.STUDENT}>Student</option>
+                {canOnboard && <option value={ROLES.STUDENT}>Student</option>}
                 <option value={ROLES.HOD}>Head of {t.department}</option>
                 <option value={ROLES.PROGRAM_HEAD}>Program Head</option>
               </select>

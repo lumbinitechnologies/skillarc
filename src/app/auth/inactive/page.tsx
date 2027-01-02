@@ -23,7 +23,7 @@ export default function InactivePage() {
   return (
     <AuthShell
       title="Your portal access is inactive"
-      description="Your student portal access is currently inactive. Contact your HOD or institution administrator to review your access."
+      description="Your account is inactive. Contact your administrator to review your access."
       utilityLabel="Account access"
     >
       <AuthCard className="text-center">

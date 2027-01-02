@@ -1,16 +1,21 @@
 import { createServerClient } from "@supabase/ssr"
 import { cookies } from "next/headers"
 import { NextResponse } from "next/server"
+import { resolveAppOrigin } from "@/lib/invite-user"
 import { markStudentPortalActive } from "@/lib/portal-access"
 
 export async function GET(request: Request) {
-  const { searchParams, origin } = new URL(request.url)
+  const { searchParams } = new URL(request.url)
+  const origin = resolveAppOrigin(request.headers)
   const code = searchParams.get("code")
   const tokenHash = searchParams.get("token_hash")
   const type = searchParams.get("type")
   const defaultNext = type === "recovery" ? "/auth/reset-password" : "/auth/set-password"
-  const next = searchParams.get("next") || defaultNext
+  const requested = searchParams.get("next")
+  const destination = requested === "/auth/reset-password" || requested === "/auth/set-password" ? requested : null
+  const next = destination || defaultNext
   const inviteEmail = searchParams.get("inviteEmail")
+  const portalSetup = searchParams.get("portal_setup")
 
   // Build query parameter for the final destination
   const callbackQuery = inviteEmail ? `?inviteEmail=${encodeURIComponent(inviteEmail)}` : ""
@@ -46,17 +51,21 @@ export async function GET(request: Request) {
 
     const sessionEmail = session.user.email
     if (inviteEmail && sessionEmail.toLowerCase() !== inviteEmail.toLowerCase()) {
-      console.warn("⚠️ Invite email mismatch in callback route handler", { inviteEmail, sessionEmail })
-      await supabase.auth.signOut()
+      await supabase.auth.signOut({ scope: "local" })
       return NextResponse.redirect(
         `${origin}/auth/login?error=${encodeURIComponent("Signed in account does not match the invited email.")}`
       )
     }
 
-    // A successful invite callback is the supported activation boundary. The
-    // callback receives no token persistence responsibility; Auth owns it.
-    if (inviteEmail) {
-      if (session.user.id) await markStudentPortalActive(session.user.id)
+    if (portalSetup) {
+      try {
+        if (!session.user.id || (await markStudentPortalActive(session.user.id, portalSetup))?.status !== "ACTIVE") {
+          throw new Error("Portal setup could not be completed")
+        }
+      } catch {
+        await supabase.auth.signOut({ scope: "local" })
+        return NextResponse.redirect(`${origin}/auth/login?error=${encodeURIComponent("Portal setup link is invalid or expired. Request a new invitation.")}`)
+      }
     }
 
     return NextResponse.redirect(`${origin}${next}${callbackQuery}`)
@@ -69,7 +78,6 @@ export async function GET(request: Request) {
       return finalizeRedirect(data.session)
     }
 
-    console.error("❌ Callback exchange error in route handler:", error)
     return NextResponse.redirect(
       `${origin}/auth/login?error=${encodeURIComponent(error?.message || "Failed to verify session link.")}`
     )
@@ -85,15 +93,16 @@ export async function GET(request: Request) {
       return finalizeRedirect(data.session)
     }
 
-    console.error("❌ Callback token verification error in route handler:", error)
     return NextResponse.redirect(
       `${origin}/auth/login?error=${encodeURIComponent(error?.message || "Failed to verify invite token.")}`
     )
   }
 
   const finishUrl = new URL("/auth/callback-finish", origin)
-  if (next) finishUrl.searchParams.set("next", next)
+  // Fragment-based links expose their purpose only in the browser.
+  if (destination) finishUrl.searchParams.set("next", destination)
   if (type) finishUrl.searchParams.set("type", type)
   if (inviteEmail) finishUrl.searchParams.set("inviteEmail", inviteEmail)
+  if (portalSetup) finishUrl.searchParams.set("portal_setup", portalSetup)
   return NextResponse.redirect(finishUrl.toString())
 }

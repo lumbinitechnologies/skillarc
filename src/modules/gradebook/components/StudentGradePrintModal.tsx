@@ -4,7 +4,7 @@ import { useCurrentTime } from "@/hooks/use-current-time"
 
 
 import React from "react"
-import { Printer, X, Award, CheckCircle2, ClipboardList, BookOpen } from "lucide-react"
+import { Printer, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { printIsolatedElement } from "@/lib/print-document"
 
@@ -37,15 +37,6 @@ interface StudentGradePrintModalProps {
   }
 }
 
-function getGradeBadge(pct: number) {
-  if (pct >= 90) return { label: "A+", title: "Outstanding", color: "text-emerald-700 bg-emerald-50 border-emerald-300" }
-  if (pct >= 80) return { label: "A", title: "Excellent", color: "text-green-700 bg-green-50 border-green-300" }
-  if (pct >= 70) return { label: "B", title: "Good", color: "text-blue-700 bg-blue-50 border-blue-300" }
-  if (pct >= 60) return { label: "C", title: "Satisfactory", color: "text-yellow-700 bg-yellow-50 border-yellow-300" }
-  if (pct >= 50) return { label: "D", title: "Pass", color: "text-orange-700 bg-orange-50 border-orange-300" }
-  return { label: "F", title: "Needs Improvement", color: "text-red-700 bg-red-50 border-red-300" }
-}
-
 export default function StudentGradePrintModal({
   isOpen,
   onClose,
@@ -54,7 +45,7 @@ export default function StudentGradePrintModal({
   subjectName,
   subjectCode,
   instructorName = "Course Faculty",
-  academicTerm = "Academic Term 2026",
+  academicTerm = "Term unspecified",
   gradeColumns = [],
   gradeValueMap = {},
   gradeEntries = [],
@@ -71,7 +62,6 @@ export default function StudentGradePrintModal({
     })
   }
 
-  const overallGrade = getGradeBadge(gradeSummary.average)
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 overflow-y-auto print:static print:bg-white print:p-0 print:m-0 print:overflow-visible print:block">
@@ -79,7 +69,7 @@ export default function StudentGradePrintModal({
         {/* Top bar (hidden in print) */}
         <div className="p-5 border-b border-slate-100 flex items-center justify-between gap-4 bg-slate-50/70 print:hidden shrink-0">
           <div>
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#6C63FF]">Academic Transcript Export</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#6C63FF]">Personal progress report</span>
             <h2 className="text-base font-extrabold text-slate-900">Student Statement of Marks</h2>
           </div>
 
@@ -91,6 +81,7 @@ export default function StudentGradePrintModal({
               <Printer size={15} className="mr-1.5" /> Print / PDF
             </Button>
             <button
+              aria-label="Close print preview"
               onClick={onClose}
               className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition"
             >
@@ -106,16 +97,16 @@ export default function StudentGradePrintModal({
             <div>
               <div className="flex items-center gap-2 mb-1">
                 <span className="w-6 h-6 rounded-lg bg-[#6C63FF] text-white flex items-center justify-center font-extrabold text-xs">S</span>
-                <span className="font-extrabold text-lg text-slate-900 tracking-tight font-['Plus_Jakarta_Sans']">SkillArc Academy</span>
+                <span className="font-extrabold text-lg text-slate-900 tracking-tight font-['Plus_Jakarta_Sans']">SkillArc</span>
               </div>
-              <h1 className="text-xl font-bold text-slate-800">OFFICIAL STATEMENT OF MARKS</h1>
-              <p className="text-xs text-slate-500 mt-0.5">Individual Course Assessment & Academic Evaluation Record</p>
+              <h1 className="text-xl font-bold text-slate-800">STATEMENT OF PUBLISHED MARKS</h1>
+              <p className="text-xs text-slate-500 mt-0.5">Personal reference copy</p>
             </div>
             <div className="text-right text-xs space-y-1">
               <div className="font-bold text-slate-700 font-['Space_Grotesk']">
                 Date: {currentTime ? new Date(currentTime).toLocaleDateString("en-IN", { year: "numeric", month: "short", day: "numeric" }) : "Date unavailable"}
               </div>
-              <div className="text-emerald-700 font-bold text-[10px] uppercase font-mono">STATUS: CERTIFIED RECORD</div>
+              <div className="text-emerald-700 font-bold text-[10px] uppercase font-mono">Published results</div>
             </div>
           </div>
 
@@ -141,31 +132,14 @@ export default function StudentGradePrintModal({
             </div>
           </div>
 
-          {/* Performance Summary Cards */}
-          <div className="grid grid-cols-4 gap-3">
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Weighted Average</span>
-              <p className="text-xl font-black text-indigo-600 font-['Space_Grotesk'] mt-0.5">{gradeSummary.average}%</p>
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-xl border p-3 text-center">
+              <span className="text-xs text-slate-600">Points earned across published results</span>
+              <p className="text-xl font-bold">{gradeSummary.gradedCount ? gradeSummary.average+"%" : "—"}</p>
             </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Final Grade</span>
-              <div className="mt-1">
-                <span className={`inline-block px-2.5 py-0.5 rounded text-xs font-black border ${overallGrade.color}`}>
-                  Grade {overallGrade.label}
-                </span>
-              </div>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Completed Assessments</span>
-              <p className="text-xl font-black text-slate-800 font-['Space_Grotesk'] mt-0.5">
-                {gradeSummary.gradedCount} / {gradeSummary.totalColumns}
-              </p>
-            </div>
-            <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Result Status</span>
-              <p className={`text-base font-black font-['Space_Grotesk'] mt-1 ${gradeSummary.average >= 50 ? "text-emerald-600" : "text-red-600"}`}>
-                {gradeSummary.average >= 50 ? "PASSED" : "NEEDS RETAKE"}
-              </p>
+            <div className="rounded-xl border p-3 text-center">
+              <span className="text-xs text-slate-600">Published assessments</span>
+              <p className="text-xl font-bold">{gradeSummary.gradedCount}</p>
             </div>
           </div>
 
@@ -214,7 +188,7 @@ export default function StudentGradePrintModal({
                           {maxScore}
                         </td>
                         <td className="py-2.5 px-3 border-r border-slate-200 text-center font-['Space_Grotesk'] font-semibold text-slate-700">
-                          {Number(col.weight ?? 0)}%
+                          {col.id.startsWith("assignment/") ? "—" : Number(col.weight ?? 0)+"%"}
                         </td>
                         <td className="py-2.5 px-3 border-r border-slate-200 text-center font-black font-['Space_Grotesk'] text-slate-900">
                           {numericScore == null ? <span className="text-slate-400 font-normal">Pending</span> : numericScore}
@@ -233,19 +207,7 @@ export default function StudentGradePrintModal({
             </table>
           </div>
 
-          {/* Academic Signature Authorization Block */}
-          <div className="grid grid-cols-2 gap-12 pt-8 text-center text-xs mt-6 border-t border-slate-200">
-            <div>
-              <div className="border-b border-slate-400 h-10 w-3/5 mx-auto mb-2"></div>
-              <span className="font-bold text-slate-700 block">{instructorName}</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Instructor in Charge</span>
-            </div>
-            <div>
-              <div className="border-b border-slate-400 h-10 w-3/5 mx-auto mb-2"></div>
-              <span className="font-bold text-slate-700 block">Registrar & Examinations</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Authorized Academic Seal</span>
-            </div>
-          </div>
+          <p className="text-sm text-slate-600">For a formal transcript or an academic decision, contact your institution.</p>
         </div>
       </div>
     </div>

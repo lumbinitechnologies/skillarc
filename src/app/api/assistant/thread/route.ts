@@ -1,12 +1,14 @@
 import { NextResponse } from "next/server"
 
 import { getCurrentUserContext } from "@/lib/user-context"
+import { previewFailure, rejectPreview } from "@/modules/administration/preview-access"
 import { toAssistantPrincipal } from "@/lib/assistant/principal"
 import { createOrVerifyThread } from "@/lib/assistant/persistence"
 
 export async function POST() {
   const profile = await getCurrentUserContext()
-  if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!profile) return previewFailure()
+  if (profile.isImpersonating) return rejectPreview()
   try {
     const principal = toAssistantPrincipal(profile)
     const { threadId } = await createOrVerifyThread(principal)

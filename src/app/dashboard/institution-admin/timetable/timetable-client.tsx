@@ -4,6 +4,7 @@ import { TimetableSelector } from "@/components/timetable/timetable-selector"
 import { BulkImportDialog } from "@/components/import/bulk-import-dialog"
 import { TimetableSettingsDialog } from "@/components/timetable/timetable-settings-dialog"
 import { useState } from "react"
+import { useRouter } from "next/navigation"
 import { Settings } from "lucide-react"
 import { useTerms } from "@/lib/org-type-context"
 
@@ -30,6 +31,8 @@ interface Props {
   programs: Program[]
   sections: Section[]
   institutionId?: string
+  canConfigure: boolean
+  canImport: boolean
 }
 
 export function TimetableClientPage({
@@ -37,10 +40,13 @@ export function TimetableClientPage({
   programs,
   sections,
   institutionId = "",
+  canConfigure,
+  canImport,
 }: Props) {
   const [isImportOpen, setIsImportOpen] = useState(false)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
   const t = useTerms()
+  const router = useRouter()
 
   return (
     <div className="space-y-6 p-6">
@@ -55,18 +61,18 @@ export function TimetableClientPage({
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <button
+          {canConfigure && <button
             onClick={() => setIsSettingsOpen(true)}
             className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 flex items-center gap-1.5"
           >
             <Settings size={15} /> Configure Timetable
-          </button>
-          <button
+          </button>}
+          {canImport && <button
             onClick={() => setIsImportOpen(true)}
             className="rounded-lg border border-slate-200 bg-white px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
           >
             Import CSV
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -81,7 +87,7 @@ export function TimetableClientPage({
         onOpenChange={setIsImportOpen}
         entity="timetable"
         institutionId={institutionId}
-        onImported={() => window.location.reload()}
+        onImported={() => router.refresh()}
       />
 
       <TimetableSettingsDialog

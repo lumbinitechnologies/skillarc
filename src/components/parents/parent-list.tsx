@@ -1,19 +1,43 @@
 "use client"
 
 import { motion, AnimatePresence } from "framer-motion"
-import { Trash2, Users, Mail, Phone, GraduationCap, ChevronDown, ChevronUp } from "lucide-react"
+import { UserCheck, UserX, Users, Mail, Phone, GraduationCap, ChevronDown, ChevronUp } from "lucide-react"
 import type { Parent } from "@/modules/parents"
 import { useState } from "react"
+import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
+import { useToast } from "@/components/ui/use-toast"
 
 interface ParentListProps {
   parents: Parent[]
   isLoading?: boolean
-  onDelete?: (parentId: string) => void
-  onRefresh?: () => void
+  onChangeAccess?: (parent: Parent) => void
+  onRefresh?: () => void | Promise<void>
 }
 
-export function ParentList({ parents, isLoading = false, onDelete }: ParentListProps) {
+export function ParentList({ parents, isLoading = false, onChangeAccess, onRefresh }: ParentListProps) {
   const [expanded, setExpanded] = useState<string | null>(null)
+  const [unlinkTarget, setUnlinkTarget] = useState<{ id: string; parent: string; student: string } | null>(null)
+  const [unlinking, setUnlinking] = useState(false)
+  const { toast } = useToast()
+
+  const confirmUnlink = async () => {
+    if (!unlinkTarget || !onRefresh) return
+    setUnlinking(true)
+    try {
+      const response = await fetch(`/api/parents/relations?id=${encodeURIComponent(unlinkTarget.id)}`, { method: "DELETE" })
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}))
+        throw new Error(data.error || "Could not unlink this student. Please retry.")
+      }
+      setUnlinkTarget(null)
+      await onRefresh()
+      toast({ title: "Student unlinked" })
+    } catch (error) {
+      toast({ title: "Could not unlink student", description: error instanceof Error ? error.message : "Please retry.", variant: "destructive" })
+    } finally {
+      setUnlinking(false)
+    }
+  }
 
   if (isLoading) {
     return (
@@ -40,6 +64,7 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
   }
 
   return (
+    <>
     <div className="overflow-hidden rounded-3xl border border-slate-100 bg-white shadow-sm">
       {/* Table header */}
       <div className="hidden md:grid grid-cols-[2fr_2fr_1fr_1fr_auto] gap-4 border-b border-slate-100 bg-slate-50/80 px-6 py-3">
@@ -54,6 +79,7 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
         {parents.map((parent, idx) => {
           const students = (parent).students ?? []
           const isExpanded = expanded === parent.id
+          const active = parent.is_active === true
           const initials = parent.name
             ?.split(" ")
             .map((n: string) => n[0])
@@ -81,6 +107,7 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
                   </div>
                   <div className="min-w-0">
                     <p className="font-semibold text-slate-900 text-sm truncate">{parent.name}</p>
+                    {parent.is_active !== undefined && !active && <p className="text-xs text-slate-600">Access suspended</p>}
                     <p className="text-xs text-slate-400 md:hidden truncate">{parent.email}</p>
                   </div>
                 </div>
@@ -98,9 +125,13 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
                 </div>
 
                 {/* Students count */}
-                <div className="hidden md:flex items-center gap-2">
+                <div className="flex items-center gap-2">
                   <GraduationCap className="h-3.5 w-3.5 shrink-0 text-slate-300" />
                   <button
+                    type="button"
+                    aria-label={`Linked students for ${parent.name}`}
+                    aria-expanded={isExpanded}
+                    disabled={students.length === 0}
                     onClick={() => setExpanded(isExpanded ? null : parent.id)}
                     className="flex items-center gap-1 text-sm font-semibold text-[#6C63FF] hover:underline"
                   >
@@ -121,13 +152,15 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
 
                 {/* Actions */}
                 <div className="flex items-center justify-end gap-1">
-                  <button
-                    onClick={() => onDelete?.(parent.id)}
-                    title="Remove parent"
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-300 hover:bg-red-50 hover:text-red-500 transition-all duration-150"
-                  >
-                    <Trash2 className="h-4 w-4" />
-                  </button>
+                  {onChangeAccess && parent.membership_revision !== undefined && (
+                    <button
+                      onClick={() => onChangeAccess(parent)}
+                      aria-label={`${active ? "Suspend" : "Restore"} access for ${parent.name}`}
+                      className="flex h-8 w-8 items-center justify-center rounded-xl text-slate-500 hover:bg-indigo-50 hover:text-indigo-700 transition-colors"
+                    >
+                      {active ? <UserX className="h-4 w-4" /> : <UserCheck className="h-4 w-4" />}
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -163,6 +196,13 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
                             <span className="ml-1 rounded-full bg-indigo-100 px-2 py-0.5 text-[10px] font-semibold text-indigo-600 shrink-0">
                               {stud.relationship}
                             </span>
+                            {onRefresh && stud.relationId && (
+                              <button type="button" onClick={() => setUnlinkTarget({ id: stud.relationId!, parent: parent.name, student: stud.name })}
+                                aria-label={`Unlink ${stud.name} from ${parent.name}`}
+                                className="rounded-md px-2 py-1 text-xs font-semibold text-red-700 hover:bg-red-50">
+                                Unlink
+                              </button>
+                            )}
                           </div>
                         ))}
                       </div>
@@ -182,5 +222,16 @@ export function ParentList({ parents, isLoading = false, onDelete }: ParentListP
         </p>
       </div>
     </div>
+    <DeleteConfirmDialog
+      open={unlinkTarget !== null}
+      onOpenChange={(open) => { if (!open && !unlinking) setUnlinkTarget(null) }}
+      onConfirm={confirmUnlink}
+      title="Unlink student?"
+      description={`Remove the link between ${unlinkTarget?.parent ?? "this parent"} and ${unlinkTarget?.student ?? "this student"}? This removes the parent’s portal access to this student.`}
+      confirmLabel="Unlink"
+      loadingLabel="Unlinking…"
+      loading={unlinking}
+    />
+    </>
   )
 }

@@ -5,6 +5,7 @@ export interface Faculty extends UserProfile {
 }
 
 export interface FacultyWithStats extends Faculty {
+  membership_revision?: number
   assignedSubjects?: number
   assignedSections?: number
   is_timetable_builder?: boolean

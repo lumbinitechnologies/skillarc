@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 
-import { getNavigationContext, getWorkflowInstructions } from "./workflows"
+import { getNavigationContext, getPreviewWorkflows, getWorkflowInstructions } from "./workflows"
 import type { AssistantPrincipal } from "./types"
 
 function principal(role: AssistantPrincipal["role"]): AssistantPrincipal {
@@ -43,4 +43,17 @@ test("navigation contains only validated role-appropriate routes", () => {
     { label: "Project Groups", href: "/dashboard/project-groups" },
     { label: "My Profile", href: "/dashboard/faculty/profile" },
   ])
+})
+
+ test("assistant feature navigation and preview guidance respect available modules and role", () => {
+  const admin = principal("INSTITUTION_ADMIN")
+  const disabled = getNavigationContext(admin)
+  assert.equal(disabled.some((item) => ["Admissions", "Placements"].includes(item.label)), false)
+  const enabled = getNavigationContext({ ...admin, features: ["admissions_workflow", "placements"] })
+  assert.equal(enabled.some((item) => item.label === "Admissions"), true)
+  assert.equal(enabled.some((item) => item.label === "Placements"), true)
+  const workflows = getPreviewWorkflows("FACULTY", ["/dashboard/faculty", "/dashboard/project-groups"])
+  assert.ok(workflows.some((item) => item.id === "faculty-publish-project-team"))
+  assert.ok(workflows.every((item) => item.roles.includes("FACULTY")))
+  assert.equal(getPreviewWorkflows("FACULTY", ["/dashboard/faculty"]).some((item) => item.id === "faculty-publish-project-team"), false)
 })

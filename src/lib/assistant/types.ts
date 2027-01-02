@@ -11,6 +11,7 @@ export type AssistantPrincipal = {
   departmentId: string | null
   role: UserRole
   isImpersonating: boolean
+  features?: readonly string[]
 }
 
 export type AssistantReadScope =

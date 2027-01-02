@@ -1,7 +1,8 @@
 import { RecursiveCharacterTextSplitter } from "@langchain/textsplitters"
 import { extractText } from "unpdf"
+import { errorMessage } from "@/lib/error-message"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
-import { KNOWLEDGE_BUCKET, KNOWLEDGE_MAX_FILE_BYTES } from "@/lib/knowledge/service"
+import { KNOWLEDGE_BUCKET, KNOWLEDGE_MAX_FILE_BYTES, sha256 } from "@/lib/knowledge/service"
 import { embedKnowledgeMany } from "@/lib/knowledge/embeddings"
 import { knowledgeEmbeddingDimensions, knowledgeEmbeddingModel, knowledgeEmbeddingProfile, knowledgeEmbeddingProvider, knowledgeEmbeddingRevision } from "@/lib/knowledge/config"
 import type { SupabaseClient } from "@supabase/supabase-js"
@@ -91,15 +92,19 @@ export function assertEmbeddingDimensions(embeddings: number[][], dimensions = k
   }
 }
 
-async function sourceText(admin: SupabaseClient, document: KnowledgeDocument): Promise<{ text: string; mimeType: string; filename: string }> {
+async function sourceText(admin: SupabaseClient, document: KnowledgeDocument): Promise<{ text: string; mimeType: string; filename: string } | null> {
   if (document.source_type === "assignment") {
     const assignmentId = document.source_id?.split(":", 1)[0]
     if (!assignmentId) throw new Error("Assignment knowledge document has no source assignment")
-    const { data, error } = await admin.from("assignments").select("title, description").eq("id", assignmentId).maybeSingle()
+    const { data, error } = await admin.from("assignments").select("title, description, type, subject_id, section_ids").eq("id", assignmentId).maybeSingle()
     if (error) throw error
-    if (!data) throw new Error("The source assignment no longer exists")
+    if (!data || !["material", "syllabus"].includes(data.type?.toLowerCase() ?? "") || data.subject_id !== document.subject_id) return null
+    const sections: string[] = data.section_ids ?? []
+    if (document.section_id ? !sections.includes(document.section_id) : sections.length > 0) return null
+    const content = `${data.title}\n\n${data.description ?? ""}`.trim()
+    if (document.content_hash && document.content_hash !== sha256(content)) return null
     return {
-      text: normalizeExtractedText(`${data.title}\n\n${data.description ?? ""}`),
+      text: normalizeExtractedText(content),
       mimeType: "text/plain",
       filename: document.original_filename,
     }
@@ -109,8 +114,12 @@ async function sourceText(admin: SupabaseClient, document: KnowledgeDocument): P
   const { data, error } = await admin.storage.from(document.storage_bucket || KNOWLEDGE_BUCKET).download(document.storage_path)
   if (error || !data) throw error ?? new Error("Failed to download the source document")
   if (data.size > KNOWLEDGE_MAX_FILE_BYTES) throw new Error("The stored document exceeds the 50 MB size limit")
+  const bytes = new Uint8Array(await data.arrayBuffer())
+  if (document.source_type === "upload" && document.content_hash && sha256(bytes) !== document.content_hash) {
+    throw new Error("The stored file no longer matches the uploaded document")
+  }
   return {
-    text: await extractKnowledgeText(new Uint8Array(await data.arrayBuffer()), document.mime_type, document.original_filename),
+    text: await extractKnowledgeText(bytes, document.mime_type, document.original_filename),
     mimeType: document.mime_type || "application/octet-stream",
     filename: document.original_filename,
   }
@@ -126,46 +135,28 @@ function claimedJob(data: unknown): KnowledgeIngestionJob[] {
 }
 
 async function failJob(admin: SupabaseClient, job: KnowledgeIngestionJob, workerId: string, error: unknown): Promise<void> {
-  const message = error instanceof Error ? error.message : String(error)
-  const { data, error: failError } = await admin.rpc("fail_knowledge_ingestion_job", {
+  const message = errorMessage(error) || "Unable to process the document"
+  const { error: failError } = await admin.rpc("fail_knowledge_ingestion_job", {
     p_job_id: job.id,
     p_worker_id: workerId,
     p_error: message,
   })
-  if (failError) {
-    console.error("Failed to update knowledge ingestion job", job.id, failError)
-    return
-  }
-  const failedJob = Array.isArray(data) ? data[0] : data
-  await admin
-    .from("knowledge_documents")
-    .update({
-      status: failedJob?.status === "failed" ? "failed" : "pending",
-      failure_reason: message.slice(0, 2000),
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", job.document_id)
+  if (failError) console.error("Failed to update knowledge ingestion job", job.id, failError)
 }
 
 async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, workerId: string): Promise<void> {
-  const { data: document, error: documentError } = (await admin.from("knowledge_documents").select("id, organization_id, institution_id, department_id, subject_id, section_id, owner_id, title, original_filename, storage_bucket, storage_path, visibility, allowed_roles, document_version, source_type, source_id, content_hash, mime_type").eq("id", job.document_id).maybeSingle()) as { data: KnowledgeDocument | null; error: unknown }
-  if (documentError) throw documentError
-  if (!document) throw new Error("Knowledge document no longer exists")
+  const lease = { p_job_id: job.id, p_worker_id: workerId }
+  const { data, error: beginError } = await admin.rpc("begin_knowledge_ingestion_job", lease)
+  if (beginError) throw beginError
+  // An empty result means the database closed an obsolete job under the lease.
+  const document: KnowledgeDocument | undefined = data[0]
+  if (!document) return
 
-  await admin
-    .from("knowledge_documents")
-    .update({
-      status: "processing",
-      failure_reason: null,
-      updated_at: new Date().toISOString(),
-    })
-    .eq("id", document.id)
   let leaseError: Error | null = null
   const leaseHeartbeat = setInterval(() => {
     void admin
       .rpc("renew_knowledge_ingestion_job", {
-        p_job_id: job.id,
-        p_worker_id: workerId,
+        ...lease,
         p_lease_seconds: LEASE_SECONDS,
       })
       .then(({ error }) => {
@@ -175,52 +166,40 @@ async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, wor
 
   try {
     const source = await sourceText(admin, document)
-    const chunks = await splitKnowledgeText(source.text)
-    const embeddings = await embedKnowledgeMany(chunks)
-    assertEmbeddingDimensions(embeddings)
-    if (leaseError) throw leaseError
-
-    // Content is parsed and embedded before replacing chunks, so no database
-    // lock is held while storage or model work is running.
-    const { error: deleteError } = await admin.from("knowledge_chunks").delete().eq("document_id", document.id).eq("document_version", document.document_version)
-    if (deleteError) throw deleteError
-    for (let offset = 0; offset < chunks.length; offset += INSERT_BATCH_SIZE) {
-      const rows = chunks.slice(offset, offset + INSERT_BATCH_SIZE).map((content, index) => ({
-        document_id: document.id,
-        organization_id: document.organization_id,
-        institution_id: document.institution_id,
-        department_id: document.department_id,
-        subject_id: document.subject_id,
-        section_id: document.section_id,
-        owner_id: document.owner_id,
-        visibility: document.visibility,
-        allowed_roles: document.allowed_roles,
-        chunk_index: offset + index,
-        content,
-        embedding: embeddings[offset + index],
-        document_version: document.document_version,
-      }))
-      const { error } = await admin.from("knowledge_chunks").insert(rows)
+    if (!source) {
+      const { error } = await admin.rpc("finish_knowledge_ingestion_job", { ...lease, p_metadata: null })
       if (error) throw error
+      return
+    }
+
+    const chunks = await splitKnowledgeText(source.text)
+    // Only one batch of vectors is retained. Database locks never span a model
+    // call. Each write verifies ownership again, even if no heartbeat fired.
+    for (let offset = 0; offset < chunks.length; offset += INSERT_BATCH_SIZE) {
+      if (leaseError) throw leaseError
+      const batch = chunks.slice(offset, offset + INSERT_BATCH_SIZE)
+      const embeddings = await embedKnowledgeMany(batch)
+      assertEmbeddingDimensions(embeddings)
+      if (leaseError) throw leaseError
+      const { data: written, error } = await admin.rpc("write_knowledge_ingestion_batch", {
+        ...lease,
+        p_offset: offset,
+        p_chunks: batch.map((content, index) => ({ content, embedding: embeddings[index] })),
+      })
+      if (error) throw error
+      if (written === false) return // Archived during extraction.
     }
 
     if (leaseError) throw leaseError
-    const { error: metadataError } = await admin
-      .from("knowledge_documents")
-      .update({
+    const { error: finalizeError } = await admin.rpc("finish_knowledge_ingestion_job", {
+      ...lease,
+      p_metadata: {
         embedding_provider: knowledgeEmbeddingProvider(),
         embedding_model: knowledgeEmbeddingModel(),
         embedding_revision: knowledgeEmbeddingRevision(),
         embedding_dimensions: knowledgeEmbeddingDimensions(),
         embedding_profile: knowledgeEmbeddingProfile(),
-        updated_at: new Date().toISOString(),
-      })
-      .eq("id", document.id)
-    if (metadataError) throw metadataError
-    if (leaseError) throw leaseError
-    const { error: finalizeError } = await admin.rpc("finalize_knowledge_ingestion_job", {
-      p_job_id: job.id,
-      p_worker_id: workerId,
+      },
     })
     if (finalizeError) throw finalizeError
   } finally {
@@ -229,18 +208,23 @@ async function processJob(admin: SupabaseClient, job: KnowledgeIngestionJob, wor
 }
 
 export async function runKnowledgeWorker(admin = createSupabaseAdminClient()): Promise<{ claimed: number; completed: number; failed: number }> {
-  const workerId = crypto.randomUUID()
-  const { data, error } = await admin.rpc("claim_knowledge_ingestion_jobs", {
-    p_limit: CLAIM_LIMIT,
-    p_worker_id: workerId,
-    p_lease_seconds: LEASE_SECONDS,
-  })
-  if (error) throw error
-
-  const jobs = claimedJob(data)
+  const attempted: string[] = []
   let completed = 0
   let failed = 0
-  for (const job of jobs) {
+  while (attempted.length < CLAIM_LIMIT) {
+    // Waiting jobs keep their attempts and their entire lease. Do not consume
+    // a second attempt if another document takes longer than the retry delay.
+    const workerId = crypto.randomUUID()
+    const { data, error } = await admin.rpc("claim_knowledge_ingestion_jobs", {
+      p_limit: 1,
+      p_worker_id: workerId,
+      p_lease_seconds: LEASE_SECONDS,
+      p_exclude: [...attempted],
+    })
+    if (error) throw error
+    const [job] = claimedJob(data)
+    if (!job) break
+    attempted.push(job.id)
     try {
       await processJob(admin, job, workerId)
       completed += 1
@@ -254,7 +238,7 @@ export async function runKnowledgeWorker(admin = createSupabaseAdminClient()): P
       })
     }
   }
-  return { claimed: jobs.length, completed, failed }
+  return { claimed: attempted.length, completed, failed }
 }
 
 export const knowledgeWorkerInternals = { processJob, sourceText }

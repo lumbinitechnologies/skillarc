@@ -1,33 +1,21 @@
 import { createHash } from "node:crypto"
 import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
-import { getCurrentUserContext } from "@/lib/user-context"
+import { authorizeStudentDocument, studentDocumentBucket, studentDocumentFields } from "@/lib/student-document-access"
 import { STUDENT_DOCUMENT_CATEGORIES } from "@/modules/students/types/document.types"
-import { canManageStudent, canReadStudentDocuments, getStudentAccessScope } from "@/lib/student-access"
 
-const bucket = "student-documents"
 const maxBytes = 20 * 1024 * 1024
 const allowedMimeTypes = new Set(["application/pdf", "image/jpeg", "image/png", "image/heic", "application/msword", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"])
-async function authorize(studentId: string, write = false) {
-  const actor = await getCurrentUserContext()
-  if (!actor) return { error: "Unauthorized", status: 401 as const }
-  const admin = createSupabaseAdminClient()
-  const { data: student, error } = await admin.from("students").select("id, institution_id").eq("id", studentId).maybeSingle()
-  if (error) throw error
-  if (!student) return { error: "Student not found", status: 404 as const }
-  const scope = getStudentAccessScope(actor, studentId, student.institution_id)
-  if (!scope || (write ? !canManageStudent(actor, student.institution_id) : !canReadStudentDocuments(scope))) return { error: "Forbidden", status: 403 as const }
-  return { actor, student, admin, scope }
-}
+const rejectedWrite = new Set(["22023", "23502", "23503", "23505", "23514", "42501"])
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
-    const auth = await authorize(id)
+    const auth = await authorizeStudentDocument(id, "read")
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
-    const { data, error } = await auth.admin.from("student_documents").select("*").eq("student_id", id).order("created_at", { ascending: false })
+    const { data, error } = await auth.admin.from("student_documents").select(studentDocumentFields)
+      .eq("student_id", id).eq("institution_id", auth.student.institution_id).order("created_at", { ascending: false })
     if (error) throw error
-    return NextResponse.json({ documents: data ?? [] })
+    return NextResponse.json({ documents: data ?? [] }, { headers: { "Cache-Control": "private, no-store" } })
   } catch (error) {
     console.error("Student documents fetch error:", error)
     return NextResponse.json({ error: "Internal server error" }, { status: 500 })
@@ -37,7 +25,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
 export async function POST(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params
-    const auth = await authorize(id, true)
+    const auth = await authorizeStudentDocument(id, "manage")
     if ("error" in auth) return NextResponse.json({ error: auth.error }, { status: auth.status })
     const form = await request.formData()
     const file = form.get("file")
@@ -63,28 +51,52 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
       }
     }
 
-    const { data: latest, error: latestError } = await auth.admin.from("student_documents").select("version").eq("student_id", id).eq("category", category).eq("title", title).order("version", { ascending: false }).limit(1).maybeSingle()
-    if (latestError) throw latestError
-    const version = (latest?.version ?? 0) + 1
+    const documentId = crypto.randomUUID()
     const originalFilename = file.name.replace(/[^a-zA-Z0-9._-]/g, "_").slice(-180) || "document"
-    const path = `${auth.student.institution_id}/${id}/${category.toLowerCase()}/${crypto.randomUUID()}-${originalFilename}`
+    const path = `${auth.student.institution_id}/${id}/${category.toLowerCase()}/${documentId}-${originalFilename}`
     const bytes = Buffer.from(await file.arrayBuffer())
     const checksum = createHash("sha256").update(bytes).digest("hex")
-    const upload = await auth.admin.storage.from(bucket).upload(path, bytes, { contentType: file.type || "application/octet-stream", upsert: false })
+    const storage = auth.admin.storage.from(studentDocumentBucket)
+    const upload = await storage.upload(path, bytes, { contentType: file.type, upsert: false })
     if (upload.error) throw upload.error
 
-    const { data, error } = await auth.admin.from("student_documents").insert({ student_id: id, institution_id: auth.student.institution_id, application_id: applicationId, application_document_id: applicationDocumentId, category, title, storage_bucket: bucket, storage_path: path, original_filename: file.name, mime_type: file.type || "application/octet-stream", size_bytes: file.size, checksum_sha256: checksum, version, status: "PENDING", uploaded_by: auth.actor.id }).select().single()
-    if (error) {
-      await auth.admin.storage.from(bucket).remove([path])
-      throw error
+    const write = () => auth.admin.rpc("record_student_document_upload", {
+      p_id: documentId,
+      p_student: id,
+      p_institution: auth.student.institution_id,
+      p_actor: auth.actor.id,
+      p_application: applicationId,
+      p_application_document: applicationDocumentId,
+      p_category: category,
+      p_title: title,
+      p_path: path,
+      p_filename: file.name,
+      p_mime: file.type,
+      p_size: file.size,
+      p_checksum: checksum,
+    }).select(studentDocumentFields).single()
+    const first = await write()
+    if (!first.error && first.data) return NextResponse.json({ document: first.data }, { status: 201 })
+
+    const confirmedRejection = rejectedWrite.has(first.error?.code ?? "")
+    if (!confirmedRejection) {
+      // A lost response can follow a committed write. Retry the same document ID and object.
+      const retry = await write()
+      if (!retry.error && retry.data) return NextResponse.json({ document: retry.data }, { status: 201 })
     }
-    const { data: previous } = await auth.admin.from("student_documents").select("id").eq("student_id", id).eq("category", category).eq("title", title).neq("id", data.id).in("status", ["PENDING", "APPROVED"]).order("version", { ascending: false }).limit(1).maybeSingle()
-    if (previous) {
-      const { error: supersedeError } = await auth.admin.from("student_documents").update({ status: "ARCHIVED", superseded_at: new Date().toISOString(), superseded_by: data.id, archived_at: new Date().toISOString(), updated_at: new Date().toISOString() }).eq("id", previous.id)
-      if (supersedeError) throw supersedeError
+    const confirmed = await auth.admin.from("student_documents").select(studentDocumentFields)
+      .eq("id", documentId).eq("student_id", id).eq("institution_id", auth.student.institution_id)
+      .eq("storage_bucket", studentDocumentBucket).eq("storage_path", path).eq("checksum_sha256", checksum).maybeSingle()
+    if (!confirmed.error && confirmed.data) return NextResponse.json({ document: confirmed.data }, { status: 201 })
+    if (!confirmed.error && confirmedRejection) {
+      const removed = await storage.remove([path])
+      if (removed.error) console.error("Unable to discard rejected student document:", removed.error)
+      if (first.error?.code === "42501") return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+      throw first.error
     }
-    await auth.admin.from("audit_logs").insert({ user_id: auth.actor.id, action: "STUDENT_DOCUMENT_UPLOADED", entity_type: "STUDENT", entity_id: id, metadata: { document_id: data.id, category, version, filename: file.name, size_bytes: file.size } })
-    return NextResponse.json({ document: data }, { status: 201 })
+
+    console.error("Student document write could not be confirmed:", { documentId, code: first.error?.code })
+    return NextResponse.json({ error: "Unable to confirm the upload. Refresh the documents before trying again." }, { status: 503 })
   } catch (error) {
     console.error("Student document upload error:", error)
     return NextResponse.json({ error: "Document upload failed" }, { status: 400 })

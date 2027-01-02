@@ -33,8 +33,9 @@ export function FacultyClientPage({
   const [isImportOpen, setIsImportOpen] = useState(false)
   const [selectedFaculty, setSelectedFaculty] = useState<FacultyWithStats | null>(null)
   const [isLoading, setIsLoading] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
+  const [deleteTarget, setDeleteTarget] = useState<FacultyWithStats | null>(null)
   const [deleteOpen, setDeleteOpen] = useState(false)
+  const [restoring, setRestoring] = useState(false)
   const { toast } = useToast()
 
   const loadFaculty = async () => {
@@ -66,10 +67,13 @@ export function FacultyClientPage({
         {
           method: isEdit ? "PUT" : "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(isEdit ? data : { ...data, institution_id: institutionId }),
+          body: JSON.stringify(isEdit ? { ...data, revision: selectedFaculty?.membership_revision } : { ...data, institution_id: institutionId }),
         }
       )
-      if (!response.ok) throw new Error(isEdit ? "Failed to update faculty" : "Failed to create faculty")
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}))
+        throw new Error(response.status === 409 ? "STALE_STAFF_PROFILE" : result.error || (isEdit ? "Failed to update faculty" : "Failed to create faculty"))
+      }
       await loadFaculty()
       setIsOpen(false)
       setSelectedFaculty(null)
@@ -78,33 +82,29 @@ export function FacultyClientPage({
         description: isEdit ? "Faculty updated" : "Faculty member added",
       })
     } catch (error) {
-      toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Operation failed",
-        variant: "destructive",
-      })
+      throw error
     } finally {
       setIsLoading(false)
     }
   }
 
-  const triggerDelete = (id: string) => { setDeleteId(id); setDeleteOpen(true) }
+  const triggerChange = (id: string, restore: boolean) => { setDeleteTarget(faculty.find((f) => f.id === id) ?? null); setRestoring(restore); setDeleteOpen(true) }
 
   const confirmDelete = async () => {
-    if (!deleteId) return
+    if (!deleteTarget) return
     setIsLoading(true)
     try {
-      const response = await fetch(`/api/faculty/${deleteId}`, { method: "DELETE" })
+      const response = await fetch(`/api/faculty/${deleteTarget.id}`, { method: restoring ? "PATCH" : "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ revision: deleteTarget.membership_revision }) })
       const resData = await response.json().catch(() => ({}))
-      if (!response.ok) throw new Error(resData.error || "Failed to delete faculty")
+      if (!response.ok) throw new Error(resData.error || "Failed to suspend faculty")
       await loadFaculty()
       setDeleteOpen(false)
-      setDeleteId(null)
-      toast({ title: "Removed", description: "Faculty member removed" })
+      setDeleteTarget(null)
+      toast({ title: restoring ? "Restored" : "Suspended", description: restoring ? "Profile restored. Retained teaching, advisor and timetable permissions apply when the member signs in; program oversight must be reassigned separately." : "Staff access is suspended. Teaching records remain; program oversight must be reassigned if needed." })
     } catch (error) {
       toast({
         title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete faculty",
+        description: error instanceof Error ? error.message : "Failed to suspend faculty",
         variant: "destructive",
       })
     } finally {
@@ -182,7 +182,8 @@ export function FacultyClientPage({
           faculty={filtered}
           isLoading={isLoading}
           onEdit={(f) => { setSelectedFaculty(f); setIsOpen(true) }}
-          onDelete={triggerDelete}
+          onDelete={(id) => triggerChange(id, false)}
+          onRestore={(id) => triggerChange(id, true)}
           onResendInvite={handleResendInvite}
         />
       </motion.div>
@@ -208,8 +209,10 @@ export function FacultyClientPage({
         open={deleteOpen}
         onOpenChange={setDeleteOpen}
         onConfirm={confirmDelete}
-        title={`Remove ${t.faculty_member}`}
-        description={`This will remove the ${t.faculty_member.toLowerCase()} and unassign their timetable slots and subject assignments.`}
+        title={`${restoring ? "Restore" : "Suspend"} ${deleteTarget?.name ?? t.faculty_member}?`}
+        description={restoring ? "This restores the profile and retained teaching assignments, advisor duties and timetable permissions for an existing sign-in. Program Head oversight must be assigned again separately. Review duties before restoring." : "This suspends access and retains teaching records and timetable assignments. Program Head oversight assignments are revoked and must be assigned again if access is restored. Review teaching coverage separately."}
+        confirmLabel={restoring ? "Restore" : "Suspend"}
+        loadingLabel={restoring ? "Restoring..." : "Suspending..."}
         loading={isLoading}
       />
     </PageShell>

@@ -59,7 +59,7 @@ export default function HodStudentsClient({
         icon={<Users className="h-5 w-5" />}
         eyebrow="HOD Portal"
         title="Students"
-        subtitle={`${totalCount} students enrolled across the institution.`}
+        subtitle={`${totalCount} students in your department.`}
       />
 
       {/* Section summary chips */}

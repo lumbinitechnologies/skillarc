@@ -1,24 +1,14 @@
-import { NextResponse } from "next/server"
 import { getCurrentDashboardSession } from "@/lib/dashboard-session"
 
 export async function GET() {
+  const headers = { "Cache-Control": "private, no-store" }
   try {
     const profile = await getCurrentDashboardSession()
-    if (!profile) {
-      return NextResponse.json({ features: [] }, { status: 401 })
+    if (!profile?.is_active) {
+      return Response.json({ features: [] }, { status: profile ? 403 : 401, headers })
     }
-
-    if (!profile.organization_id) {
-      // Super admins or users without org ID get all features
-      return NextResponse.json({ features: profile.features })
-    }
-
-    return NextResponse.json(
-      { features: profile.features },
-      { headers: { "Cache-Control": "private, max-age=60, stale-while-revalidate=60" } }
-    )
-  } catch (err: unknown) {
-    console.error("Org features API error:", err)
-    return NextResponse.json({ features: [] })
+    return Response.json({ features: profile.features }, { headers })
+  } catch {
+    return Response.json({ features: [] }, { status: 503, headers })
   }
 }
