@@ -86,7 +86,7 @@ test('faculty-grade-and-release retain an earlier publication while revising it,
     expect((await change(actor,entry(row,1,'publish'))).error).toBeTruthy();
     expect(await list(student,row.id)).toEqual(published);
     expect(await history(peer)).toEqual([]);
-    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now())));
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 5000));
     await button(page,'Publish result').click();
     await expect(page.getByText('Results published.',{exact:true})).toBeVisible();
     await expect(page.getByText('Published · 93/100',{exact:true}).filter({visible:true})).toBeVisible();
