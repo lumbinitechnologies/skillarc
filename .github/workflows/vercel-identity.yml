@@ -1,0 +1,27 @@
+name: Read-only staging identity pilot
+on:
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: staging-identity-pilot
+  cancel-in-progress: false
+jobs:
+  read:
+    if: >-
+      github.repository == 'lumbinitechnologies/skillarc' &&
+      !github.event.repository.private &&
+      github.ref == 'refs/heads/staging' &&
+      vars.VERCEL_OIDC_PROBE_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    environment:
+      name: skillarc-staging
+      deployment: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: node scripts/ci/vercel-identity.mjs
