@@ -2,23 +2,18 @@
 
 import React, { useState } from "react"
 import { CalendarDays, Clock3, MapPin, Calendar, Video, Printer, ExternalLink, Sparkles } from "lucide-react"
+import { useTeachingSchedule } from "@/modules/timetable/use-teaching-schedule"
+import type { TeachingWeek } from "@/modules/timetable/teaching-schedule"
 import AcademicEventsBanner from "@/modules/timetable/components/academic-events-banner"
 import TimetablePrintModal from "@/modules/timetable/components/timetable-print-modal"
 import { AcademicEvent, Slot } from "@/modules/timetable/types/timetable.types"
 
 const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
-interface WeekInfo {
-  id: string
-  week_number: number
-  title?: string | null
-  start_date: string
-  end_date: string
-}
-
 interface FacultySlotItem {
   id?: string
   day: string
+  section_id: string
   period: number
   subject: string
   subject_name?: string
@@ -35,7 +30,9 @@ interface FacultySlotItem {
 interface FacultyTimetableClientProps {
   trainerName?: string
   slots: FacultySlotItem[]
-  weeks?: WeekInfo[]
+  weeks?: TeachingWeek[]
+  campusName: string
+  timeZone: string | null
   academicEvents?: AcademicEvent[]
   periods?: Array<{ id: string; label: string; time: string }>
   multiWeekEnabled?: boolean
@@ -44,7 +41,9 @@ interface FacultyTimetableClientProps {
 export default function FacultyTimetableClient({
   trainerName = "Trainer",
   slots,
-  weeks = [],
+  weeks: published = [],
+  timeZone,
+  campusName,
   academicEvents = [],
   periods = [
     { id: "P1", label: "Period 1", time: "8:45 – 9:45" },
@@ -57,19 +56,8 @@ export default function FacultyTimetableClient({
 }: FacultyTimetableClientProps) {
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
 
-  // Auto-select current calendar week or first week
-  const [selectedWeekId, setSelectedWeekId] = useState<string | null>(() => {
-    if (!multiWeekEnabled || weeks.length === 0) return null
-    const today = new Date().toISOString().split("T")[0]
-    const matched = weeks.find((w) => w.start_date <= today && today <= w.end_date)
-    return matched ? matched.id : weeks[0]?.id ?? null
-  })
-
-  const activeSlots = multiWeekEnabled && weeks.length > 0
-    ? slots.filter((s) => s.week_id === selectedWeekId)
-    : slots.filter((s) => !s.week_id) // Type 1 static timetable
-
-  const activeWeek = weeks.find((w) => w.id === selectedWeekId)
+  const { weeks, activeWeek, visible: activeSlots, selectedWeekId, setSelectedWeekId, activeEvents, notice } =
+    useTeachingSchedule(slots, multiWeekEnabled ? published : [], academicEvents, timeZone)
 
   const timetableByDay = DAY_ORDER.map((day) => ({
     day,
@@ -138,7 +126,7 @@ export default function FacultyTimetableClient({
 
         <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
           <button
-            onClick={() => setIsPrintModalOpen(true)}
+            onClick={event => { event.currentTarget.focus(); setIsPrintModalOpen(true) }}
             style={{
               display: "flex",
               alignItems: "center",
@@ -164,8 +152,9 @@ export default function FacultyTimetableClient({
       </div>
 
       {/* Academic Events & Public Holidays Banner */}
+      {notice && <p role="status" className="mb-3 text-sm text-slate-600">{notice}</p>}
       <AcademicEventsBanner
-        events={academicEvents}
+        events={activeEvents}
         activeWeekStartDate={activeWeek?.start_date}
         activeWeekEndDate={activeWeek?.end_date}
       />
@@ -192,6 +181,7 @@ export default function FacultyTimetableClient({
                 <button
                   key={w.id}
                   type="button"
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedWeekId(w.id)}
                   style={{
                     flexShrink: 0,
@@ -340,7 +330,8 @@ export default function FacultyTimetableClient({
       <TimetablePrintModal
         open={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
-        institutionName="SkillArc Institute of Management"
+        institutionName={campusName}
+        timeZone={timeZone}
         programName={`Trainer Schedule: ${trainerName}`}
         sectionName="Faculty Teaching Schedule"
         week={activeWeek}

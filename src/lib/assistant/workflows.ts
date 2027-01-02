@@ -201,6 +201,14 @@ export const WORKFLOW_REGISTRY: WorkflowDefinition[] = [
   },
 ]
 
+/** Static guidance for the preview's visible menu; it never reads account data. */
+export function getPreviewWorkflows(role: AssistantPrincipal["role"], menuPaths: readonly string[]): WorkflowDefinition[] {
+  return WORKFLOW_REGISTRY.filter((workflow) => workflow.roles.includes(role) && workflow.relatedRoutes.every((route) => {
+    const effectiveRoute = route === DASHBOARD_ROUTES.STUDENT ? DASHBOARD_ROUTES[role as keyof typeof DASHBOARD_ROUTES] : route
+    return menuPaths.some((path) => effectiveRoute === path)
+  }))
+}
+
 export function getWorkflowInstructions(question: string, principal: AssistantPrincipal): WorkflowDefinition | null {
   const normalized = question.toLowerCase()
   const workflow = WORKFLOW_REGISTRY.find(
@@ -235,9 +243,11 @@ export function getNavigationContext(principal: AssistantPrincipal): { label: st
       { label: "Timetable Builder", href: "/dashboard/institution-admin/timetable/builder" },
       { label: "Attendance", href: "/dashboard/institution-admin/attendance" },
       { label: "Faculty-Subject Mapping", href: "/dashboard/institution-admin/faculty-subjects" },
-      { label: "Placements", href: "/dashboard/placements" },
-      { label: "Admissions", href: "/dashboard/institution-admin/admissions" },
     )
+  }
+  if (["INSTITUTION_ADMIN", "ORG_ADMIN", "SUPER_ADMIN"].includes(principal.role)) {
+    if (principal.features?.includes("placements")) navigation.push({ label: "Placements", href: "/dashboard/placements" })
+    if (principal.features?.includes("admissions_workflow")) navigation.push({ label: "Admissions", href: "/dashboard/institution-admin/admissions" })
   }
   if (["FACULTY", "HOD", "PROGRAM_HEAD"].includes(principal.role)) {
     navigation.push(

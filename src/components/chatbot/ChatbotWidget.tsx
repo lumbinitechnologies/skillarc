@@ -1,5 +1,6 @@
 "use client"
 
+import { usePathname } from "next/navigation"
 import { useCurrentTime } from "@/hooks/use-current-time"
 
 
@@ -119,6 +120,12 @@ function formatConversationDate(value: string): string {
 }
 
 export function ChatbotWidget() {
+  // Keep the meeting room's chat and leave controls accessible on small screens.
+  const path = usePathname()
+  return path.startsWith("/meetings/") ? null : <ChatbotPanel />
+}
+
+function ChatbotPanel() {
   const currentTime = useCurrentTime()
   const [open, setOpen] = useState(false)
   const [input, setInput] = useState("")

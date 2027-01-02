@@ -15,6 +15,7 @@ export default function AuthCallbackFinishPage() {
     let retryAttempted = false
 
     const inviteEmail = searchParams.get('inviteEmail')
+    const portalSetup = searchParams.get('portal_setup')
     const retry = searchParams.get('retry')
     const queryType = searchParams.get('type')
 
@@ -25,12 +26,27 @@ export default function AuthCallbackFinishPage() {
     const authType = hashType || queryType
 
     const defaultNext = authType === 'recovery' ? '/auth/reset-password' : '/auth/set-password'
-    const nextPath = searchParams.get('next') || defaultNext
+    const target = searchParams.get('next')
+    const nextPath = target === '/auth/set-password' || target === '/auth/reset-password' ? target : defaultNext
     const callbackQuery = inviteEmail ? `?inviteEmail=${encodeURIComponent(inviteEmail)}` : ''
 
-    const redirectTarget = () => {
+    const redirectTarget = async () => {
       if (redirected) return
       redirected = true
+      if (portalSetup) {
+        try {
+          if (!(await waitForSessionPersistence())) throw new Error('Session not available')
+          const response = await fetch('/api/students/portal-setup', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ code: portalSetup }),
+          })
+          if (!response.ok) throw new Error('Portal setup failed')
+        } catch {
+          await supabase.auth.signOut({ scope: "local" })
+          setStatus('Portal setup failed. Request a new invitation.')
+          return
+        }
+      }
       setStatus('Redirecting…')
       router.replace(`${nextPath}${callbackQuery}`)
     }
@@ -81,7 +97,7 @@ export default function AuthCallbackFinishPage() {
           setStatus(`Session initialization error: ${setError.message}`)
         } else {
           await waitForSessionPersistence()
-          redirectTarget()
+          await redirectTarget()
           return
         }
       }
@@ -100,7 +116,7 @@ export default function AuthCallbackFinishPage() {
 
         if (exchangeData?.session) {
           await waitForSessionPersistence()
-          redirectTarget()
+          await redirectTarget()
           return
         }
       }
@@ -113,7 +129,7 @@ export default function AuthCallbackFinishPage() {
       if (inviteEmail && sessionEmail && sessionEmail.toLowerCase() !== inviteEmail.toLowerCase()) {
         if (retry !== '1') {
           setStatus('Clearing mismatched session…')
-          await supabase.auth.signOut()
+          await supabase.auth.signOut({ scope: "local" })
           const currentUrl = new URL(window.location.href)
           currentUrl.searchParams.set('retry', '1')
           window.location.replace(currentUrl.toString())
@@ -126,7 +142,7 @@ export default function AuthCallbackFinishPage() {
       }
 
       if (session) {
-        redirectTarget()
+        await redirectTarget()
         return
       }
 
@@ -136,7 +152,7 @@ export default function AuthCallbackFinishPage() {
     void verifySession()
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
-      if (session?.user) redirectTarget()
+      if (session?.user && !portalSetup) window.setTimeout(() => void redirectTarget(), 0)
     })
 
     const fallbackTimer = window.setTimeout(async () => {

@@ -1,7 +1,8 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { motion, AnimatePresence } from "framer-motion"
-import { GraduationCap, Mail, Trash2, Edit2, BookOpen, Users, Send, Phone, BadgeCheck } from "lucide-react"
+import { GraduationCap, Mail, Trash2, Edit2, RotateCcw, BookOpen, Users, Send, Phone, BadgeCheck } from "lucide-react"
 import type { FacultyWithStats } from "@/modules/faculty/types/faculty.types"
 import { ListSkeleton, EmptyState } from "@/components/ui/page-shell"
 
@@ -10,6 +11,7 @@ interface FacultyListProps {
   isLoading?: boolean
   onEdit?: (faculty: FacultyWithStats) => void
   onDelete?: (facultyId: string) => void
+  onRestore?: (facultyId: string) => void
   onResendInvite?: (faculty: FacultyWithStats) => void
 }
 
@@ -30,6 +32,7 @@ export function FacultyList({
   isLoading = false,
   onEdit,
   onDelete,
+  onRestore,
   onResendInvite,
 }: FacultyListProps) {
   if (isLoading) return <ListSkeleton rows={5} />
@@ -91,6 +94,7 @@ export function FacultyList({
                       )}
                     </div>
                     <p className="text-xs text-slate-400 truncate">{f.email}</p>
+                    {f.is_active !== true && <p className="text-xs font-semibold text-red-600">{f.is_active === false ? "Suspended" : "Access needs review"}</p>}
                     <p className="text-xs text-slate-500 mt-0.5">{f.department?.name ?? "—"}</p>
                     {f.phone && (
                       <p className="text-[11px] text-slate-500 mt-0.5 truncate flex items-center gap-1 font-medium">
@@ -101,7 +105,8 @@ export function FacultyList({
                 </div>
                 <div className="flex gap-1 shrink-0">
                   <ActionButton icon={<Edit2 className="h-3.5 w-3.5" />} onClick={() => onEdit?.(f)} />
-                  <ActionButton icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => onDelete?.(f.id)} danger />
+                  {f.is_active !== true && onRestore && <ActionButton icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => onRestore(f.id)} title="Restore access" />}
+                  {f.is_active === true && <ActionButton icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => onDelete?.(f.id)} danger title="Suspend" />}
                 </div>
               </div>
 
@@ -113,6 +118,7 @@ export function FacultyList({
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <p className="font-semibold text-slate-900 text-sm truncate">{f.name}</p>
+                      {f.is_active !== true && <span className="text-xs font-semibold text-red-600">{f.is_active === false ? "Suspended" : "Access needs review"}</span>}
                       {role !== "FACULTY" && (
                         <span className={`rounded-full border px-2 py-0.5 text-[10px] font-bold shrink-0 ${roleBadge[role] ?? roleBadge.FACULTY}`}>
                           {roleLabel[role] ?? role}
@@ -173,7 +179,7 @@ export function FacultyList({
 
                 {/* Actions */}
                 <div className="flex items-center gap-1 justify-end">
-                  {onResendInvite && (
+                  {onResendInvite && f.is_active === true && (
                     <ActionButton
                       icon={<Send className="h-3.5 w-3.5" />}
                       onClick={() => onResendInvite(f)}
@@ -181,7 +187,8 @@ export function FacultyList({
                     />
                   )}
                   <ActionButton icon={<Edit2 className="h-3.5 w-3.5" />} onClick={() => onEdit?.(f)} title="Edit" />
-                  <ActionButton icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => onDelete?.(f.id)} danger title="Remove" />
+                  {f.is_active !== true && onRestore && <ActionButton icon={<RotateCcw className="h-3.5 w-3.5" />} onClick={() => onRestore(f.id)} title="Restore access" />}
+                  {f.is_active === true && <ActionButton icon={<Trash2 className="h-3.5 w-3.5" />} onClick={() => onDelete?.(f.id)} danger title="Suspend" />}
                 </div>
               </div>
             </motion.div>
@@ -204,7 +211,7 @@ export function FacultyList({
 function Avatar({ initials, imageUrl }: { initials: string; imageUrl?: string | null }) {
   return (
     <div className="h-9 w-9 shrink-0 rounded-xl bg-[var(--primary)]/10 text-[var(--primary)] flex items-center justify-center text-xs font-black overflow-hidden border border-[var(--primary)]/10">
-      {imageUrl ? (
+      {isPortrait(imageUrl) ? (
         <img src={imageUrl} alt="" className="h-full w-full object-cover" />
       ) : (
         initials
@@ -237,6 +244,7 @@ function ActionButton({
     <button
       onClick={onClick}
       title={title}
+      aria-label={title}
       className={`flex h-7 w-7 items-center justify-center rounded-lg transition-all duration-150 ${
         danger
           ? "text-slate-300 hover:bg-red-50 hover:text-red-500"

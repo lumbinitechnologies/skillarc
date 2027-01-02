@@ -4,16 +4,16 @@ import HodStudentsClient from "./students-client"
 export const dynamic = "force-dynamic"
 
 export default async function HodStudentsPage() {
-  const { admin, institutionId, profile } = await getHodContext()
+  const { db, institutionId, profile } = await getHodContext()
 
   const [studentsRes, sectionsRes] = await Promise.all([
-    admin
+    db
       .from("users")
       .select("id, name, email, phone, created_at")
       .eq("institution_id", institutionId)
       .eq("role", "STUDENT")
       .order("name"),
-    admin
+    db
       .from("sections")
       .select("id, name, semester, programs:program_id(id, name)")
       .eq("institution_id", institutionId)
@@ -26,7 +26,7 @@ export default async function HodStudentsPage() {
   // Fetch student records to get section mapping
   const studentIds = users.map((u) => u.id)
   const studentRecordsRes = studentIds.length
-    ? await admin
+    ? await db
         .from("students")
         .select("id, section_id, registration_number, semester, admission_year")
         .in("id", studentIds)
@@ -34,11 +34,13 @@ export default async function HodStudentsPage() {
 
   const studentRecords = (studentRecordsRes.data ?? [])
 
-  const students = users.map((u) => {
-    const rec = studentRecords.find((r) => r.id === u.id)
+  const usersById = new Map(users.map(user => [user.id, user]))
+  const students = studentRecords.flatMap((rec) => {
+    const u = usersById.get(rec.id)
+    if (!u) return []
     const section = sections.find((s) => s.id === rec?.section_id)
     const program = Array.isArray(section?.programs) ? section.programs[0] : section?.programs
-    return {
+    return [{
       id: u.id,
       name: u.name ?? "—",
       email: u.email ?? "—",
@@ -49,8 +51,8 @@ export default async function HodStudentsPage() {
       sectionName: section?.name ?? "—",
       programName: program?.name ?? "—",
       joinedAt: u.created_at,
-    }
-  })
+    }]
+  }).sort((first, second) => first.name.localeCompare(second.name))
 
   const sectionSummaries = sections.map((s) => {
     const prog = Array.isArray(s.programs) ? s.programs[0] : s.programs

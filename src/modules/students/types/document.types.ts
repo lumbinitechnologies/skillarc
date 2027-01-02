@@ -28,8 +28,6 @@ export type StudentDocument = {
   application_document_id: string | null
   category: StudentDocumentCategory
   title: string
-  storage_bucket: string
-  storage_path: string
   original_filename: string
   mime_type: string
   size_bytes: number

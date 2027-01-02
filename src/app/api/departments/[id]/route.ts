@@ -1,27 +1,11 @@
-import { NextResponse } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+import { changeCatalog } from "@/modules/institutions/catalog"
 
-export async function DELETE(
-  req: Request,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  const { id } = await params
+type Route = { params: Promise<{ id: string }> }
 
-  const supabase = createSupabaseAdminClient()
+export async function PUT(request: Request, { params }: Route) {
+  return changeCatalog(request, "departments", (await params).id)
+}
 
-  const { error } = await supabase
-    .from("departments")
-    .delete()
-    .eq("id", id)
-
-  if (error) {
-    return NextResponse.json(
-      { error: error.message },
-      { status: 400 }
-    )
-  }
-
-  return NextResponse.json({
-    success: true,
-  })
+export async function DELETE(request: Request, { params }: Route) {
+  return changeCatalog(request, "departments", (await params).id)
 }

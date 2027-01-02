@@ -60,6 +60,9 @@ export function DepartmentsClientPage({
 }: Props) {
   const t = useTerms()
   const [departments, setDepartments] = useState<Department[]>(initialDepartments)
+  const [editing, setEditing] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState("")
   const [name, setName] = useState("")
   const [searchQuery, setSearchQuery] = useState("")
   const [deleteId, setDeleteId] = useState<string | null>(null)
@@ -70,39 +73,28 @@ export function DepartmentsClientPage({
   const loadDepartments = async () => {
     const res = await fetch(`/api/departments?institution_id=${institutionId}`)
     const data = await res.json()
+    if (!res.ok) throw new Error("Could not refresh departments")
     setDepartments(data)
   }
 
-  const createDepartment = async () => {
-    if (!name.trim()) {
-      alert("Please enter a department name.")
-      return
-    }
-
+  const saveDepartment = async () => {
+    if (!name.trim() || saving) return
+    setSaving(true)
+    setError("")
     try {
-      const res = await fetch("/api/departments", {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          name: name.trim(),
-          institution_id: institutionId,
-        }),
+      const res = await fetch(editing ? `/api/departments/${editing}` : "/api/departments", {
+        method: editing ? "PUT" : "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: name.trim(), institution_id: institutionId }),
       })
-
-      const data = await res.json().catch(() => ({}))
-
-      if (res.ok) {
-        setName("")
-        await loadDepartments()
-      } else {
-        console.error("Failed to create department:", data.error)
-        alert(`Error creating department: ${data.error || "Failed to create"}`)
-      }
-    } catch (err: unknown) {
-      console.error("Request error:", err)
-      alert(`Request failed: ${readErrorMessage(err) || "Unknown error"}`)
+      if (!res.ok) throw new Error((await res.json()).error || "Could not save department")
+      setName("")
+      setEditing(null)
+      await loadDepartments()
+    } catch (err) {
+      setError(readErrorMessage(err))
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -184,25 +176,36 @@ export function DepartmentsClientPage({
         <Card className="p-6 shadow-sm">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900">Add a new {t.department.toLowerCase()}</h2>
+            <h2 className="text-lg font-semibold text-slate-900">{editing ? "Rename" : "Add a new"} {t.department.toLowerCase()}</h2>
             <p className="mt-1 text-sm text-slate-500">
               Keep the institution catalog organized by {t.department.toLowerCase()}.
             </p>
           </div>
           <div className="flex w-full max-w-md flex-col gap-3 sm:flex-row">
             <input
+              id="department-name"
+              aria-label={`${t.department} name`}
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder={`${t.department} name`}
               className="w-full rounded-2xl bg-slate-50 px-4 py-3 text-sm text-slate-800 outline-none transition focus:bg-white"
             />
             <Button
-              onClick={createDepartment}
+              onClick={saveDepartment}
+              disabled={saving || !name.trim()}
               className="inline-flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[var(--primary)] to-[var(--secondary)] px-5 py-3 text-sm font-semibold text-white shadow-sm hover:shadow-md"
             >
               <Plus className="h-4 w-4" />
-              Create
+              {editing ? "Save name" : "Create"}
             </Button>
+            {editing && (
+              <Button variant="outline" disabled={saving} onClick={() => {
+                setEditing(null)
+                setName("")
+                setError("")
+              }}>Cancel</Button>
+            )}
+            {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           </div>
         </div>
 
@@ -248,7 +251,14 @@ export function DepartmentsClientPage({
                       </Link>
                     </TableCell>
                     <TableCell className="px-4 py-3 text-right">
+                      <Button variant="ghost" size="sm" disabled={saving} onClick={() => {
+                        setEditing(dept.id)
+                        setName(dept.name)
+                        setError("")
+                        document.getElementById("department-name")?.focus()
+                      }}>Rename</Button>
                       <Button
+                        aria-label={`Delete ${dept.name}`}
                         variant="ghost"
                         size="sm"
                         onClick={() => triggerDelete(dept.id)}

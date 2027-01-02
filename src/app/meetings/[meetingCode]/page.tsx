@@ -36,7 +36,7 @@ export default async function MeetingPage({ params }: PageProps) {
 
   if (!res.success || !res.meeting) {
     // If meeting doesn't exist or is not active, redirect back to dashboard
-    redirect(profile.role === "faculty" ? "/dashboard/faculty/subjects" : "/dashboard/student/subjects")
+    redirect(profile.role !== "STUDENT" ? "/dashboard/faculty/subjects" : "/dashboard/student/subjects")
   }
 
   const meeting = res.meeting
@@ -46,7 +46,7 @@ export default async function MeetingPage({ params }: PageProps) {
     id: profile.id,
     name: profile.name,
     email: profile.email,
-    role: profile.role as "faculty" | "student",
+    role: (meeting.faculty_id === profile.id ? "faculty" : "student") as "faculty" | "student",
     institutionId: profile.institution_id,
   }
 

@@ -3,6 +3,7 @@ import { createSupabaseServerClient } from "@/lib/supabase-server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
 import { cookies } from "next/headers"
 import { ROLES } from "@/constants/roles"
+import { previewCookie, type Preview } from "@/modules/administration/preview"
 
 export type UserContext = {
   id: string
@@ -10,7 +11,7 @@ export type UserContext = {
   institution_id: string | null
   organization_id: string | null
   department_id?: string | null
-  org_type: 'school' | 'college'
+  org_type: "school" | "college"
   name: string
   email: string
   created_at?: string
@@ -19,6 +20,7 @@ export type UserContext = {
   is_active: boolean
   is_timetable_builder: boolean
   isImpersonating: boolean
+  preview?: Preview
   originalProfile: {
     id: string
     role: string
@@ -33,7 +35,6 @@ export type UserContext = {
 }
 
 export const getCurrentUserContext = cache(async (): Promise<UserContext | null> => {
-  const t0 = performance.now()
   const supabase = await createSupabaseServerClient()
   const {
     data: { user },
@@ -49,7 +50,9 @@ export const getCurrentUserContext = cache(async (): Promise<UserContext | null>
   const [profileRes, userPermRes] = await Promise.all([
     admin
       .from("users")
-      .select("id, role, name, email, phone, organization_id, institution_id, department_id, is_active, profile_image_url, created_at")
+      .select(
+        "id, role, name, email, phone, organization_id, institution_id, department_id, is_active, profile_image_url, created_at",
+      )
       .eq("id", userId)
       .maybeSingle(),
     admin
@@ -71,75 +74,41 @@ export const getCurrentUserContext = cache(async (): Promise<UserContext | null>
     ? await admin.from("organizations").select("org_type").eq("id", effectiveOrgId).maybeSingle()
     : { data: null }
 
-  const t1 = performance.now()
-  console.info(`[UserContext] source=gotrue-verified userId=${userId} durationMs=${(t1 - t0).toFixed(1)}`)
-
   const isTimetableBuilder = Boolean(userPermRes.data?.id)
-  const orgType: 'school' | 'college' = (orgRes.data?.org_type as 'school' | 'college') ?? 'college'
-
-  const cookieStore = await cookies()
-  const impRole = cookieStore.get("sa_impersonate_role")?.value
-  const impOrgId = cookieStore.get("sa_impersonate_org_id")?.value
-  const impInstId = cookieStore.get("sa_impersonate_inst_id")?.value
-  const impUserId = cookieStore.get("sa_impersonate_user_id")?.value
-
-  if (actualProfile.role === ROLES.SUPER_ADMIN && impRole) {
-    // Run impersonation target fetch and org_type lookup in parallel
-    const [targetProfileData, impOrgDataRes] = await Promise.all([
-      impUserId
-        ? admin
-            .from("users")
-            .select("id, role, name, email, phone, organization_id, institution_id, department_id, is_active, profile_image_url, created_at")
-            .eq("id", impUserId)
-            .single()
-        : Promise.resolve({ data: null, error: null }),
-      impOrgId
-        ? admin.from("organizations").select("org_type").eq("id", impOrgId).maybeSingle()
-        : Promise.resolve({ data: null }),
-    ])
-
-    const targetProfile = targetProfileData.data
-
-    // If the target's org differs from impOrgId, fetch again (rare case)
-    let impOrgType: 'school' | 'college' = 'college'
-    const impEffectiveOrgId = targetProfile?.organization_id ?? impOrgId
-    if (impEffectiveOrgId && impEffectiveOrgId !== impOrgId) {
-      const { data: impOrgData } = await admin
-        .from("organizations")
-        .select("org_type")
-        .eq("id", impEffectiveOrgId)
-        .maybeSingle()
-      impOrgType = (impOrgData?.org_type as 'school' | 'college') ?? 'college'
-    } else if (impOrgDataRes.data) {
-      impOrgType = (impOrgDataRes.data.org_type as 'school' | 'college') ?? 'college'
-    }
-
+  const orgType: "school" | "college" = (orgRes.data?.org_type as "school" | "college") ?? "college"
+  const originalProfile = {
+    id: actualProfile.id,
+    role: actualProfile.role,
+    name: actualProfile.name ?? "",
+    email: actualProfile.email ?? "",
+    profile_image_url: actualProfile.profile_image_url ?? null,
+    organization_id: actualProfile.organization_id,
+    institution_id: actualProfile.institution_id,
+    department_id: actualProfile.department_id,
+  }
+  const selection = (await cookies()).get(previewCookie)
+  if (actualProfile.role === ROLES.SUPER_ADMIN && selection) {
+    // Ordinary sessions do not need the privileged preview module.
+    const { readPreview } = await import("@/modules/administration/preview-access")
+    const preview = await readPreview(supabase, userId, selection.value).catch(() => null)
+    if (!preview) return null
     return {
-      id: targetProfile?.id ?? userId,
-      role: impRole,
-      institution_id: targetProfile?.institution_id ?? impInstId ?? null,
-      organization_id: targetProfile?.organization_id ?? impOrgId ?? null,
-      department_id: targetProfile?.department_id ?? actualProfile.department_id ?? null,
-      org_type: impOrgType,
-      name: targetProfile?.name ?? actualProfile.name ?? "",
-      email: targetProfile?.email ?? actualProfile.email ?? "",
-      created_at: targetProfile?.created_at ?? actualProfile.created_at,
-      phone: targetProfile?.phone ?? actualProfile.phone ?? null,
-      profile_image_url: targetProfile?.profile_image_url ?? actualProfile.profile_image_url ?? null,
-      is_active: targetProfile?.is_active ?? true,
-      is_timetable_builder: isTimetableBuilder,
+      id: preview.user_id ?? userId,
+      role: preview.role,
+      institution_id: preview.institution_id ?? null,
+      organization_id: preview.organization_id,
+      department_id: preview.department_id,
+      org_type: preview.org_type ?? "college",
+      name: preview.name ?? "",
+      email: "",
+      phone: null,
+      profile_image_url: null,
+      is_active: true,
+      is_timetable_builder: preview.is_timetable_builder,
       isImpersonating: true,
-      originalProfile: {
-        id: actualProfile.id,
-        role: actualProfile.role,
-        name: actualProfile.name ?? "",
-        email: actualProfile.email ?? "",
-        profile_image_url: actualProfile.profile_image_url ?? null,
-        organization_id: actualProfile.organization_id,
-        institution_id: actualProfile.institution_id,
-        department_id: actualProfile.department_id,
-      },
+      originalProfile,
       isSuperAdmin: true,
+      preview,
     }
   }
 
@@ -158,16 +127,7 @@ export const getCurrentUserContext = cache(async (): Promise<UserContext | null>
     is_active: actualProfile.is_active ?? true,
     is_timetable_builder: isTimetableBuilder,
     isImpersonating: false,
-    originalProfile: {
-      id: actualProfile.id,
-      role: actualProfile.role,
-      name: actualProfile.name ?? "",
-      email: actualProfile.email ?? "",
-      profile_image_url: actualProfile.profile_image_url ?? null,
-      organization_id: actualProfile.organization_id,
-      institution_id: actualProfile.institution_id,
-      department_id: actualProfile.department_id,
-    },
+    originalProfile,
     isSuperAdmin: actualProfile.role === ROLES.SUPER_ADMIN,
   }
 })

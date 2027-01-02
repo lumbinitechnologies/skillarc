@@ -24,7 +24,7 @@ export async function canManageAcademicSubject(actorId: string, subjectId: strin
   const admin = createSupabaseAdminClient()
   const [{ data: actor }, { data: subject }] = await Promise.all([
     admin.from("users").select("id, role, institution_id, organization_id, is_active").eq("id", actorId).maybeSingle(),
-    admin.from("subjects").select("id, institution_id").eq("id", subjectId).maybeSingle(),
+    admin.from("subjects").select("id, institution_id, program_id").eq("id", subjectId).maybeSingle(),
   ])
 
   if (!actor || !subject || actor.is_active !== true) return false
@@ -42,11 +42,37 @@ export async function canManageAcademicSubject(actorId: string, subjectId: strin
     return Boolean(institution)
   }
 
-  if (["INSTITUTION_ADMIN", "HOD", "PROGRAM_HEAD", "TEACHER"].includes(actor.role)) {
+  if (actor.role === "PROGRAM_HEAD") {
+    if (!subject.program_id || !actor.institution_id || actor.institution_id !== subject.institution_id) return false
+    if (sectionIds.length) {
+      const { data: sections } = await admin.from("sections").select("id")
+        .eq("institution_id", actor.institution_id).eq("program_id", subject.program_id).in("id", sectionIds)
+      if (sections?.length !== new Set(sectionIds).size) return false
+    }
+    const { data: assigned } = await admin.from("program_head_assignments").select("program_id")
+      .eq("institution_id", actor.institution_id).eq("head_id", actor.id).eq("program_id", subject.program_id).maybeSingle()
+    if (assigned) return true
+    // Otherwise only separately assigned teaching duties may authorize this action.
+  }
+
+  if (actor.role === "HOD") {
+    if (!subject.program_id || !actor.institution_id || actor.institution_id !== subject.institution_id) return false
+    const {data:head} = await admin.from("users").select("department_id").eq("id",actor.id).maybeSingle()
+    if (!head?.department_id) return false
+    const {data:program} = await admin.from("programs").select("id").eq("id",subject.program_id)
+      .eq("institution_id",actor.institution_id).eq("department_id",head.department_id).maybeSingle()
+    if (!program) return false
+    if (!sectionIds.length) return true
+    const {data:targets} = await admin.from("sections").select("id").eq("institution_id",actor.institution_id)
+      .eq("program_id",program.id).in("id",sectionIds)
+    return targets?.length === new Set(sectionIds).size
+  }
+
+  if (["INSTITUTION_ADMIN", "TEACHER"].includes(actor.role)) {
     return Boolean(actor.institution_id && actor.institution_id === subject.institution_id)
   }
 
-  if (actor.role !== "FACULTY" || !subject.institution_id) return false
+  if ((actor.role !== "FACULTY" && actor.role !== "PROGRAM_HEAD") || !subject.institution_id) return false
 
   const { data: assignments, error } = await admin
     .from("faculty_subjects")

@@ -8,6 +8,7 @@ export interface QuizQuestion {
 }
 export interface CodingTestCase { input: string; output: string }
 export interface AcademicAssignment {
+  updated_at?: string | null
   id: string
   subject_id: string
   faculty_id: string
@@ -38,6 +39,7 @@ export interface AcademicStudent {
   skill?: number
 }
 export interface AcademicSubmission {
+  revision?: number
   id: string
   assignment_id: string
   student_id: string
@@ -49,6 +51,7 @@ export interface AcademicSubmission {
   code_content: string | null
   language?: string | null
   file_url: string | null
+  compared?: number
   plagiarism_rate?: number | null
   verification_status?: string | null
   ai_probability?: number | null
@@ -73,6 +76,8 @@ export interface CourseAnnouncement {
 export type CourseMeeting = TableRow<"meetings">
 export interface CourseGroup {
   id: string
+  revision?: number
+  section_id?: string
   group_name: string
   synergy_score?: number | null
   motto?: string | null
@@ -82,6 +87,9 @@ export interface CourseGroup {
 }
 export interface CourseProject {
   id: string
+  subject_id?: string | null
+  section_id?: string | null
+  faculty_id?: string | null
   title: string
   description: string | null
   created_at?: string
@@ -118,9 +126,8 @@ export interface GeneratedTeam {
   description: string
   motto: string
   memberIds: string[]
-  synergyScore: number
 }
-export type RosterStudent = AcademicStudent & { role: string; skill: number; gender: string }
+export type RosterStudent = AcademicStudent
 
 export interface AcademicOption {
   id: string
@@ -141,6 +148,7 @@ export interface AttendanceStudent extends AcademicStudent {
 }
 export type LeaveApplication = Pick<TableRow<"leave_applications">, "id" | "from_date" | "to_date" | "reason" | "notes" | "status" | "created_at" | "approved_at" | "approved_by"> & Partial<TableRow<"leave_applications">> & {
   studentName?: string
+  identityResolved?: boolean
   studentProfileImageUrl?: string | null
   registrationNumber?: string
   sectionName?: string
@@ -153,6 +161,7 @@ export interface AttendanceSessionStats {
   attendance_date: string
   period: string
   total_count: number
+  approved_count: number
   present_count: number
   absent_count: number
   late_count: number

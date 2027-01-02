@@ -1,45 +1,21 @@
 import { headers } from "next/headers"
+import { z } from "zod"
 import { createSupabaseAdminClient } from "./supabase-admin"
 import { sendInviteEmail } from "./auth-email"
 
-export function resolveAppOrigin(headersValue?: Headers | { get(name: string): string | null } | null): string {
-  // If the request explicitly comes from localhost / 127.0.0.1, prioritize it for local testing
-  if (headersValue) {
-    const forwardedProto = headersValue.get("x-forwarded-proto")
-    const forwardedHost = headersValue.get("x-forwarded-host")
-    const host = forwardedHost?.split(",")[0]?.trim() || headersValue.get("host")
-    const proto = forwardedProto?.split(",")[0]?.trim() || "http"
-
-    if (host && (host.includes("localhost") || host.includes("127.0.0.1"))) {
-      const localProto = host.includes("localhost") ? "http" : proto
-      return `${localProto}://${host}`.replace(/\/+$/, "")
-    }
+export function resolveAppOrigin(headersValue?: { get(name: string): string | null } | null): string {
+  const local = (host: string) => /^(localhost|127\.0\.0\.1)(:\d{1,5})?$/.test(host)
+  const configured = process.env.NEXT_PUBLIC_APP_URL?.trim() ||
+    (process.env.VERCEL_URL?.trim() ? "https://" + process.env.VERCEL_URL.trim() : "") ||
+    process.env.NEXTAUTH_URL?.trim() || process.env.URL?.trim()
+  if (configured) {
+    const target = new URL(configured)
+    if (target.protocol === "https:" || (target.protocol === "http:" && local(target.host))) return target.origin
+    throw new Error("A secure application URL is required.")
   }
-
-  const configuredOrigin = process.env.NEXT_PUBLIC_APP_URL?.trim()
-  if (configuredOrigin) {
-    return configuredOrigin.replace(/\/+$/, "")
-  }
-
-  if (headersValue) {
-    const forwardedProto = headersValue.get("x-forwarded-proto")
-    const forwardedHost = headersValue.get("x-forwarded-host")
-    const host = forwardedHost?.split(",")[0]?.trim() || headersValue.get("host")
-    const proto = forwardedProto?.split(",")[0]?.trim() || "https"
-
-    if (host) {
-      return `${proto}://${host}`.replace(/\/+$/, "")
-    }
-  }
-
-  if (process.env.VERCEL_URL?.trim()) {
-    return `https://${process.env.VERCEL_URL.replace(/\/+$/, "")}`
-  }
-
-  if (process.env.NEXTAUTH_URL?.trim()) {
-    return process.env.NEXTAUTH_URL.replace(/\/+$/, "")
-  }
-
+  const host = headersValue?.get("host")
+  if (host && local(host)) return "http://" + host
+  if (process.env.NODE_ENV === "production") throw new Error("Configure the application URL before sending invitations.")
   return "http://localhost:3000"
 }
 
@@ -71,179 +47,163 @@ export async function readResponseError(response: Response, fallback = "Request 
   return fallback
 }
 
-export async function inviteUser(params: {
+type Invitation = {
   email: string
   role: string
   institutionId: string
   organizationId: string
   origin?: string
   name?: string
-}) {
-  const { email, role, institutionId, organizationId, origin: passedOrigin, name } = params
-  const supabase = createSupabaseAdminClient()
-  
-  let origin = passedOrigin
-  if (!origin) {
-    try {
-      origin = await getRequestAppOrigin()
-    } catch {
-      origin = resolveAppOrigin()
-    }
+  resend?: boolean
+  restoreStudentId?: string
+  portalSetupCode?: string
+}
+
+export class InvitationConflict extends Error {
+  constructor() {
+    super("This address cannot be invited for that campus and role. Review the existing account.")
   }
+}
 
-  // CRITICAL: redirectTo must be exact whitelisted URL without arbitrary query params,
-  // otherwise Supabase rejects it and falls back to the production site root URL.
-  const redirectTo = `${origin}/auth/callback`
+// Exact, case-insensitive match. An account is never transferred by email.
+// Escape wildcard characters even when they are valid parts of an address.
+export async function findInvitationProfile(params: Invitation) {
+  const email = params.email.trim().toLowerCase()
+  if (!z.email().safeParse(email).success || email.length > 254) throw new Error("Enter a valid email address.")
+  const db = createSupabaseAdminClient()
+  const { data, error } = await db.from("users")
+    .select("id,role,organization_id,institution_id,is_active")
+    .ilike("email", email.replace(/[\\%_]/g, "\\$&")).limit(2)
+  if (error) throw new Error("Unable to verify the account.")
+  const existing = data[0]
+  if (data.length > 1 || (existing && (
+    existing.institution_id !== params.institutionId ||
+    existing.organization_id !== params.organizationId ||
+    existing.role !== params.role ||
+    (!existing.is_active && !(params.role === "STUDENT" && params.restoreStudentId === existing.id))
+  ))) throw new InvitationConflict()
+  return existing ?? null
+}
 
-  console.log(`📧 Inviting user ${email} with role: ${role}, redirect: ${redirectTo}`)
-  let userId: string | null = null
-  let actionLink: string | null = null
+// Admissions and resends must resolve an existing public profile by UUID.
+// A missing profile is never provisioned from this path.
+export async function prepareInvitation(params: Invitation) {
+  const { role, institutionId, organizationId } = params
+  const db = createSupabaseAdminClient()
+  const email = params.email.trim().toLowerCase()
+  const { data: institution } = await db.from("institutions").select("id,name")
+    .eq("id", institutionId).eq("organization_id", organizationId).maybeSingle()
+  if (!institution) throw new InvitationConflict()
+  const existing = await findInvitationProfile(params)
+  if (!existing || !params.resend) throw new InvitationConflict()
+  if (params.restoreStudentId && existing?.id !== params.restoreStudentId) throw new InvitationConflict()
 
-  // Fetch institution name if available for email branding
-  let institutionName: string | undefined
-  if (institutionId) {
-    try {
-      const { data: inst } = await supabase
-        .from("institutions")
-        .select("name")
-        .eq("id", institutionId)
-        .maybeSingle()
-      if (inst?.name) institutionName = inst.name
-    } catch {
-      // Ignore
+  const origin = params.origin ?? await getRequestAppOrigin()
+  const lookup = await db.auth.admin.getUserById(existing.id)
+  if (lookup.error) {
+    // Admissions allocates the public profile and enrolment before the
+    // explicit portal invitation. Create Auth with that same UUID only.
+    if (lookup.error.status !== 404 || params.restoreStudentId !== existing.id || role !== "STUDENT") {
+      throw new InvitationConflict()
     }
+    const provisioned = await db.auth.admin.createUser({ id: existing.id, email, email_confirm: false })
+    if (provisioned.error || provisioned.data.user?.id !== existing.id) throw new InvitationConflict()
+  } else if (lookup.data.user?.email?.toLowerCase() !== email) {
+    throw new InvitationConflict()
   }
-
-  // 1. Try generateLink with type: "invite"
-  const { data: linkData, error: linkError } = await supabase.auth.admin.generateLink({
-    type: "invite",
-    email,
-    options: { redirectTo },
+  const redirect = new URL("/auth/callback", origin)
+  if (params.restoreStudentId && params.portalSetupCode) {
+    redirect.searchParams.set("portal_setup", params.portalSetupCode)
+  }
+  const redirectTo = redirect.toString()
+  const { data, error } = await db.auth.admin.generateLink({
+    type: "recovery", email, options: { redirectTo },
   })
+  if (error || !data.user?.id || !data.properties?.action_link) throw new InvitationConflict()
+  const userId = data.user.id
+  if (userId !== existing.id) throw new InvitationConflict()
+  return delivery(userId, email, role, institution.name, data.properties.action_link)
+}
 
-  if (!linkError && linkData?.user?.id) {
-    userId = linkData.user.id
-    actionLink = linkData.properties?.action_link || null
-    console.log(`✅ User link generated via invite: ${userId}`)
-  } else {
-    console.log(`ℹ️ generateLink(invite) returned: ${linkError?.message}. Attempting recovery/re-invite for existing user...`)
+function delivery(userId: string, email: string, role: string, institutionName: string, actionLink: string) {
+  return {
+    userId,
+    async deliver() {
+      const result = await sendInviteEmail({ to: email, role, institutionName, actionLink })
+      if (!result.success) throw new Error("Account saved. Email delivery failed. Use Resend invite to try again.")
+    },
+  }
+}
 
-    // Fallback 1: If user already exists in auth (e.g. email_exists), generate a recovery link so they can set password
-    const { data: recData, error: recError } = await supabase.auth.admin.generateLink({
-      type: "recovery",
-      email,
-      options: { redirectTo },
+type Campus = { actorId: string; organizationId: string; institutionId: string; origin: string }
+type Contact = { name: string; email: string; phone: string | null }
+type NewMember = Contact & {
+  role: string
+  source: "import" | "create" | "invite" | "guardian"
+  placement?: Record<string, unknown> | null
+  faculty?: { department: string | null; employee: string; builder: boolean } | null
+  guardian?: Contact & { existing_id: string | null; relationship: string } | null
+  child?: string | null
+  relationship?: string | null
+  existing_id?: string | null
+}
+
+// A request can stop after either Auth call. Repeating it resolves only the
+// untouched Auth subjects marked by the original, exact campus reservation.
+export async function provisionCampusMember(ctx: Campus, details: NewMember) {
+  const db = createSupabaseAdminClient()
+  const args = {
+    p_actor: ctx.actorId, p_organization: ctx.organizationId,
+    p_institution: ctx.institutionId, p_details: details,
+  }
+  async function apply(complete?: { id: string; guardian_id: string | null }) {
+    const { data, error } = await db.rpc("provision_campus_identity", {
+      ...args, ...(complete && { p_complete: complete }),
     })
+    if (error?.code === "23505" || error?.code === "42501" || error?.code === "23503") throw new InvitationConflict()
+    if (error || !data) throw new Error("Unable to complete this invitation. Retry with the same details.")
+    return data
+  }
+  const reserved = await apply()
+  if (details.existing_id) {
+    if (reserved.id !== details.existing_id) throw new InvitationConflict()
+    return { id: details.existing_id, linked: Boolean(reserved.linked), deliveries: [] }
+  }
 
-    if (!recError && recData?.user?.id) {
-      userId = recData.user.id
-      actionLink = recData.properties?.action_link || null
-      console.log(`✅ Recovery link generated for existing auth user: ${userId}`)
-    } else {
-      // Fallback 2: createUser directly with confirmed email
-      const { data: createData, error: createError } = await supabase.auth.admin.createUser({
-        email,
-        email_confirm: true,
-        password: Math.random().toString(36).slice(-12) + "A1!",
-      })
-
-      if (!createError && createData?.user?.id) {
-        userId = createData.user.id
-        console.log(`✅ User created via createUser: ${userId}`)
-
-        const { data: postCreateRec } = await supabase.auth.admin.generateLink({
-          type: "recovery",
-          email,
-          options: { redirectTo },
-        })
-        actionLink = postCreateRec?.properties?.action_link || null
-      } else {
-        // Fallback 3: check if user already exists in users table
-        const { data: existingUser } = await supabase
-          .from("users")
-          .select("id")
-          .eq("email", email)
-          .maybeSingle()
-
-        if (existingUser?.id) {
-          userId = existingUser.id
-          console.log(`✅ Existing user found in users table: ${userId}`)
-          const { data: fallbackRec } = await supabase.auth.admin.generateLink({
-            type: "recovery",
-            email,
-            options: { redirectTo },
-          })
-          actionLink = fallbackRec?.properties?.action_link || null
-        } else {
-          console.error("🔴 Failed all user invite/creation methods:", { linkError, recError, createError })
-          throw new Error(linkError?.message || recError?.message || createError?.message || "Failed to invite user")
-        }
-      }
+  async function prepare(email: string, role: string, binding: string, prior: string | null) {
+    if (!binding) throw new InvitationConflict()
+    const redirectTo = new URL("/auth/callback", ctx.origin).toString()
+    const { data, error } = await db.auth.admin.generateLink(prior
+      ? { type: "recovery", email, options: { redirectTo } }
+      : { type: "invite", email, options: { redirectTo, data: { campus_reservation: binding } } })
+    if (error || !data?.user?.id || !data.properties?.action_link) {
+      throw new Error("The invitation could not be confirmed. Retry with the same details.")
     }
+    if (data.user.email?.toLowerCase() !== email || (prior && data.user.id !== prior)) throw new InvitationConflict()
+    return delivery(data.user.id, email, role, reserved.campus, data.properties.action_link)
   }
-
-  if (!userId) {
-    throw new Error("Failed to invite user")
+  const target = await prepare(details.email, details.role, reserved.binding, reserved.id)
+  const deliveries = [target]
+  let guardianId = details.guardian?.existing_id ?? null
+  if (details.guardian && !guardianId) {
+    const guardian = await prepare(details.guardian.email, "PARENT", reserved.guardian_binding, reserved.guardian_id)
+    guardianId = guardian.userId
+    deliveries.push(guardian)
   }
+  // Do not expose any delivery closure until all application writes commit.
+  const result = await apply({ id: target.userId, guardian_id: guardianId })
+  if (result.id !== target.userId) throw new InvitationConflict()
+  return { id: target.userId, linked: Boolean(result.linked), deliveries }
+}
 
-  console.log(`✅ User invited/created, upserting to users table with id: ${userId}, role: ${role}`)
-  const { error: upsertError } = await supabase.from("users").upsert({
-    id: userId,
-    email,
-    role,
-    institution_id: institutionId,
-    organization_id: organizationId,
-    name: name || email.split("@")[0], // Use custom name or email prefix
-  }, { onConflict: "id" })
-
-  if (upsertError) {
-    console.error("🔴 Upsert error in users table:", upsertError)
-    throw new Error(upsertError.message)
-  }
-
-  // If role is STUDENT, also create a record in the students table
-  if (role === "STUDENT" || role === "student") {
-    console.log(`📚 Creating student record for user ${userId}`)
-    const { error: studentError } = await supabase.from("students").upsert({
-      id: userId,
-      institution_id: institutionId,
-      program_id: null,
-      section_id: null,
-      semester: null,
-      registration_number: null,
-      admission_year: null,
-    }, { onConflict: "id" })
-
-    if (studentError) {
-      console.error("⚠️  Warning: Student record creation failed:", studentError)
-    } else {
-      console.log(`✅ Student record created`)
-    }
-  }
-
-  // Send invitation email via Resend
-  if (actionLink) {
-    try {
-      const emailResult = await sendInviteEmail({
-        to: email,
-        role,
-        institutionName,
-        actionLink,
-      })
-      if (!emailResult.success) {
-        console.warn(`⚠️ Failed to deliver invite email via Resend to ${email}:`, emailResult.error)
-      }
-    } catch (e) {
-      console.error(`⚠️ Exception dispatching invite email to ${email}:`, e)
-    }
-  } else {
-    // If no actionLink, fallback to Supabase built-in invite
-    try {
-      await supabase.auth.admin.inviteUserByEmail(email, { redirectTo })
-    } catch (e) {
-      console.warn("⚠️ Fallback inviteUserByEmail failed:", e)
-    }
-  }
-
-  return { success: true, message: "Invitation sent successfully", userId, actionLink }
+export async function inviteUser(params: Invitation & Campus) {
+  const email = params.email.trim().toLowerCase()
+  const existing = await findInvitationProfile(params)
+  const invitation = existing
+    ? await prepareInvitation({ ...params, email })
+    : (await provisionCampusMember(params, {
+      source: "invite", role: params.role, email, name: email.split("@")[0], phone: null,
+    })).deliveries[0]
+  await invitation.deliver()
+  return { success: true, message: "Invitation sent successfully", userId: invitation.userId }
 }

@@ -3,11 +3,9 @@
 import { relationOne } from "@/lib/academic-content-types"
 import type { CourseProject, RosterStudent, GeneratedTeam } from "@/lib/academic-content-types"
 import type { getStudentProjectGroupsAction } from "@/app/actions/project-groups"
-﻿
-
 import { useState } from "react"
-import { useRouter } from "next/navigation"
-import { Users, Sparkles, Layers, Sliders, Star, FolderOpen } from "lucide-react"
+import { useTeamRequest } from "@/lib/team-request"
+import { Users, Sparkles, Layers, Sliders, FolderOpen } from "lucide-react"
 import { ROLES } from "@/constants/roles"
 import { createProjectWithGroupsAction, getSubjectStudentsAction } from "@/app/actions/project-groups"
 
@@ -18,18 +16,7 @@ interface StudentGroupsProps {
   studentGroups: Awaited<ReturnType<typeof getStudentProjectGroupsAction>>
 }
 
-const POPULAR_ROLES = [
-  "Frontend Developer",
-  "Backend Developer",
-  "Fullstack Engineer",
-  "UI/UX Designer",
-  "Product Manager",
-  "QA Specialist",
-  "DevOps Engineer",
-  "Data Scientist",
-  "Embedded Engineer",
-  "Hardware Specialist",
-]
+const classKey = (s: {id: string; section_id: string}) => s.id + "/" + s.section_id
 
 export default function ProjectGroupsClient({
   profile,
@@ -37,10 +24,11 @@ export default function ProjectGroupsClient({
   subjects,
   studentGroups,
 }: StudentGroupsProps) {
-  const router = useRouter()
+  const request = useTeamRequest()
+  const [notice,setNotice] = useState("")
 
   const [activeTab, setActiveTab] = useState<"projects" | "allocate">("projects")
-  const [projects] = useState(initialProjects)
+  const [projects,setProjects] = useState(initialProjects)
   const [selectedSubjectId, setSelectedSubjectId] = useState("")
   const [teamName, setTeamName] = useState("")
   const [projectName, setProjectName] = useState("")
@@ -56,27 +44,25 @@ export default function ProjectGroupsClient({
 
   async function handleSubjectChange(subId: string) {
     setSelectedSubjectId(subId)
-    if (!subId) {
-      setRoster([])
-      setSelectedStudentIds([])
-      return
-    }
+    setGeneratedTeams([])
+    setOverallFeedback("")
+    setSelectedStudentIds([])
+    setRoster([])
+    setNotice("")
+    const choice = subjects.find(entry => classKey(entry) === subId)
+    if (!choice) return
 
     setLoadingRoster(true)
-    const list = await getSubjectStudentsAction(subId)
-    const enriched = list.map((student, index) => ({
-      ...student,
-      role: POPULAR_ROLES[index % POPULAR_ROLES.length],
-      skill: (index % 3) + 3,
-      gender: index % 2 === 0 ? "Male" : "Female",
-    }))
-
-    setRoster(enriched)
-    setSelectedStudentIds(enriched.map((student) => student.id))
+    const list = await getSubjectStudentsAction(choice.id, choice.section_id).catch(() => null)
+    if (!list) setNotice("Could not load this class. Reselect it to retry.")
+    setRoster(list ?? [])
+    setSelectedStudentIds((list ?? []).map(student => student.id))
     setLoadingRoster(false)
   }
 
   function toggleStudentSelection(studentId: string) {
+    setGeneratedTeams([])
+    setOverallFeedback("")
     setSelectedStudentIds((prev) =>
       prev.includes(studentId)
         ? prev.filter((id) => id !== studentId)
@@ -88,12 +74,16 @@ export default function ProjectGroupsClient({
     const selectedStudents = roster.filter((student) => selectedStudentIds.includes(student.id))
 
     if (selectedStudents.length === 0) {
-      alert("Please select at least one student from the section.")
+      setNotice("Please select at least one student from the section.")
       return
     }
 
-    const safeTeamSize = Math.max(2, Number(teamSize) || 2)
-    const shuffled = [...selectedStudents].sort(() => Math.random() - 0.5)
+    const safeTeamSize = Math.min(12, Math.max(2, Math.trunc(teamSize)))
+    const shuffled = [...selectedStudents]
+    for (let i=shuffled.length-1; i>0; i--) {
+      const slot = Math.floor(Math.random() * (i+1))
+      ;[shuffled[i], shuffled[slot]] = [shuffled[slot], shuffled[i]]
+    }
     const teamCount = Math.max(1, Math.ceil(shuffled.length / safeTeamSize))
     const groups: string[][] = Array.from({ length: teamCount }, () => [])
 
@@ -108,40 +98,33 @@ export default function ProjectGroupsClient({
       description: projectName.trim() || "Project work",
       motto: teacherNotes.trim() || "Work together and deliver a strong outcome.",
       memberIds: members,
-      synergyScore: 82 + (idx % 4) * 5,
     }))
 
+    setNotice("")
     setGeneratedTeams(teams)
     setOverallFeedback(`Random team generation completed for ${selectedStudents.length} students in groups of ${safeTeamSize}.`)
   }
 
   async function handlePublish() {
-    if (!projectName.trim()) {
-      alert("Please enter the project or work title.")
+    const choice = subjects.find(item => classKey(item) === selectedSubjectId)
+    if (saving || !choice || !projectName.trim() || generatedTeams.length === 0) {
+      setNotice("Choose a class, enter a project title and preview the teams before publishing.")
       return
     }
-
-    if (generatedTeams.length === 0) {
-      alert("Generate or create a team before publishing.")
-      return
+    const body = {
+      title: projectName.trim(), description: teacherNotes.trim(),
+      subject_id: choice.id, section_id: choice.section_id, groups: generatedTeams,
     }
-
     setSaving(true)
-    const selectedSub = subjects.find((subject) => subject.section_id === selectedSubjectId)
-    const subjectId = selectedSub?.id || ""
-    const projectDescription = teacherNotes.trim() || "Faculty instructions for this team allocation."
-
-    const result = await createProjectWithGroupsAction({
-      title: projectName.trim(),
-      description: projectDescription,
-      subject_id: subjectId,
-      faculty_id: profile.id,
-      groups: generatedTeams,
-    })
-
-    if (result.success) {
-      alert("Project team allocation published successfully!")
-      router.refresh()
+    try {
+      const result = await createProjectWithGroupsAction({...body,request: request.forBody(body)})
+      if (!result.success) {
+        setNotice(result.error)
+        return
+      }
+      request.complete()
+      setProjects(previous => [result.project,...previous.filter(row => row.id !== result.project.id)])
+      setNotice("Project teams published.")
       setProjectName("")
       setTeacherNotes("")
       setTeamName("")
@@ -151,24 +134,27 @@ export default function ProjectGroupsClient({
       setSelectedSubjectId("")
       setRoster([])
       setActiveTab("projects")
-      window.location.reload()
-    } else {
-      alert(`Failed to save: ${result.error}`)
+    } catch {
+      setNotice("Could not confirm publication. Retry without changing the allocation.")
+    } finally {
+      setSaving(false)
     }
-
-    setSaving(false)
   }
 
   return (
-    <div className="min-h-screen bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.04),_transparent_25%),radial-gradient(circle_at_bottom,_rgba(16,185,129,0.03),_transparent_20%)] p-6 lg:p-8">
+    <div className="min-h-screen min-w-0 [overflow-wrap:anywhere] bg-[radial-gradient(circle_at_top,_rgba(99,102,241,0.04),_transparent_25%),radial-gradient(circle_at_bottom,_rgba(16,185,129,0.03),_transparent_20%)] p-2 sm:p-6 lg:p-8">
       <div className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
           <h1 className="text-3xl font-black tracking-tight text-slate-900">Project Team Allocation</h1>
-          <p className="mt-2 text-sm text-slate-500">Create teams, assign students from a selected section, and publish project work details.</p>
+          <p className="mt-2 text-sm text-slate-500">{profile.role === ROLES.STUDENT
+            ? "Find your assigned projects and current teammates."
+            : subjects.length ? "Review your roster and publish project teams for an assigned class."
+            : "Review the projects available to you."}</p>
         </div>
       </div>
 
-      <div className="mb-8 flex border-b border-slate-200">
+      <p role="status" className="mb-3 text-sm font-semibold text-indigo-800">{notice}</p>
+      <div className="mb-8 flex flex-wrap border-b border-slate-200">
         <button
           onClick={() => setActiveTab("projects")}
           className={`flex items-center gap-2 border-b-2 px-6 py-3.5 text-sm font-semibold transition ${
@@ -181,7 +167,7 @@ export default function ProjectGroupsClient({
           {profile.role === ROLES.STUDENT ? "My Allocated Projects" : "Published Projects"}
         </button>
 
-        {profile.role === ROLES.FACULTY && (
+        {subjects.length > 0 && (
           <button
             onClick={() => setActiveTab("allocate")}
             className={`flex items-center gap-2 border-b-2 px-6 py-3.5 text-sm font-semibold transition ${
@@ -208,8 +194,8 @@ export default function ProjectGroupsClient({
             ) : (
               <div className="grid gap-6 md:grid-cols-2">
                 {studentGroups.map((sg, idx: number) => (
-                  <div key={idx} className="rounded-3xl border border-white/60 bg-white/90 p-6 shadow-sm backdrop-blur-xl">
-                    <div className="mb-4 flex items-center justify-between">
+                  <div key={idx} className="rounded-3xl border border-white/60 bg-white/90 p-4 sm:p-6 shadow-sm backdrop-blur-xl">
+                    <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                       <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-semibold uppercase tracking-wider text-indigo-600">
                         {sg.group?.group_name}
                       </span>
@@ -223,7 +209,7 @@ export default function ProjectGroupsClient({
                         {sg.members.map((member, mIdx: number) => (
                           <div key={mIdx} className="flex items-center justify-between rounded-xl bg-slate-50 px-3 py-2 text-sm">
                             <span className="font-semibold text-slate-700">{relationOne(member.users)?.name}</span>
-                            <span className="text-xs text-slate-400">{relationOne(member.users)?.email}</span>
+
                           </div>
                         ))}
                       </div>
@@ -237,13 +223,13 @@ export default function ProjectGroupsClient({
               <div className="rounded-3xl border border-dashed border-slate-200 bg-white p-12 text-center">
                 <FolderOpen className="mx-auto h-12 w-12 text-slate-300" />
                 <h3 className="mt-4 text-base font-semibold text-slate-900">No projects created yet</h3>
-                <p className="mt-2 text-sm text-slate-500">Use the Team Creation Workspace to form student teams and publish project work.</p>
+                <p className="mt-2 text-sm text-slate-500">{subjects.length ? "Use the Team Creation Workspace to form student teams and publish project work." : "There are no projects to show for your access."}</p>
               </div>
             ) : (
               <div className="space-y-4">
                 {projects.map((proj) => (
                   <div key={proj.id} className="rounded-3xl border border-slate-200/60 bg-white p-6 shadow-sm">
-                    <div className="flex items-start justify-between">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
                       <div>
                         <h3 className="text-lg font-bold text-slate-900">{proj.title}</h3>
                         <p className="mt-1 text-sm text-slate-500">{proj.description}</p>
@@ -267,7 +253,6 @@ export default function ProjectGroupsClient({
                                 {group.group_members?.map((member, mIdx: number) => (
                                   <div key={mIdx} className="flex flex-col rounded-xl bg-white p-2 text-xs border border-slate-100">
                                     <span className="font-semibold text-slate-700">{relationOne(member.users)?.name}</span>
-                                    <span className="text-slate-400 mt-0.5">{relationOne(member.users)?.email}</span>
                                   </div>
                                 ))}
                               </div>
@@ -285,9 +270,9 @@ export default function ProjectGroupsClient({
       )}
 
       {activeTab === "allocate" && (
-        <div className="grid gap-8 lg:grid-cols-12">
-          <div className="space-y-6 lg:col-span-4">
-            <div className="rounded-3xl border border-white/60 bg-white/90 p-6 shadow-sm backdrop-blur-xl">
+        <fieldset disabled={saving} className="grid min-w-0 grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="min-w-0 space-y-6 lg:col-span-4">
+            <div className="rounded-3xl border border-white/60 bg-white/90 p-4 sm:p-6 shadow-sm backdrop-blur-xl">
               <h2 className="text-xl font-bold text-slate-900 mb-6 flex items-center gap-2">
                 <Sliders size={18} className="text-indigo-600" />
                 Team Setup
@@ -299,13 +284,15 @@ export default function ProjectGroupsClient({
                     Subject & Section
                   </label>
                   <select
+                    aria-label="Subject and section"
+                    disabled={loadingRoster}
                     value={selectedSubjectId}
                     onChange={(e) => handleSubjectChange(e.target.value)}
                     className="w-full rounded-2xl border border-slate-200 p-3 text-sm focus:border-indigo-500 focus:outline-none"
                   >
                     <option value="">Select subject...</option>
                     {subjects.map((sub, idx: number) => (
-                      <option key={idx} value={sub.section_id}>
+                      <option key={idx} value={classKey(sub)}>
                         {sub.name} ({sub.code}) - Sec {sub.section_name}
                       </option>
                     ))}
@@ -318,8 +305,10 @@ export default function ProjectGroupsClient({
                   </label>
                   <input
                     type="text"
+                    aria-label="Team name"
+                    maxLength={100}
                     value={teamName}
-                    onChange={(e) => setTeamName(e.target.value)}
+                    onChange={(e) => {setTeamName(e.target.value); setGeneratedTeams([])}}
                     placeholder="e.g. Alpha Team"
                     className="w-full rounded-2xl border border-slate-200 p-3 text-sm focus:border-indigo-500 focus:outline-none"
                   />
@@ -331,6 +320,8 @@ export default function ProjectGroupsClient({
                   </label>
                   <input
                     type="text"
+                    aria-label="Project title"
+                    maxLength={180}
                     value={projectName}
                     onChange={(e) => setProjectName(e.target.value)}
                     placeholder="Enter the project title..."
@@ -346,8 +337,12 @@ export default function ProjectGroupsClient({
                     type="number"
                     min={2}
                     max={12}
+                    aria-label="Team size"
                     value={teamSize}
-                    onChange={(e) => setTeamSize(Math.max(2, Number(e.target.value) || 2))}
+                    onChange={(e) => {
+                      setTeamSize(Math.max(2,Math.min(12,Math.trunc(Number(e.target.value)) || 2)))
+                      setGeneratedTeams([])
+                    }}
                     className="w-full rounded-2xl border border-slate-200 p-3 text-sm focus:border-indigo-500 focus:outline-none"
                   />
                 </div>
@@ -358,6 +353,8 @@ export default function ProjectGroupsClient({
                   </label>
                   <textarea
                     rows={4}
+                    aria-label="Teacher instructions"
+                    maxLength={6000}
                     value={teacherNotes}
                     onChange={(e) => setTeacherNotes(e.target.value)}
                     placeholder="Add task details, priorities, or expectations..."
@@ -389,9 +386,9 @@ export default function ProjectGroupsClient({
             </div>
           </div>
 
-          <div className="space-y-6 lg:col-span-8">
-            <div className="rounded-3xl border border-white/60 bg-white/90 p-6 shadow-sm backdrop-blur-xl">
-              <div className="mb-4 flex items-center justify-between">
+          <div className="min-w-0 space-y-6 lg:col-span-8">
+            <div className="rounded-3xl border border-white/60 bg-white/90 p-4 sm:p-6 shadow-sm backdrop-blur-xl">
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
                   <Users size={18} className="text-indigo-600" />
                   Select Students for the Team
@@ -409,7 +406,7 @@ export default function ProjectGroupsClient({
                 </div>
               ) : (
                 <div className="max-h-[420px] overflow-y-auto rounded-2xl border border-slate-100">
-                  <div className="grid gap-3 p-3 sm:grid-cols-2 xl:grid-cols-3">
+                  <div className="grid grid-cols-1 gap-3 p-2 sm:p-3 sm:grid-cols-2 xl:grid-cols-3">
                     {roster.map((student) => {
                       const isSelected = selectedStudentIds.includes(student.id)
 
@@ -429,14 +426,9 @@ export default function ProjectGroupsClient({
                             className="mt-1 h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                           />
                           <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-2">
-                              <p className="truncate font-semibold text-slate-800">{student.name}</p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <p className="min-w-0 font-semibold text-slate-800">{student.name}</p>
                               {isSelected && <span className="rounded-full bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">Selected</span>}
-                            </div>
-                            <p className="mt-1 text-xs text-slate-500">{student.email || "No email provided"}</p>
-                            <div className="mt-2 flex items-center justify-between text-[10px] uppercase tracking-wide text-slate-400">
-                              <span>{student.role || "Unassigned role"}</span>
-                              <span>{student.skill || 3}★</span>
                             </div>
                           </div>
                         </label>
@@ -448,8 +440,8 @@ export default function ProjectGroupsClient({
             </div>
 
             {generatedTeams.length > 0 && (
-              <div className="rounded-3xl border border-white/60 bg-white/90 p-6 shadow-sm backdrop-blur-xl space-y-6">
-                <div className="flex items-center justify-between border-b border-slate-100 pb-4">
+              <div className="rounded-3xl border border-white/60 bg-white/90 p-4 sm:p-6 shadow-sm backdrop-blur-xl space-y-6">
+                <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
                   <div>
                     <h2 className="text-xl font-bold text-slate-900 flex items-center gap-2">
                       <Layers size={18} className="text-indigo-600" />
@@ -466,26 +458,20 @@ export default function ProjectGroupsClient({
                   </button>
                 </div>
 
-                <div className="grid gap-4 sm:grid-cols-2">
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                   {generatedTeams.map((team, idx) => (
                     <div key={idx} className="rounded-2xl border border-slate-200 bg-slate-50/50 p-4">
                       <div className="flex items-center justify-between mb-2">
                         <span className="text-sm font-black text-slate-800">{team.name}</span>
-                        {team.synergyScore && (
-                          <span className="flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-600">
-                            <Star size={10} className="fill-emerald-600" />
-                            {team.synergyScore}% Synergy
-                          </span>
-                        )}
                       </div>
-                      <p className="text-xs text-slate-500 italic mb-3">{team.description}</p>
+                      <p className="text-xs text-slate-500 italic mb-3">{projectName}</p>
 
                       <div className="space-y-1.5 mt-4">
                         {team.memberIds.map((memId: string) => {
                           const student = roster.find((entry) => entry.id === memId)
                           if (!student) return null
                           return (
-                            <div key={memId} className="flex items-center justify-between rounded-xl bg-white p-2 border border-slate-100 text-xs">
+                            <div key={memId} className="flex flex-wrap items-center justify-between gap-1 rounded-xl bg-white p-2 border border-slate-100 text-xs">
                               <span className="font-semibold text-slate-700">{student.name}</span>
                               <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[10px] text-slate-500">
                                 {student.role || "Student"}
@@ -500,7 +486,7 @@ export default function ProjectGroupsClient({
               </div>
             )}
           </div>
-        </div>
+        </fieldset>
       )}
     </div>
   )

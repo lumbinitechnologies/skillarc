@@ -25,6 +25,7 @@ export function createAssistantTools(
   writer?: UIMessageStreamWriter<AssistantUIMessage>,
   observer?: ToolObserver,
   dataClientFactory: (principal: AssistantPrincipal) => Promise<SupabaseClient> = createAssistantDataClient,
+  sessionFactory: () => Promise<SupabaseClient> = async () => (await import("@/lib/supabase-server")).createSupabaseServerClient(),
 ) {
   const scopeCache = new Map<AssistantReadScope, Promise<AssistantReadResult>>()
   const emittedScopes = new Set<AssistantReadScope>()
@@ -38,7 +39,10 @@ export function createAssistantTools(
       if (!read) {
         read = (async () => {
           const supabase = await dataClientFactory(principal)
-          return readAuthorizedDashboard(supabase, principal, scope)
+          // Teams and placements need the current signed-in account and its
+          // live policies, separate from the client used to store messages.
+          const session = await sessionFactory()
+          return readAuthorizedDashboard(supabase, principal, scope, session)
         })()
         scopeCache.set(scope, read)
       }
@@ -81,10 +85,9 @@ export function createAssistantTools(
       inputSchema: z.object({ query: z.string().trim().min(3).max(240).describe("Terms to search for in permitted academic documents") }),
       execute: async ({ query }) => {
         observer?.("search_permitted_documents")
-        const supabase = await dataClientFactory(principal)
-        // The search RPC is intentionally service-role-only. Relationship
-        // discovery still uses the request client, while the RPC applies the
-        // final tenant/audience predicates in Postgres.
+        const supabase = await sessionFactory()
+        // The service-role RPC revalidates the live actor and applies the
+        // exact tenant and course audience before ranking.
         const searchClient = knowledgeSearchEnabled() ? createSupabaseAdminClient() : supabase
         const result = await searchPermittedDocuments(supabase, principal, query, searchClient)
         for (const source of result.sources) writeData(writer, { type: "data-sources", data: [source] })

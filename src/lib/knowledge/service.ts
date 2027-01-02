@@ -166,12 +166,12 @@ export async function getKnowledgeDocumentStatus(
 ) {
   const { data: document } = await admin
     .from("knowledge_documents")
-    .select("id, title, status, failure_reason, document_version, created_at, updated_at, owner_id, organization_id, institution_id")
+    .select("id, title, status, failure_reason, document_version, created_at, updated_at, owner_id, organization_id, institution_id, visibility")
     .eq("id", documentId)
     .eq("organization_id", organizationId)
     .eq("institution_id", institutionId)
     .maybeSingle()
-  if (!document || (!canManage && document.owner_id !== userId)) return null
+  if (!document || (document.owner_id !== userId && (!canManage || document.visibility === "private"))) return null
 
   const { data: job } = await admin
     .from("knowledge_ingestion_jobs")

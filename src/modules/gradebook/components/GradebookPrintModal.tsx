@@ -4,8 +4,9 @@ import { useCurrentTime } from "@/hooks/use-current-time"
 
 
 import React, { useState, useMemo } from "react"
-import { Printer, X, FileText, CheckSquare, Award, BarChart3, ChevronRight, ChevronLeft, SlidersHorizontal, Check } from "lucide-react"
+import { Printer, X, FileText, CheckSquare, ChevronRight, ChevronLeft, SlidersHorizontal, Check } from "lucide-react"
 import { Button } from "@/components/ui/button"
+import { publishedProgress } from "@/lib/gradebook"
 import { printIsolatedElement } from "@/lib/print-document"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
@@ -54,7 +55,7 @@ export default function GradebookPrintModal({
   subjectCode,
   sectionName,
   facultyName = "Course Instructor",
-  academicTerm = "Academic Session 2026",
+  academicTerm = "Term unspecified",
   gradeWeightMode = "percentage",
   assignmentColumns = EMPTY_DEFAULT_OPTIONS,
   customColumns = EMPTY_DEFAULT_OPTIONS,
@@ -113,42 +114,26 @@ export default function GradebookPrintModal({
     selectedColumnIds.includes(c.id)
   )
 
-  // Compute student totals
-  const studentTotals = students.map((student) => {
-    const assignmentSum = assignmentColumns.reduce((sum, col) => {
-      const grade = assignmentGrades[student.id]?.[col.id]
-      if (grade == null || !Number.isFinite(Number(grade)) || col.max_score <= 0) return sum
-      return sum + (Number(grade) / col.max_score) * col.weight
-    }, 0)
-
-    const customSum = customColumns.reduce((sum, col) => {
-      const value = Number(customGrades[student.id]?.[col.id])
-      if (!Number.isFinite(value)) return sum
-      if (gradeWeightMode === "marks") {
-        return sum + Math.min(value, col.weight)
-      }
-      return sum + (value * col.weight) / 100
-    }, 0)
-
-    const total = Number((assignmentSum + customSum).toFixed(1))
-    return {
-      studentId: student.id,
-      total,
-      letter: getLetterGrade(total),
-    }
+  const studentTotals = students.flatMap((student) => {
+    const progress = publishedProgress(visibleColumns.map(col=>({
+      ...col,score:col.type === "Assignment"
+        ? assignmentGrades[student.id]?.[col.id]
+        : customGrades[student.id]?.[col.id],
+    })))
+    const total = progress.percentage
+    if (total == null) return []
+    return [{studentId:student.id, total, points:progress.points, possible:progress.possible, letter:getLetterGrade(total)}]
   })
 
   const totalsMap = new Map(studentTotals.map((t) => [t.studentId, t]))
 
   // Class analytics
-  const scores = studentTotals.map((t) => t.total).filter((t) => t > 0)
+  const scores = studentTotals.map((t) => t.total)
   const averageScore = scores.length
     ? Number((scores.reduce((a, b) => a + b, 0) / scores.length).toFixed(1))
     : 0
   const highestScore = scores.length ? Math.max(...scores) : 0
   const lowestScore = scores.length ? Math.min(...scores) : 0
-  const passingCount = studentTotals.filter((t) => t.total >= 50).length
-  const passRate = students.length ? Math.round((passingCount / students.length) * 100) : 0
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-2 sm:p-4 md:p-6 overflow-y-auto">
@@ -166,7 +151,7 @@ export default function GradebookPrintModal({
               </span>
             </div>
             <h2 className="text-base sm:text-lg font-extrabold text-slate-900 mt-1">
-              Official Marksheet & Evaluation Register
+              Course marks and evaluation register
             </h2>
           </div>
 
@@ -248,6 +233,7 @@ export default function GradebookPrintModal({
               <Printer size={15} className="mr-1.5" /> Print / Save PDF
             </Button>
             <button
+              aria-label="Close print preview"
               onClick={onClose}
               className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 flex items-center justify-center transition"
             >
@@ -263,15 +249,15 @@ export default function GradebookPrintModal({
             <div>
               <div className="flex items-center gap-2 mb-1">
                 <span className="w-6 h-6 rounded-lg bg-[#6C63FF] text-white flex items-center justify-center font-extrabold text-xs">S</span>
-                <span className="font-extrabold text-lg text-slate-900 tracking-tight font-['Plus_Jakarta_Sans']">SkillArc Academy</span>
+                <span className="font-extrabold text-lg text-slate-900 tracking-tight font-['Plus_Jakarta_Sans']">SkillArc</span>
               </div>
               <h1 className="text-xl font-bold text-slate-800">
-                {printMode === "BLANK" ? "COURSE EVALUATION ROSTER (BLANK ENTRY SHEET)" : "OFFICIAL COURSE GRADEBOOK & MARKSHEET"}
+                {printMode === "BLANK" ? "COURSE EVALUATION ROSTER (BLANK ENTRY SHEET)" : "PUBLISHED COURSE MARKS"}
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
                 {printMode === "BLANK"
                   ? "Instructor Offline Assessment, Viva & Marking Form"
-                  : "Certified Academic Performance & Final Assessment Record"}
+                  : "Progress across the selected published assessments"}
               </p>
             </div>
             <div className="text-right text-xs space-y-1">
@@ -279,7 +265,7 @@ export default function GradebookPrintModal({
                 Date: {currentTime ? new Date(currentTime).toLocaleDateString("en-IN", { year: "numeric", month: "short", day: "numeric" }) : "Date unavailable"}
               </div>
               <div className="text-slate-500 text-[10px] uppercase font-mono">
-                STATUS: {printMode === "BLANK" ? "BLANK FORM" : "FINALIZED MARKS"}
+                STATUS: {printMode === "BLANK" ? "BLANK FORM" : "PUBLISHED MARKS"}
               </div>
             </div>
           </div>
@@ -313,19 +299,19 @@ export default function GradebookPrintModal({
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Class Average</span>
-                <p className="text-base font-black text-indigo-600 font-['Space_Grotesk'] mt-0.5">{averageScore}%</p>
+                <p className="text-base font-black text-indigo-600 font-['Space_Grotesk'] mt-0.5">{scores.length ? averageScore+"%" : "—"}</p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Highest Score</span>
-                <p className="text-base font-black text-emerald-600 font-['Space_Grotesk'] mt-0.5">{highestScore}%</p>
+                <p className="text-base font-black text-emerald-600 font-['Space_Grotesk'] mt-0.5">{scores.length ? highestScore+"%" : "—"}</p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-3 text-center">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Lowest Score</span>
-                <p className="text-base font-black text-amber-600 font-['Space_Grotesk'] mt-0.5">{lowestScore}%</p>
+                <p className="text-base font-black text-amber-600 font-['Space_Grotesk'] mt-0.5">{scores.length ? lowestScore+"%" : "—"}</p>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-3 text-center col-span-2 sm:col-span-1">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Passing Rate</span>
-                <p className="text-base font-black text-violet-600 font-['Space_Grotesk'] mt-0.5">{passRate}%</p>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Students with results</span>
+                <p className="text-base font-black text-violet-600 font-['Space_Grotesk'] mt-0.5">{scores.length}</p>
               </div>
             </div>
           )}
@@ -373,10 +359,10 @@ export default function GradebookPrintModal({
 
                   {/* Calculated Totals */}
                   <th className="py-2.5 px-3 border-r border-slate-200 text-center font-extrabold text-slate-900 min-w-[90px] bg-slate-150/70">
-                    {printMode === "BLANK" ? "Total Score" : `Total (${gradeWeightMode === "marks" ? "Marks" : "%"})`}
+                    {printMode === "BLANK" ? "Total Score" : gradeWeightMode === "marks" ? "Points" : "Points (%)"}
                   </th>
                   <th className="py-2.5 px-2.5 text-center font-extrabold text-slate-900 min-w-[70px] bg-slate-150/70">
-                    {printMode === "BLANK" ? "Grade" : "Grade"}
+                    {printMode === "BLANK" ? "Grade" : "Est. band"}
                   </th>
                 </tr>
               </thead>
@@ -390,8 +376,9 @@ export default function GradebookPrintModal({
                 ) : (
                   students.map((student, idx) => {
                     const studentStat = totalsMap.get(student.id)
-                    const totalVal = studentStat ? studentStat.total : 0
-                    const letterGrade = studentStat ? studentStat.letter : getLetterGrade(0)
+                    const total = studentStat ? (gradeWeightMode === "marks"
+                      ? studentStat.points + "/" + studentStat.possible : studentStat.total + "%") : "—"
+                    const letterGrade = studentStat?.letter
 
                     return (
                       <tr key={student.id} className="hover:bg-slate-50/70">
@@ -420,12 +407,12 @@ export default function GradebookPrintModal({
 
                         {/* Total */}
                         <td className="py-2 px-3 border-r border-slate-200 text-center font-black font-['Space_Grotesk'] text-slate-900 bg-slate-50/50">
-                          {printMode === "BLANK" ? "" : `${totalVal}${gradeWeightMode === "percentage" ? "%" : ""}`}
+                          {printMode === "BLANK" ? "" : total}
                         </td>
 
                         {/* Letter Grade */}
                         <td className="py-2 px-2 text-center bg-slate-50/50">
-                          {printMode === "BLANK" ? (
+                          {printMode === "BLANK" || !letterGrade ? (
                             <div className="h-4"></div>
                           ) : (
                             <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-black border ${letterGrade.color}`}>
@@ -446,7 +433,7 @@ export default function GradebookPrintModal({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs pt-2">
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/50">
                 <span className="font-bold text-slate-700 block mb-2 text-[11px] uppercase tracking-wider">
-                  Grading Scale & Performance Brackets
+                  Estimated bands for published work
                 </span>
                 <div className="grid grid-cols-3 gap-2 text-[10px]">
                   <div className="flex items-center justify-between p-1.5 rounded bg-white border border-slate-200">
@@ -479,10 +466,10 @@ export default function GradebookPrintModal({
               <div className="border border-slate-200 rounded-xl p-3 bg-slate-50/50 flex flex-col justify-between">
                 <div>
                   <span className="font-bold text-slate-700 block mb-1 text-[11px] uppercase tracking-wider">
-                    Official Certification
+                    About these figures
                   </span>
                   <p className="text-[10px] text-slate-500 leading-relaxed">
-                    This document certifies the evaluation results for {subjectName} ({subjectCode}), Section {sectionName}. All assessment scores and weighted averages have been verified for compliance.
+                    {subjectName} ({subjectCode}) · Section {sectionName}. The summary uses earned and possible points from published results in the selected columns. Unpublished marks are excluded. Grade bands are estimates.
                   </p>
                 </div>
                 <div className="text-[10px] text-slate-400 flex items-center justify-between pt-2 border-t border-slate-200">
@@ -493,24 +480,7 @@ export default function GradebookPrintModal({
             </div>
           )}
 
-          {/* Academic Signature Authorization Block */}
-          <div className="grid grid-cols-3 gap-8 pt-6 text-center text-xs mt-4 border-t border-slate-200">
-            <div>
-              <div className="border-b border-slate-400 h-8 w-4/5 mx-auto mb-1.5"></div>
-              <span className="font-bold text-slate-700 block">{facultyName}</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Course Instructor</span>
-            </div>
-            <div>
-              <div className="border-b border-slate-400 h-8 w-4/5 mx-auto mb-1.5"></div>
-              <span className="font-bold text-slate-700 block">Department Head / HOD</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Academic Department</span>
-            </div>
-            <div>
-              <div className="border-b border-slate-400 h-8 w-4/5 mx-auto mb-1.5"></div>
-              <span className="font-bold text-slate-700 block">Office of Controller of Exams</span>
-              <span className="text-[10px] text-slate-400 uppercase tracking-wider">Official Stamp & Date</span>
-            </div>
-          </div>
+          <p className="text-xs font-semibold">Course instructor · {facultyName}</p>
         </div>
       </div>
     </div>

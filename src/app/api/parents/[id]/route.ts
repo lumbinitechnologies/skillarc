@@ -13,7 +13,7 @@ export async function PUT(
 
     const profile = await getCurrentUserContext()
     if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
+    if (!profile.is_active || profile.isImpersonating || !profile.institution_id || profile.role !== ROLES.INSTITUTION_ADMIN) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 })
     }
 
@@ -30,6 +30,7 @@ export async function PUT(
       .eq("id", id)
       .eq("role", ROLES.PARENT)
       .eq("institution_id", profile.institution_id)
+      .eq("organization_id", profile.organization_id ?? "")
       .select()
       .single()
 
@@ -42,55 +43,34 @@ export async function PUT(
   }
 }
 
-export async function DELETE(
-  request: NextRequest,
-  { params }: { params: Promise<{ id: string }> }
-) {
-  try {
-    const { id } = await params
-    const admin = createSupabaseAdminClient()
-
-    const profile = await getCurrentUserContext()
-    if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    if (profile.role !== ROLES.INSTITUTION_ADMIN) {
-      return NextResponse.json({ error: "Forbidden" }, { status: 403 })
-    }
-
-    // Verify this is actually a parent belonging to the admin's institution
-    const { data: parentUser } = await admin
-      .from("users")
-      .select("id, role, institution_id")
-      .eq("id", id)
-      .eq("role", ROLES.PARENT)
-      .eq("institution_id", profile.institution_id)
-      .maybeSingle()
-
-    if (!parentUser) {
-      return NextResponse.json({ error: "Parent not found" }, { status: 404 })
-    }
-
-    // 1. Delete all parent-student relation rows
-    await admin
-      .from("parent_student_relations")
-      .delete()
-      .eq("parent_id", id)
-
-    // 2. Delete the public.users profile row
-    await admin
-      .from("users")
-      .delete()
-      .eq("id", id)
-
-    // 3. Delete the auth.users account (removes login access entirely)
-    const { error: authDeleteError } = await admin.auth.admin.deleteUser(id)
-    if (authDeleteError) {
-      // Log but don't fail — profile is already gone so they can't log in meaningfully
-      console.warn("Auth user delete warning:", authDeleteError.message)
-    }
-
-    return NextResponse.json({ success: true })
-  } catch (error) {
-    console.error("Parent delete error:", error)
-    return NextResponse.json({ error: "Internal server error" }, { status: 500 })
+async function changeAccess(request: NextRequest, id: string, suspend = false) {
+  const profile = await getCurrentUserContext()
+  if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!profile.is_active || profile.isImpersonating || !profile.institution_id ||
+      profile.role !== ROLES.INSTITUTION_ADMIN || request.headers.get("sec-fetch-site") === "cross-site") {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 })
   }
+
+  const body = await request.json().catch(() => null)
+  const active = suspend ? false : body?.active
+  if (typeof active !== "boolean" || !Number.isSafeInteger(body?.revision) || body.revision < 1)
+    return NextResponse.json({ error: "Reload the parent record and confirm the access change." }, { status: 400 })
+
+  const { data, error } = await createSupabaseAdminClient().rpc("set_parent_access", {
+    p_actor: profile.id, p_parent: id, p_revision: body.revision, p_active: active,
+  })
+  if (!error) return NextResponse.json(data)
+  if (error.code === "42501") return NextResponse.json({ error: "Forbidden" }, { status: 403 })
+  if (error.code === "P0002") return NextResponse.json({ error: "Parent not found" }, { status: 404 })
+  if (error.code === "23505") return NextResponse.json({ error: "Parent access changed. Reload and review it." }, { status: 409 })
+  if (error.code === "23514") return NextResponse.json({ error: "Parent identity needs review before access can be restored." }, { status: 409 })
+  return NextResponse.json({ error: "Unable to confirm parent access. Reload the record before retrying." }, { status: 503 })
+}
+
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return changeAccess(request, (await params).id)
+}
+
+export async function DELETE(request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
+  return changeAccess(request, (await params).id, true)
 }

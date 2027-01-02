@@ -43,6 +43,7 @@ export interface TimetableWeek {
 
 export interface Slot {
   id?: string
+  updated_at?: string | null
   day: string
   period: string
   faculty_id: string | null

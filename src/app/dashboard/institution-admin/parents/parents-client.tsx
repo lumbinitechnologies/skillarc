@@ -8,7 +8,7 @@ import { useToast } from "@/components/ui/use-toast"
 import { DeleteConfirmDialog } from "@/components/ui/delete-confirm-dialog"
 import { PageShell, PageHeader, SearchBar, FilterSelect, itemVariants } from "@/components/ui/page-shell"
 import { motion } from "framer-motion"
-import type { Parent } from "@/modules/parents"
+import { updateParentAccess, type Parent } from "@/modules/parents"
 
 type RegistryParent = Parent & { _departmentIds?: string[]; _programIds?: string[]; _sectionIds?: string[]; _childCount?: number }
 
@@ -27,8 +27,7 @@ export function ParentsClientPage({ initialParents, institutionId, departments, 
   const [progFilter, setProgFilter] = useState("")
   const [secFilter, setSecFilter] = useState("")
   const [isLoading, setIsLoading] = useState(false)
-  const [deleteId, setDeleteId] = useState<string | null>(null)
-  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [accessTarget, setAccessTarget] = useState<Parent | null>(null)
   const { toast } = useToast()
 
   const loadParents = useCallback(async () => {
@@ -49,25 +48,19 @@ export function ParentsClientPage({ initialParents, institutionId, departments, 
     }
   }, [institutionId, toast])
 
-  const triggerDelete = (id: string) => {
-    setDeleteId(id)
-    setDeleteOpen(true)
-  }
-
-  const confirmDelete = async () => {
-    if (!deleteId) return
+  const confirmAccess = async () => {
+    if (!accessTarget) return
+    const active = accessTarget.is_active !== true
     setIsLoading(true)
     try {
-      const response = await fetch(`/api/parents/${deleteId}`, { method: "DELETE" })
-      if (!response.ok) throw new Error("Failed to delete parent")
+      await updateParentAccess(accessTarget, active)
       await loadParents()
-      setDeleteOpen(false)
-      setDeleteId(null)
-      toast({ title: "Success", description: "Parent account removed successfully" })
+      setAccessTarget(null)
+      toast({ title: active ? "Parent access restored" : "Parent access suspended" })
     } catch (error) {
       toast({
-        title: "Error",
-        description: error instanceof Error ? error.message : "Failed to delete parent",
+        title: "Could not update parent access",
+        description: error instanceof Error ? error.message : "Reload the parent record and retry.",
         variant: "destructive",
       })
     } finally {
@@ -143,17 +136,21 @@ export function ParentsClientPage({ initialParents, institutionId, departments, 
         <ParentList
           parents={filtered}
           isLoading={isLoading}
-          onDelete={triggerDelete}
+          onChangeAccess={setAccessTarget}
           onRefresh={loadParents}
         />
       </motion.div>
 
       <DeleteConfirmDialog
-        open={deleteOpen}
-        onOpenChange={setDeleteOpen}
-        onConfirm={confirmDelete}
-        title="Remove Parent Account"
-        description="Are you sure? This will remove the parent account and unlink all associated students. The students will not be affected."
+        open={accessTarget !== null}
+        onOpenChange={(open) => { if (!open) setAccessTarget(null) }}
+        onConfirm={confirmAccess}
+        title={accessTarget?.is_active === true ? "Suspend parent access?" : "Restore parent access?"}
+        description={accessTarget?.is_active === true
+          ? "This blocks the parent’s portal access and keeps the student links for review."
+          : "The parent will regain access to students who are still linked. Review those links before restoring access."}
+        confirmLabel={accessTarget?.is_active === true ? "Suspend" : "Restore"}
+        loadingLabel="Saving…"
         loading={isLoading}
       />
     </PageShell>

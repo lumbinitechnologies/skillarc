@@ -1,6 +1,29 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
+import { hasInstitutionFeature } from "@/lib/institution-feature"
+import { z } from "zod"
+import { ApplicantUploadError, applicationSlotResult, parseApplicationFiles, submitApplication, submitApplicationSlot } from "@/modules/admissions/application-files"
+import { applicationBatchLimit } from "@/modules/admissions/file-rules"
 import { NextRequest, NextResponse } from "next/server"
 import { createSupabaseAdminClient } from "@/lib/supabase-admin"
+
+import { academicTimeContext } from "@/lib/academic-time-zone"
+
+async function availableIntakes(campus: string) {
+  const db = createSupabaseAdminClient()
+  const [cohorts, institution] = await Promise.all([
+    db.from("intakes").select("id,name,start_date,end_date,institution_id,capacity,confirmed_count,admissions_open")
+      .eq("institution_id", campus).order("start_date"),
+    db.from("institutions").select("academic_time_zone").eq("id", campus).maybeSingle(),
+  ])
+  if (cohorts.error || institution.error) throw new Error("Unable to verify available cohorts")
+  const today = academicTimeContext(institution.data?.academic_time_zone ?? "UTC", new Date()).today
+  const available = cohorts.data.filter(row => row.admissions_open &&
+    today && today <= row.end_date && (row.capacity === null || row.confirmed_count < row.capacity))
+  return {
+    intakeRequired: cohorts.data.length > 0,
+    intakes: available.map(({ id, name, start_date, end_date, institution_id }) =>
+      ({ id, name, start_date, end_date, institution_id })),
+  }
+}
 
 // GET: Fetch institutions, programs, intakes, and active fee configurations for public apply form
 export async function GET(request: NextRequest) {
@@ -10,7 +33,10 @@ export async function GET(request: NextRequest) {
     const slugOrId = searchParams.get("institution_id") || searchParams.get("institution_slug")
 
     // Fetch institutions
-    const { data: institutions, error: instErr } = await admin.from("institutions").select("id, name, domain")
+    const { data: enabled, error: instErr } = await admin.from("institutions")
+      .select("id,name,domain,organizations!inner(features)")
+      .contains("organizations.features", ["admissions_workflow"])
+    const institutions = enabled?.map(({ id, name, domain }) => ({ id, name, domain })) ?? []
     if (instErr) throw instErr
 
     let targetInstitution = null
@@ -21,13 +47,15 @@ export async function GET(request: NextRequest) {
           i.id.toLowerCase() === clean ||
           i.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") === clean ||
           i.name.toLowerCase().replace(/[^a-z0-9]+/g, "") === clean.replace(/[^a-z0-9]+/g, "") ||
-          i.domain?.toLowerCase() === clean ||
-          i.name.toLowerCase().includes(clean)
+          i.domain?.toLowerCase() === clean
       ) || null
     }
 
     const targetInstitutionId = targetInstitution?.id || (institutions && institutions.length > 0 ? institutions[0].id : null)
 
+    if ((slugOrId && !targetInstitution) || !targetInstitutionId) {
+      return NextResponse.json({ error: "Institution not found" }, { status: 404 })
+    }
     // Fetch programs
     let progQuery = admin.from("programs").select("id, name, department_id, institution_id")
     if (targetInstitutionId) {
@@ -35,12 +63,8 @@ export async function GET(request: NextRequest) {
     }
     const { data: programs } = await progQuery
 
-    // Fetch intakes
-    let intakeQuery = admin.from("intakes").select("id, name, start_date, end_date, institution_id")
-    if (targetInstitutionId) {
-      intakeQuery = intakeQuery.eq("institution_id", targetInstitutionId)
-    }
-    const { data: intakes } = await intakeQuery
+    const { intakes, intakeRequired } = await availableIntakes(targetInstitutionId)
+    const eligible = new Set(intakes.map(row => row.id))
 
     // Fetch active fee configurations
     let feeQuery = admin.from("admission_fee_configurations").select("id, institution_id, program_id, intake_id, amount, currency").eq("is_active", true)
@@ -53,8 +77,9 @@ export async function GET(request: NextRequest) {
       institutions: institutions ?? [],
       targetInstitution: institutions?.find((i) => i.id === targetInstitutionId) ?? null,
       programs: programs ?? [],
-      intakes: intakes ?? [],
-      fees: fees ?? [],
+      intakes,
+      intakeRequired,
+      fees: (fees ?? []).filter(row => eligible.has(row.intake_id)),
     })
   } catch (error: unknown) {
     console.error("Public apply meta error:", error)
@@ -66,7 +91,11 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   try {
     const admin = createSupabaseAdminClient()
-    const body = await request.json()
+    if (Number(request.headers.get("content-length")) > applicationBatchLimit * 4 / 3 + 100000) {
+      return NextResponse.json({ error: "The total attachment size exceeds 60 MiB." }, { status: 413 })
+    }
+    const body = await request.json().catch(() => null)
+    if (!body || typeof body !== "object") return NextResponse.json({ error: "Invalid application." }, { status: 400 })
 
     const {
       institution_id,
@@ -90,6 +119,7 @@ export async function POST(request: NextRequest) {
       visa_expiry,
       english_evidence_type,
       documents = [],
+      upload_slot,
     } = body
 
     // 0. Resolve institution_id if slug provided
@@ -101,8 +131,7 @@ export async function POST(request: NextRequest) {
         (i) =>
           i.id.toLowerCase() === slug ||
           i.name.toLowerCase().replace(/[^a-z0-9]+/g, "-") === slug ||
-          i.domain?.toLowerCase() === slug ||
-          i.name.toLowerCase().includes(slug)
+          i.domain?.toLowerCase() === slug
       )
       if (found) finalInstId = found.id
     }
@@ -114,9 +143,45 @@ export async function POST(request: NextRequest) {
       )
     }
 
+    const slot = z.object({ id: z.uuid(), secret: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).safeParse(upload_slot)
+    if (upload_slot && !slot.success) return NextResponse.json({ error: "Invalid upload." }, { status: 400 })
+    if (slot.success) {
+      const previous = await applicationSlotResult(slot.data.id, slot.data.secret)
+      if (previous.result) {
+        const application = await admin.from("admissions_applications").select("institution_id,program_id,intake_id")
+          .eq("id", slot.data.id).maybeSingle()
+        if (application.error || !application.data || application.data.institution_id !== finalInstId) {
+          return NextResponse.json({ error: "Invalid upload." }, { status: 400 })
+        }
+        const [programResult, intakeResult] = await Promise.all([
+          admin.from("programs").select("name").eq("id", application.data.program_id).maybeSingle(),
+          application.data.intake_id
+            ? admin.from("intakes").select("name,start_date,end_date").eq("id", application.data.intake_id).maybeSingle()
+            : Promise.resolve({ data: null }),
+        ])
+        return NextResponse.json({ success: true, referenceCode: previous.result.reference_number, applicationId: previous.result.id,
+          application: { program_name: programResult.data?.name ?? "Selected qualification", intake_name: intakeResult.data?.name ?? "Standard Academic Intake",
+            start_date: intakeResult.data?.start_date ?? null, end_date: intakeResult.data?.end_date ?? null } },
+          { status: 201, headers: { "Cache-Control": "private, no-store" } })
+      }
+    }
+
+    if (!(await hasInstitutionFeature(finalInstId, "admissions_workflow"))) {
+      return NextResponse.json({ error: "Admissions is unavailable for this institution." }, { status: 403 })
+    }
     const cleanEmail = String(email).trim().toLowerCase()
     const cleanFirst = String(first_name).trim()
     const cleanLast = String(last_name).trim()
+
+    if (!z.email().safeParse(cleanEmail).success || cleanEmail.length > 254 ||
+      typeof first_name !== "string" || typeof last_name !== "string" || typeof email !== "string" ||
+      !cleanFirst || !cleanLast || cleanFirst.length > 100 || cleanLast.length > 100) {
+      return NextResponse.json({ error: "Enter valid names and an email address." }, { status: 400 })
+    }
+    const files = parseApplicationFiles(documents)
+    if (!files) {
+      return NextResponse.json({ error: "Check attachment names, file types and sizes. Choose up to 12 PDF, Word, JPEG or PNG files, each up to 15 MiB and 60 MiB in total." }, { status: 400 })
+    }
 
     // 1. Verify program exists for this institution
     const { data: program } = await admin
@@ -126,78 +191,29 @@ export async function POST(request: NextRequest) {
       .eq("institution_id", finalInstId)
       .maybeSingle()
 
-    // If intake_id is provided, verify or find default intake
-    let finalIntakeId = intake_id
-    let { data: intake } = finalIntakeId
-      ? await admin
-          .from("intakes")
-          .select("id, name, start_date, end_date")
-          .eq("id", finalIntakeId)
-          .eq("institution_id", finalInstId)
-          .maybeSingle()
-      : { data: null }
-
-    if (!intake) {
-      // Find any intake for institution
-      const { data: fallbackIntake } = await admin
-        .from("intakes")
-        .select("id, name, start_date, end_date")
-        .eq("institution_id", finalInstId)
-        .order("start_date", { ascending: true })
-        .limit(1)
-        .maybeSingle()
-
-      intake = fallbackIntake || {
-        id: null,
-        name: "Standard Academic Intake",
-        start_date: new Date().toISOString().split("T")[0],
-        end_date: new Date(Date.now() + 365 * 24 * 60 * 60 * 1000).toISOString().split("T")[0],
-      }
-      finalIntakeId = intake?.id || null
-    }
-
     if (!program) {
       return NextResponse.json({ error: "Selected qualification is invalid for this college." }, { status: 400 })
     }
-
-    // 2. Resolve fee configuration if not provided
-    let finalFeeId = fee_configuration_id
-    if (!finalFeeId && finalIntakeId) {
-      const { data: activeFee } = await admin
-        .from("admission_fee_configurations")
-        .select("id")
-        .eq("institution_id", finalInstId)
-        .eq("program_id", program_id)
-        .eq("intake_id", finalIntakeId)
-        .eq("is_active", true)
-        .maybeSingle()
-
-      finalFeeId = activeFee?.id ?? null
+    const { intakes, intakeRequired } = await availableIntakes(finalInstId)
+    const chosen = intakes.find(row => row.id === intake_id)
+    if ((intake_id || intakeRequired) && !chosen) {
+      return NextResponse.json({ error: "This intake is closed or full. Choose an available intake." }, { status: 409 })
     }
-
-    // If still no fee config, auto-create a default base fee config for this intake/program
-    if (!finalFeeId && finalIntakeId) {
-      const { data: newFee } = await admin
-        .from("admission_fee_configurations")
-        .insert({
-          institution_id: finalInstId,
-          program_id,
-          intake_id: finalIntakeId,
-          amount: 12000,
-          currency: "AUD",
-          version: 1,
-          is_active: true,
-        })
-        .select("id")
-        .single()
-
-      finalFeeId = newFee?.id
+    // Campuses without configured cohorts support an undated expression of interest.
+    const intake = chosen ?? { id: null, name: "Standard Academic Intake", start_date: null, end_date: null }
+    const finalIntakeId = intake.id
+    let finalFeeId = null
+    if (finalIntakeId) {
+      const result = await admin.from("admission_fee_configurations").select("id")
+        .eq("institution_id", finalInstId).eq("program_id", program_id)
+        .eq("intake_id", finalIntakeId).eq("is_active", true)
+        .order("version", { ascending: false }).limit(1).maybeSingle()
+      if (result.error) throw result.error
+      finalFeeId = result.data?.id ?? null
     }
-
-    // 3. Generate a clean tracking reference code: APP-YYYY-XXXX
-    const randomSuffix = Math.floor(1000 + Math.random() * 9000)
-    const currentYear = new Date().getFullYear()
-    const referenceCode = `APP-${currentYear}-${randomSuffix}`
+    if (fee_configuration_id && fee_configuration_id !== finalFeeId) {
+      return NextResponse.json({ error: "Fee configuration is no longer valid." }, { status: 409 })
+    }
 
     const applicantDob = date_of_birth || body.dob || null
     const applicantGender = gender || null
@@ -225,23 +241,8 @@ export async function POST(request: NextRequest) {
       status: "APPLIED",
     }
 
-    type AdmissionDocumentInput = { name?: string; type?: string; document_type?: string; fileName?: string; file_name?: string; fileData?: string; file_url?: string; url?: string; fileSize?: string; file_size?: string }
-    const documentInputs = Array.isArray(documents) ? (documents as unknown[]).filter((value): value is AdmissionDocumentInput => value !== null && typeof value === "object") : []
-    const formattedDocs = documentInputs
-      .filter((d) => d.fileName || d.file_name || d.name)
-      .map((d, idx) => ({
-        id: `doc-${idx}-${Date.now()}`,
-        name: d.name || "Supporting Document",
-        document_type: d.document_type || d.type || "ID_DOCUMENT",
-        file_name: d.fileName || d.file_name || `${d.name || "document"}.pdf`,
-        file_url: d.fileData || d.file_url || d.url || `/uploads/admissions/${(d.type || "doc").toLowerCase()}.pdf`,
-        file_size: d.fileSize || d.file_size || "1.2 MB",
-        uploaded_at: new Date().toISOString(),
-      }))
-
     const fullPayload = {
       ...basePayload,
-      reference_number: referenceCode,
       date_of_birth: applicantDob,
       gender: applicantGender,
       nationality: applicantNationality,
@@ -253,122 +254,30 @@ export async function POST(request: NextRequest) {
       visa_type: applicantVisaType,
       visa_expiry: applicantVisaExpiry,
       english_evidence: applicantEnglishEvidence,
-      application_data: {
-        ...body,
-        reference_number: referenceCode,
-        date_of_birth: applicantDob,
-        gender: applicantGender,
-        nationality: applicantNationality,
-        country_of_birth: applicantCountryOfBirth,
-        address: applicantAddress,
-        usi: applicantUsi,
-        passport_number: applicantPassportNumber,
-        passport_expiry: applicantPassportExpiry,
-        visa_type: applicantVisaType,
-        visa_expiry: applicantVisaExpiry,
-        english_evidence: applicantEnglishEvidence,
-        documents: formattedDocs,
+    }
+
+    if (slot.success && files.length) {
+      return NextResponse.json({ error: "Invalid upload." }, { status: 400 })
+    }
+    const saved = slot.success
+      ? await submitApplicationSlot(fullPayload, slot.data.id, slot.data.secret)
+      : await submitApplication(fullPayload, files)
+    return NextResponse.json({
+      success: true,
+      referenceCode: saved.reference_number,
+      applicationId: saved.id,
+      application: {
+        program_name: program.name, intake_name: intake.name,
+        start_date: intake.start_date, end_date: intake.end_date,
       },
-    }
-
-    // Try inserting full payload with all columns
-    let appData = null
-    const { data: insertedFull, error: fullError } = await admin
-      .from("admissions_applications")
-      .insert(fullPayload)
-      .select()
-      .single()
-
-    if (fullError) {
-      console.warn("Full payload insert fallback:", fullError.message)
-      // Fallback 1: Try with reference_number + base
-      const { data: insertedRef, error: refError } = await admin
-        .from("admissions_applications")
-        .insert({ ...basePayload, reference_number: referenceCode })
-        .select()
-        .single()
-
-      if (refError) {
-        // Fallback 2: Base columns only
-        const { data: insertedBase, error: baseError } = await admin
-          .from("admissions_applications")
-          .insert(basePayload)
-          .select()
-          .single()
-
-        if (baseError) {
-          console.error("Failed to insert admissions_applications:", baseError)
-          throw baseError
-        }
-        appData = insertedBase
-      } else {
-        appData = insertedRef
-      }
-    } else {
-      appData = insertedFull
-    }
-
-    // 5. Store uploaded documents into admission_documents
-    if (formattedDocs.length > 0) {
-      const docRows = formattedDocs.map((doc) => ({
-        application_id: appData.id,
-        document_name: `${doc.name} (${doc.file_name})`,
-        file_url: doc.file_url,
-        status: "UPLOADED",
-      }))
-
-      try {
-        await admin.from("admission_documents").insert(docRows)
-      } catch (docErr) {
-        console.warn("Could not insert admission_documents:", docErr)
-      }
-    }
-
-    // 6. Log status history with a valid actor_id from users table
-    try {
-      const { data: adminUser } = await admin
-        .from("users")
-        .select("id")
-        .or(`institution_id.eq.${finalInstId},role.eq.SUPER_ADMIN`)
-        .limit(1)
-        .maybeSingle()
-
-      if (adminUser?.id) {
-        await admin.from("admission_status_history").insert({
-          application_id: appData.id,
-          institution_id: finalInstId,
-          actor_id: adminUser.id,
-          prior_status: null,
-          new_status: "APPLIED",
-          reason: `Online public application submitted. Reference: ${referenceCode}`,
-        })
-      }
-    } catch (histErr) {
-      console.warn("Could not log status history:", histErr)
-    }
-
-    return NextResponse.json(
-      {
-        success: true,
-        message: "Application submitted successfully.",
-        referenceCode,
-        applicationId: appData.id,
-        application: {
-          ...appData,
-          referenceCode,
-          program_name: program.name,
-          intake_name: intake.name,
-          start_date: intake.start_date,
-          end_date: intake.end_date,
-        },
-      },
-      { status: 201 }
-    )
+    }, { status: 201, headers: { "Cache-Control": "private, no-store" } })
   } catch (err: unknown) {
-    console.error("Public apply submit error:", err)
-    return NextResponse.json(
-      { error: readErrorMessage(err) || "Failed to submit application. Please verify your details." },
-      { status: 500 }
-    )
+    if (err instanceof ApplicantUploadError) {
+      return NextResponse.json({ error: err.message }, { status: err.status })
+    }
+    if (err && typeof err === "object" && "code" in err && err.code === "23514") {
+      return NextResponse.json({ error: "Intake or application details changed. Refresh and retry." }, { status: 409 })
+    }
+    return NextResponse.json({ error: "Unable to submit your application. Please check the details and try again." }, { status: 500 })
   }
 }

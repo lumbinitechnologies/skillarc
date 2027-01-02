@@ -57,11 +57,13 @@ export default async function FacultyPage() {
     supabase
       .from("user_permissions")
       .select("user_id, permissions!inner(name)")
-      .eq("permissions.name", "timetable_builder"),
+      .eq("permissions.name", "timetable_builder")
+      .throwOnError(),
     adminSupabase
       .from("staff")
       .select("id, employee_id")
-      .eq("institution_id", institutionId),
+      .eq("institution_id", institutionId)
+      .throwOnError(),
   ]))
 
 

@@ -69,3 +69,35 @@ export function computeStudentGradeTotal(
 
   return Number(total.toFixed(1))
 }
+
+// Summarize released rows only. Missing results are different from a
+// published zero. The instructor's weight preview is separate from the
+// points ratio displayed on reports and statements.
+export function publishedProgress(columns:ReadonlyArray<{
+  max_score:number
+  weight:number
+  score:number | string | null | undefined
+}>) {
+  let earned=0
+  let possible=0
+  let weighted=0
+  let weight=0
+  for(const column of columns) {
+    if (column.score==null || String(column.score).trim()==="") continue
+    const score=Number(column.score)
+    const maximum=Number(column.max_score)
+    if(!Number.isFinite(score) || !Number.isFinite(maximum) || maximum<=0 || score<0 || score>maximum) continue
+    earned+=score
+    possible+=maximum
+    if (Number.isFinite(column.weight) && column.weight>0) {
+      weighted+=score*column.weight/maximum
+      weight+=column.weight
+    }
+  }
+  return {
+    points:possible ? Number(earned.toFixed(2)) : null,
+    possible,
+    percentage:possible ? Math.round(earned*100/possible) : null,
+    preview:weight ? Number(weighted.toFixed(1)) : null,
+  }
+}

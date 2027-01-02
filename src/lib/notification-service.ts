@@ -1,6 +1,23 @@
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
 import { Resend } from "resend"
 import { createSupabaseAdminClient } from "./supabase-admin"
+import { notificationDestination } from "./notification-destination"
+import { resolveAppOrigin } from "./invite-user"
+
+function escapeHtml(value: string) {
+  return value.replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")
+}
+
+function emailDestination(link: unknown): string | null {
+  const destination = notificationDestination(link)
+  if (!destination || ![process.env.NEXT_PUBLIC_APP_URL, process.env.VERCEL_URL, process.env.NEXTAUTH_URL, process.env.URL].some(value => value?.trim())) return null
+  try {
+    return new URL(destination, resolveAppOrigin()).toString()
+  } catch {
+    return null
+  }
+}
 
 export type NotificationCategory =
   | "due_date"
@@ -51,6 +68,7 @@ export interface DispatchResult {
   pushEnabled: boolean
   emailEnabled: boolean
   emailSent: boolean
+  pushSaved?: boolean
   emailError?: string
   recipientEmail?: string
 }
@@ -72,34 +90,38 @@ export async function dispatchNotification({
   let pushEnabled = true
   let userEmail: string | null = null
   let emailSent = false
+  let pushSaved = false
   let emailError: string | undefined = undefined
 
   try {
     // 1. Fetch user's preference for this specific category
-    const { data: pref } = await admin
+    const { data: pref, error: preferenceError } = await admin
       .from("notification_preferences")
       .select("email_enabled, push_enabled")
       .eq("user_id", userId)
       .eq("category", category)
       .maybeSingle()
 
+    if (preferenceError) throw new Error("Notification preferences unavailable")
     if (pref) {
       emailEnabled = pref.email_enabled
       pushEnabled = pref.push_enabled
     }
 
     // 2. Fetch user's email address
-    const { data: user } = await admin
+    const { data: user, error: userError } = await admin
       .from("users")
-      .select("email")
+      .select("email,is_active")
       .eq("id", userId)
       .maybeSingle()
 
-    if (user?.email) {
-      userEmail = user.email
+    if (userError || user?.is_active !== true) {
+      return { pushEnabled: false, emailEnabled: false, emailSent: false, emailError: "Notification recipient unavailable" }
     }
+    userEmail = user.email
   } catch (err) {
     console.warn("Error reading notification preferences:", err)
+    return { pushEnabled: false, emailEnabled: false, emailSent: false, emailError: "Notification preferences unavailable" }
   }
 
   // 3. Dispatch In-App Notification (Bell icon in Navbar)
@@ -117,9 +139,13 @@ export async function dispatchNotification({
       }
 
       const { error: insertErr } = await admin.from("notifications").insert(payload)
-      if (insertErr && (insertErr.code === "42703" || insertErr.message?.includes("link"))) {
+      if (link && insertErr && ((insertErr.code === "42703" && /column [\"']?link[\"']? (?:of relation [\"']?notifications[\"']? )?does not exist/i.test(insertErr.message || "")) ||
+        (insertErr.code === "PGRST204" && /could not find [\"']link[\"'] column of [\"']notifications[\"']/i.test(insertErr.message || "")))) {
         delete payload.link
-        await admin.from("notifications").insert(payload)
+        const retry = await admin.from("notifications").insert(payload)
+        pushSaved = !retry.error
+      } else {
+        pushSaved = !insertErr
       }
     } catch (err) {
       console.warn("Failed to insert in-app notification:", err)
@@ -133,6 +159,7 @@ export async function dispatchNotification({
 
     if (resend) {
       try {
+        const emailLink = emailDestination(link)
         const response = await resend.emails.send({
           from: fromEmail,
           to: userEmail,
@@ -142,11 +169,11 @@ export async function dispatchNotification({
               <div style="margin-bottom: 24px; display: flex; align-items: center; gap: 8px;">
                 <span style="font-size: 20px; font-weight: 900; color: #E57D37; letter-spacing: -0.5px;">SkillArc</span>
               </div>
-              <h2 style="font-size: 18px; font-weight: 800; color: #0f172a; margin-bottom: 12px; line-height: 1.4;">${title}</h2>
-              <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 24px;">${message}</p>
+              <h2 style="font-size: 18px; font-weight: 800; color: #0f172a; margin-bottom: 12px; line-height: 1.4;">${escapeHtml(title)}</h2>
+              <p style="font-size: 14px; color: #475569; line-height: 1.6; margin-bottom: 24px;">${escapeHtml(message)}</p>
               ${
-                link
-                  ? `<div style="margin-bottom: 28px;"><a href="${link}" style="display: inline-block; background: #E57D37; color: #ffffff; padding: 12px 24px; border-radius: 12px; text-decoration: none; font-size: 13px; font-weight: 700;">Open in Dashboard →</a></div>`
+                emailLink
+                  ? `<div style="margin-bottom: 28px;"><a href="${escapeHtml(emailLink)}" style="display: inline-block; background: #E57D37; color: #ffffff; padding: 12px 24px; border-radius: 12px; text-decoration: none; font-size: 13px; font-weight: 700;">Open in Dashboard →</a></div>`
                   : ""
               }
               <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 24px 0;" />
@@ -168,7 +195,7 @@ export async function dispatchNotification({
         emailError = readErrorMessage(err) || "Resend email delivery exception"
       }
     } else {
-      console.log(`[Notification Service] 📧 Email queued for ${userEmail} (${title}). Set RESEND_API_KEY in .env to send live emails.`)
+      emailError = "Email delivery is unavailable"
     }
   }
 
@@ -176,6 +203,7 @@ export async function dispatchNotification({
     pushEnabled,
     emailEnabled,
     emailSent,
+    pushSaved,
     emailError,
     recipientEmail: userEmail || undefined,
   }

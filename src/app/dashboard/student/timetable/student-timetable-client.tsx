@@ -2,11 +2,13 @@
 
 import React, { useState } from "react"
 import { CalendarDays, Clock3, MapPin, Grid, List, Calendar, Video, Printer, ExternalLink } from "lucide-react"
+import { useTeachingSchedule } from "@/modules/timetable/use-teaching-schedule"
+import type { TeachingWeek } from "@/modules/timetable/teaching-schedule"
 import AcademicEventsBanner from "@/modules/timetable/components/academic-events-banner"
 import TimetablePrintModal from "@/modules/timetable/components/timetable-print-modal"
 import { AcademicEvent, Slot } from "@/modules/timetable/types/timetable.types"
 
-const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+const DAY_ORDER = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
 const COLORS: Record<string, { bg: string; border: string; text: string; sub: string }> = {
   DAA:       { bg: "#dbeafe", border: "#bfdbfe", text: "#1e3a5f", sub: "#3b82f6" },
@@ -30,6 +32,7 @@ const DEFAULT_CARD = { bg: "#f8fafc", border: "#e2e8f0", text: "#0f172a", sub: "
 interface TimetableSlot {
   id?: string
   day: string
+  section_id: string
   period: number
   subject_id: string
   faculty_id: string
@@ -45,14 +48,6 @@ interface SubjectInfo {
   code: string
 }
 
-interface WeekInfo {
-  id: string
-  week_number: number
-  title?: string | null
-  start_date: string
-  end_date: string
-}
-
 interface StudentTimetableClientProps {
   studentName?: string
   sectionName?: string
@@ -61,7 +56,9 @@ interface StudentTimetableClientProps {
   subjectMap: Record<string, SubjectInfo>
   facultyMap: Record<string, string>
   periodTimings?: Array<{ id: string; label: string; time: string }>
-  weeks?: WeekInfo[]
+  weeks?: TeachingWeek[]
+  campusName: string
+  timeZone: string | null
   academicEvents?: AcademicEvent[]
   multiWeekEnabled?: boolean
 }
@@ -74,22 +71,17 @@ export default function StudentTimetableClient({
   subjectMap,
   facultyMap,
   periodTimings = [],
-  weeks = [],
+  weeks: published = [],
+  timeZone,
+  campusName,
   academicEvents = [],
   multiWeekEnabled = false,
 }: StudentTimetableClientProps) {
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid")
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
 
-  // Auto-select current week or week 1
-  const [selectedWeekId, setSelectedWeekId] = useState<string | null>(null)
-
-  // Filter timetable rows for current week or static template
-  const activeRows = multiWeekEnabled && weeks.length > 0
-    ? timetableRows.filter((r) => r.week_id === selectedWeekId)
-    : timetableRows.filter((r) => !r.week_id)
-
-  const activeWeek = weeks.find((w) => w.id === selectedWeekId)
+  const { weeks, activeWeek, visible: activeRows, selectedWeekId, setSelectedWeekId, activeEvents, notice } =
+    useTeachingSchedule(timetableRows, multiWeekEnabled ? published : [], academicEvents, timeZone)
 
   const periodLabelsMap: Record<number, string> = {}
   if (periodTimings) {
@@ -192,7 +184,7 @@ export default function StudentTimetableClient({
         <div className="flex items-center gap-3 self-start sm:self-center">
           {/* Print / Export Button */}
           <button
-            onClick={() => setIsPrintModalOpen(true)}
+            onClick={event => { event.currentTarget.focus(); setIsPrintModalOpen(true) }}
             className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition shadow-xs"
           >
             <Printer size={14} className="text-[#6C63FF]" /> Export & Print
@@ -225,8 +217,9 @@ export default function StudentTimetableClient({
       </div>
 
       {/* Academic Events / Holidays Banner */}
+      {notice && <p role="status" className="mb-3 text-sm text-slate-600">{notice}</p>}
       <AcademicEventsBanner
-        events={academicEvents}
+        events={activeEvents}
         activeWeekStartDate={activeWeek?.start_date}
         activeWeekEndDate={activeWeek?.end_date}
       />
@@ -252,6 +245,7 @@ export default function StudentTimetableClient({
               return (
                 <button
                   key={w.id}
+                  aria-pressed={isSelected}
                   onClick={() => setSelectedWeekId(w.id)}
                   className={`shrink-0 px-4 py-2.5 rounded-2xl text-left transition-all ${
                     isSelected
@@ -432,7 +426,8 @@ export default function StudentTimetableClient({
       <TimetablePrintModal
         open={isPrintModalOpen}
         onClose={() => setIsPrintModalOpen(false)}
-        institutionName="SkillArc Institute of Management"
+        institutionName={campusName}
+        timeZone={timeZone}
         programName={programName}
         sectionName={sectionName}
         week={activeWeek}

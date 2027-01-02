@@ -16,11 +16,10 @@ export default async function ProgramsPage() {
   if (!context.institution_id || !context.organization_id) redirect("/dashboard")
 
   const institutionId = context.institution_id
-  const organizationId = context.organization_id
   const supabase = await createSupabaseServerClient()
 
 
-  const [programsRes, departmentsRes] = await measureServer("app.dashboard.institution-admin.programs.data", () => Promise.all([
+  const [programsRes, departmentsRes, heads, grants] = await measureServer("app.dashboard.institution-admin.programs.data", () => Promise.all([
     supabase
       .from("programs")
       .select(`
@@ -37,6 +36,9 @@ export default async function ProgramsPage() {
       .select("id, name")
       .eq("institution_id", institutionId)
       .order("name"),
+    supabase.from("users").select("id, name, email").eq("institution_id", institutionId)
+      .eq("role", ROLES.PROGRAM_HEAD).eq("is_active", true).order("name"),
+    supabase.from("program_head_assignments").select("head_id, program_id").eq("institution_id", institutionId),
   ]))
 
 
@@ -49,6 +51,10 @@ export default async function ProgramsPage() {
   return (
     <ProgramsClientPage
       initialPrograms={programs}
+      headAccess={context.isImpersonating ? undefined : heads.error || grants.error ? null : {
+        heads: heads.data.map(head => ({ id: head.id, name: head.name || head.email })),
+        grants: grants.data,
+      }}
       departments={departments}
       institutionId={institutionId}
       organizationId={context.organization_id}

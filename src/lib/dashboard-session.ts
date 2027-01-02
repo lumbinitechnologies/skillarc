@@ -30,7 +30,7 @@ const getCachedOrganizationFeatures = unstable_cache(
     return normalizeOrganizationFeatures(data?.features)
   },
   ["dashboard-organization-features"],
-  { revalidate: ORGANIZATION_FEATURE_CACHE_SECONDS }
+  { revalidate: ORGANIZATION_FEATURE_CACHE_SECONDS, tags: ["dashboard-organization-features"] }
 )
 
 export const getCurrentDashboardSession = cache(async (): Promise<DashboardSession | null> => {
@@ -42,7 +42,9 @@ export const getCurrentDashboardSession = cache(async (): Promise<DashboardSessi
         getCachedOrganizationFeatures(context.organization_id as string)
       )
     : null
-  const features = resolveDashboardFeatures(context.organization_id, organizationFeatures)
+  const features = context.organization_id || (context.role === "SUPER_ADMIN" && !context.isImpersonating)
+    ? resolveDashboardFeatures(context.organization_id, organizationFeatures)
+    : []
 
   return { ...context, features }
 })

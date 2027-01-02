@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server"
 
 import { getCurrentUserContext } from "@/lib/user-context"
+import { previewFailure, rejectPreview } from "@/modules/administration/preview-access"
 import { toAssistantPrincipal } from "@/lib/assistant/principal"
 import { getAssistantThread } from "@/lib/assistant/persistence"
 
@@ -11,7 +12,8 @@ export async function GET(
   { params }: { params: Promise<{ threadId: string }> },
 ) {
   const profile = await getCurrentUserContext()
-  if (!profile) return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
+  if (!profile) return previewFailure()
+  if (profile.isImpersonating) return rejectPreview()
 
   const { threadId } = await params
   if (!/^[0-9a-f-]{36}$/i.test(threadId)) return NextResponse.json({ error: "Invalid conversation." }, { status: 400 })

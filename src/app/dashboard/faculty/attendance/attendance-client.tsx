@@ -1,12 +1,13 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { useLocalStorageValue } from "@/hooks/use-local-storage-value"
 
 
 import { useCurrentTime } from "@/hooks/use-current-time"
 
 
-import type { AcademicOption, AttendanceStudent, LeaveApplication, AttendanceSessionStats } from "@/lib/academic-content-types"
+import type { AcademicOption, AttendanceStudent, LeaveApplication } from "@/lib/academic-content-types"
 
 
 import { useEffect, useMemo, useState } from "react"
@@ -14,7 +15,6 @@ import {
   Save,
   Printer,
   FileText,
-  ShieldAlert,
   CheckCircle2,
   AlertTriangle,
   AlertCircle,
@@ -29,18 +29,10 @@ import {
 import AttendanceFilters from "@/modules/attendance/components/AttendanceFilters"
 import { academicTimeContext } from "@/lib/academic-time-zone"
 import { attendancePeriodNumber, type AttendancePeriodRead } from "@/modules/attendance/period-picker"
-import { getAttendancePeriods } from "./period-picker-action"
 import AttendanceTable from "@/modules/attendance/components/AttendanceTable"
 import AttendancePrintModal from "@/modules/attendance/components/AttendancePrintModal"
-import AttendanceWarningModal from "@/modules/attendance/components/AttendanceWarningModal"
-import AttendanceOverwriteModal from "@/modules/attendance/components/AttendanceOverwriteModal"
-import {
-  getExistingAttendanceAction,
-  saveAttendanceAction,
-  getStudentCumulativeAttendanceAction,
-  saveWarningLetterAction,
-  reviewLeaveApplicationAction,
-} from "./actions"
+import { RegisterNotice, useAttendanceRegister } from "@/modules/attendance/register"
+import { getRegisterSetupAction, reviewLeaveApplicationAction } from "./actions"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
 
@@ -52,7 +44,7 @@ interface Props {
   programs: AcademicOption[]
   sections: AcademicOption[]
   subjects: AcademicOption[]
-  students: AttendanceStudent[]
+  mayReviewLeave: boolean
   initialLeaveApplications?: LeaveApplication[]
 }
 
@@ -64,7 +56,7 @@ export default function AttendanceClient({
   programs,
   sections,
   subjects,
-  students,
+  mayReviewLeave,
   initialLeaveApplications = EMPTY_DEFAULT_OPTIONS,
 }: Props) {
   const [activeTab, setActiveTab] = useState<"attendance" | "leaves">("attendance")
@@ -79,19 +71,27 @@ export default function AttendanceClient({
   const [selectedPeriod, setSelectedPeriod] = useState("")
   const [selectedDate, setSelectedDate] = useState(initialDate)
   const [periodAttempt, setPeriodAttempt] = useState(0)
-  const [periodRead, setPeriodRead] = useState<{ key: string; result: AttendancePeriodRead } | null>(null)
+  const [periodRead, setPeriodRead] = useState<{ key: string; result: AttendancePeriodRead; roster?: AttendanceStudent[] } | null>(null)
   const validSection = sections.some(section =>
     section.id === selectedSection && String(section.semester) === selectedSemester &&
     (!selectedProgram || section.program_id === selectedProgram))
   const validSubject = subjects.some(subject =>
     subject.id === selectedSubject && String(subject.semester) === selectedSemester)
-  const periodKey = validSection && validSubject && selectedDate
+  const storageKey = `faculty-attendance-session:${institutionId}:${facultyId}`
+  const savedSession = useLocalStorageValue(storageKey)
+  const [restoredKey, setRestoredKey] = useState<string | null>(null)
+  const setupReady = restoredKey === storageKey
+  const periodKey = setupReady && validSection && validSubject && selectedDate
     ? JSON.stringify([selectedSection, selectedSubject, selectedDate, periodAttempt])
     : null
   const periodResult = periodKey && periodRead?.key === periodKey ? periodRead.result : null
   const period = attendancePeriodNumber(selectedPeriod)
   const validPeriod = periodResult && "options" in periodResult &&
     periodResult.options.some(option => option.period === period) ? period : null
+
+  const register = useAttendanceRegister(selectedSection, selectedSubject, selectedDate, validPeriod, periodAttempt)
+  const { attendance, notes, sessionNotes, setSessionNotes, isSaving, studentCumulativeRates,
+    handleStatusChange, handleNoteChange } = register
 
   function resetPeriod() {
     setSelectedPeriod("")
@@ -102,48 +102,20 @@ export default function AttendanceClient({
     if (!periodKey) return
 
     let active = true
-    getAttendancePeriods(selectedSection, selectedSubject, selectedDate)
-      .then(result => {
-        if (active) setPeriodRead({ key: periodKey, result })
+    getRegisterSetupAction(selectedSection, selectedSubject, selectedDate)
+      .then(({ result, roster }) => {
+        if (active) setPeriodRead({ key: periodKey, result, roster })
       })
       .catch(() => {
         if (active) setPeriodRead({ key: periodKey, result: { error: "Period options could not be loaded. Try again." } })
       })
     return () => { active = false }
   }, [periodKey, selectedSection, selectedSubject, selectedDate])
-  const [attendance, setAttendance] = useState<Record<string, string>>({})
-  const [notes, setNotes] = useState<Record<string, string>>({})
-  const [sessionNotes, setSessionNotes] = useState("")
-  const [studentCumulativeRates, setStudentCumulativeRates] = useState<
-    Record<string, { rate: number; total: number; missed: number }>
-  >({})
-  const [warningModalStudent, setWarningModalStudent] = useState<React.ComponentProps<typeof AttendanceWarningModal>["student"]>(null)
-  const [isSaving, setIsSaving] = useState(false)
-  const [feedback, setFeedback] = useState<string | null>(null)
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
-  const [conflictInfo, setConflictInfo] = useState<{
-    isConflict: boolean
-    loggedByFacultyName: string
-    loggedByFacultyEmail?: string
-    loggedSubjectName?: string
-    loggedSubjectCode?: string
-    loggedSessionNotes?: string
-  } | null>(null)
-  const [isOverwriteModalOpen, setIsOverwriteModalOpen] = useState(false)
   const [isSetupCollapsed, setIsSetupCollapsed] = useState(false)
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
 
-  const filteredStudents = useMemo(
-    () =>
-      students.filter((student) => {
-        const matchesProgram = !selectedProgram || student.program_id === selectedProgram
-        const matchesSemester = !selectedSemester || String(student.semester) === selectedSemester
-        const matchesSection = !selectedSection || student.section_id === selectedSection
-
-        return matchesProgram && matchesSemester && matchesSection
-      }),
-    [selectedProgram, selectedSection, selectedSemester, students]
-  )
+  const preview = periodKey && periodRead?.key === periodKey ? periodRead.roster ?? [] : []
+  const filteredStudents = validPeriod === null ? preview : register.roster
 
   const markedCount = Object.keys(attendance).length
   const totalStudents = filteredStudents.length
@@ -153,9 +125,6 @@ export default function AttendanceClient({
   const lateCount = Object.values(attendance).filter((value) => value === "Late").length
   const approvedAbsenceCount = Object.values(attendance).filter((value) => value === "Approved Absence").length
 
-  const storageKey = `faculty-attendance-session:${institutionId}:${facultyId}`
-  const savedSession = useLocalStorageValue(storageKey)
-  const [restoredKey, setRestoredKey] = useState<string | null>(null)
   if (savedSession !== undefined && restoredKey !== storageKey) {
     setRestoredKey(storageKey)
     try {
@@ -184,7 +153,8 @@ export default function AttendanceClient({
       selectedDate,
     }
 
-    window.localStorage.setItem(storageKey, JSON.stringify(payload))
+    try { window.localStorage.setItem(storageKey, JSON.stringify(payload)) }
+    catch { /* The current register remains usable without local storage. */ }
   }, [restoredKey, storageKey, selectedDate, selectedPeriod, selectedProgram, selectedSection, selectedSemester, selectedSubject])
 
   const [resetInputs0, setResetInputs0] = useState<readonly unknown[] | null>(null)
@@ -197,87 +167,6 @@ export default function AttendanceClient({
     }
 
   }
-
-  useEffect(() => {
-    let isActive = true
-
-    async function loadExistingSession() {
-      if (validPeriod === null) {
-        if (isActive) {
-          setAttendance({})
-          setNotes({})
-          setSessionNotes("")
-          setSessionNotice(null)
-          setConflictInfo(null)
-        }
-        return
-      }
-
-      const result = await getExistingAttendanceAction({
-        subjectId: selectedSubject,
-        sectionId: selectedSection,
-        attendanceDate: selectedDate,
-        period: validPeriod,
-      })
-
-      if (!isActive) return
-
-      if (result.success && result.exists) {
-        setAttendance(result.records ?? {})
-        setNotes(result.notes ?? {})
-        setSessionNotes(result.sessionNotes ?? "")
-
-        if (result.isLoggedByOther) {
-          setConflictInfo({
-            isConflict: true,
-            loggedByFacultyName: result.loggedByFacultyName || "Another Faculty",
-            loggedByFacultyEmail: result.loggedByFacultyEmail || "",
-            loggedSubjectName: result.loggedSubjectName || "",
-            loggedSubjectCode: result.loggedSubjectCode || "",
-            loggedSessionNotes: result.sessionNotes || "",
-          })
-          setSessionNotice(
-            `Attendance for this slot was originally recorded by ${result.loggedByFacultyName || "another faculty member"}${result.loggedSubjectCode ? ` (${result.loggedSubjectCode})` : ""}. Any changes you save will overwrite the existing session.`
-          )
-        } else {
-          setConflictInfo(null)
-          setSessionNotice("Existing attendance session loaded. You can edit and save changes.")
-        }
-      } else {
-        setAttendance({})
-        setNotes({})
-        setSessionNotes("")
-        setSessionNotice(null)
-        setConflictInfo(null)
-      }
-    }
-
-    loadExistingSession()
-
-    return () => {
-      isActive = false
-    }
-  }, [selectedDate, selectedSection, selectedSubject, validPeriod])
-
-  // Load cumulative student rates for section
-  useEffect(() => {
-    async function loadCumulative() {
-      if (!selectedSection && !institutionId) return
-      try {
-        const res = await getStudentCumulativeAttendanceAction({
-          sectionId: selectedSection || undefined,
-          institutionId,
-        })
-        if (res.success) {
-          setStudentCumulativeRates(res.rates || {})
-        }
-      } catch (err) {
-        console.error("Error loading cumulative student attendance:", err)
-      }
-    }
-
-    loadCumulative()
-  }, [selectedSection, institutionId])
 
   const [resetInputs1, setResetInputs1] = useState<readonly unknown[] | null>(null)
   const nextResetInputs1 = [selectedSemester, selectedSubject, subjects]
@@ -311,77 +200,12 @@ export default function AttendanceClient({
   })()
   }
 
-  const handleStatusChange = (studentId: string, status: string) => {
-    setAttendance((prev) => ({
-      ...prev,
-      [studentId]: status,
-    }))
-  }
-
-  const handleNoteChange = (studentId: string, note: string) => {
-    setNotes((prev) => ({
-      ...prev,
-      [studentId]: note,
-    }))
-  }
-
   const attendanceNow = useCurrentTime()
   const currentDate = attendanceNow ? new Date(attendanceNow) : null
   const todayIso = currentDate
     ? academicTimeContext(academicTimeZone, currentDate).today ?? currentDate.toISOString().slice(0, 10)
     : initialDate
   const isFutureDate = selectedDate > todayIso
-
-  async function performSave() {
-    if (validPeriod === null || isFutureDate) return
-    setIsSaving(true)
-    setFeedback(null)
-
-    const result = await saveAttendanceAction({
-      subjectId: selectedSubject,
-      sectionId: selectedSection,
-      attendanceDate: selectedDate,
-      period: validPeriod,
-      records: attendance,
-      notes,
-      sessionNotes,
-    })
-
-    setIsSaving(false)
-    setIsOverwriteModalOpen(false)
-
-    if (result.success) {
-      setConflictInfo(null)
-      setFeedback("Attendance records and session notes saved successfully.")
-      setSessionNotice("Attendance records saved successfully.")
-    } else {
-      setFeedback(result.error ?? "Unable to save attendance right now.")
-    }
-  }
-
-  async function handleSave() {
-    if (validPeriod === null) {
-      setFeedback("Please select a valid class, subject, period, and date before saving.")
-      return
-    }
-
-    if (selectedDate > todayIso) {
-      setFeedback("Attendance cannot be recorded for future dates. Please select today or an earlier date.")
-      return
-    }
-
-    if (!Object.keys(attendance).length) {
-      setFeedback("Select at least one student status before saving.")
-      return
-    }
-
-    if (conflictInfo?.isConflict) {
-      setIsOverwriteModalOpen(true)
-      return
-    }
-
-    await performSave()
-  }
 
   const pendingLeavesCount = useMemo(
     () => leaveApplications.filter((l) => l.status === "PENDING").length,
@@ -405,7 +229,9 @@ export default function AttendanceClient({
     })
   }, [leaveApplications, leaveFilter])
 
+  const [reviewFeedback, setReviewFeedback] = useState<string | null>(null)
   const handleReviewLeave = async (leaveId: string, status: "APPROVED" | "REJECTED") => {
+    setReviewFeedback(null)
     setIsReviewingLeaveId(leaveId)
     const res = await reviewLeaveApplicationAction({ leaveId, status })
     setIsReviewingLeaveId(null)
@@ -417,13 +243,13 @@ export default function AttendanceClient({
             : l
         )
       )
-      setFeedback(
+      setReviewFeedback(
         status === "APPROVED"
           ? "🎉 Leave application approved successfully."
           : "Leave application rejected."
       )
     } else {
-      setFeedback("Error reviewing leave application: " + res.error)
+      setReviewFeedback("Error reviewing leave application: " + res.error)
     }
   }
 
@@ -441,7 +267,7 @@ export default function AttendanceClient({
             Attendance Center
           </h1>
           <p className="mt-1 max-w-2xl text-xs sm:text-sm text-slate-500">
-            Mark session-level attendance, review student leave applications, detect at-risk students, and print official roll sheets.
+            Mark session-level attendance, review leave and class totals, and print roll sheets.
           </p>
         </div>
 
@@ -492,6 +318,7 @@ export default function AttendanceClient({
       {/* ── LEAVE APPLICATIONS REVIEW VIEW ── */}
       {activeTab === "leaves" && (
         <div className="space-y-5">
+          {reviewFeedback && <p role="status">{reviewFeedback}</p>}
           <div className="rounded-3xl border border-slate-200/80 bg-white p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-100">
               <div>
@@ -545,7 +372,7 @@ export default function AttendanceClient({
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                         <div className="flex items-center gap-3">
                           <div className="w-10 h-10 shrink-0 overflow-hidden rounded-2xl bg-indigo-100 text-indigo-700 flex items-center justify-center font-bold text-sm">
-                            {leave.studentProfileImageUrl ? (
+                            {isPortrait(leave.studentProfileImageUrl) ? (
                               <img
                                 src={leave.studentProfileImageUrl}
                                 alt={leave.studentName}
@@ -558,7 +385,7 @@ export default function AttendanceClient({
                           <div>
                             <div className="flex items-center gap-2">
                               <h3 className="text-sm font-bold text-slate-900">{leave.studentName}</h3>
-                              <span className="text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-200 text-slate-700">
+                              <span className="break-all text-[10px] font-mono px-2 py-0.5 rounded-md bg-slate-200 text-slate-700">
                                 {leave.registrationNumber}
                               </span>
                               <span className="text-xs text-slate-500 font-medium">
@@ -609,7 +436,10 @@ export default function AttendanceClient({
                       </div>
 
                       {/* Action Buttons for Pending */}
-                      {isPending && (
+                      {isPending && mayReviewLeave && !leave.identityResolved && (
+                        <p className="text-xs text-amber-700">Student identity is unavailable. Refresh or contact an administrator before reviewing.</p>
+                      )}
+                      {isPending && mayReviewLeave && leave.identityResolved && (
                         <div className="flex items-center justify-end gap-2.5 pt-1">
                           <button
                             type="button"
@@ -673,6 +503,7 @@ export default function AttendanceClient({
             </div>
 
             {!isSetupCollapsed && (
+              <fieldset disabled={!setupReady} aria-busy={!setupReady} className="min-w-0">
               <AttendanceFilters
                 programs={programs}
                 sections={sections}
@@ -702,7 +533,11 @@ export default function AttendanceClient({
                   setSelectedSubject(value)
                   resetPeriod()
                 }}
-                setSelectedPeriod={setSelectedPeriod}
+                setSelectedPeriod={value => {
+                  if (value !== selectedPeriod) {
+                    setSelectedPeriod(value)
+                  }
+                }}
                 setSelectedDate={value => {
                   setSelectedDate(value)
                   resetPeriod()
@@ -714,60 +549,22 @@ export default function AttendanceClient({
                 }}
                 maxDate={todayIso}
               />
+              </fieldset>
             )}
           </div>
 
-      {/* ── CONFLICT WARNING BANNER (When marked by another faculty) ── */}
-      {conflictInfo?.isConflict && !isFutureDate && (
-        <div className="rounded-3xl border border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/60 to-amber-50 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in duration-200">
-          <div className="flex items-start gap-3.5">
-            <div className="w-11 h-11 rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
-              <ShieldAlert size={24} />
-            </div>
-            <div className="space-y-1">
-              <div className="flex items-center gap-2 flex-wrap">
-                <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 bg-amber-200/70 border border-amber-300 px-2.5 py-0.5 rounded-full">
-                  Slot Conflict Detected
-                </span>
-                <span className="text-xs font-bold text-slate-800">
-                  Recorded by <strong className="text-indigo-700">{conflictInfo.loggedByFacultyName}</strong>
-                </span>
-              </div>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                Attendance for this period was originally logged for{" "}
-                <strong className="text-slate-800">{conflictInfo.loggedSubjectName || conflictInfo.loggedSubjectCode || "Subject"}</strong>.
-                You can review or adjust records, and clicking Save will prompt you to confirm overwriting.
-              </p>
-            </div>
-          </div>
-          <button
-            type="button"
-            onClick={() => setIsOverwriteModalOpen(true)}
-            className="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-extrabold shadow-sm transition shrink-0"
-          >
-            Review Overwrite Options
-          </button>
-        </div>
-      )}
-
-      {/* ── MAIN WORKSPACE: 8-COL ROSTER + 4-COL SUMMARY ── */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      <RegisterNotice register={register} />
+      <fieldset disabled={!register.enabled || isFutureDate} aria-label="Attendance records" className="grid min-w-0 grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left: Students Roster (8 cols) */}
         <div className="lg:col-span-8 space-y-6">
           <AttendanceTable
             students={filteredStudents}
             attendance={attendance}
             notes={notes}
+            showAdvisories={register.showAdvisories}
             studentAttendanceRates={studentCumulativeRates}
             onStatusChange={handleStatusChange}
             onNoteChange={handleNoteChange}
-            onIssueWarning={(stu) =>
-              setWarningModalStudent({
-                ...stu,
-                program_name: programs.find((p) => p.id === selectedProgram)?.name || "Course",
-                section_name: sections.find((s) => s.id === selectedSection)?.name || "Section",
-              })
-            }
             onPrint={() => setIsPrintModalOpen(true)}
           />
         </div>
@@ -842,8 +639,8 @@ export default function AttendanceClient({
 
             {/* Primary Action Button */}
             <button
-              onClick={handleSave}
-              disabled={isSaving || isFutureDate || validPeriod === null}
+              onClick={register.save}
+              disabled={!register.canSave || isFutureDate}
               className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#6C63FF] to-[#8B5CF6] px-5 py-3.5 text-xs font-extrabold text-white shadow-lg shadow-indigo-200 transition-all hover:opacity-95 hover:scale-[1.01] active:scale-[0.99] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Save size={15} />
@@ -859,21 +656,9 @@ export default function AttendanceClient({
               Print Roll Sheet / Blank Roll
             </button>
 
-            {/* Notice / Feedback Banners */}
-            {sessionNotice && !isFutureDate && (
-              <div className="rounded-2xl border border-amber-200 bg-amber-50 p-3 text-xs font-semibold text-amber-800">
-                {sessionNotice}
-              </div>
-            )}
-
-            {feedback && (
-              <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-3 text-xs font-semibold text-emerald-800">
-                {feedback}
-              </div>
-            )}
           </div>
         </div>
-      </div>
+      </fieldset>
       </>
       )}
 
@@ -894,36 +679,6 @@ export default function AttendanceClient({
         trainerName="Faculty Trainer"
       />
 
-      {/* Attendance Warning Notice Modal */}
-      <AttendanceWarningModal
-        isOpen={Boolean(warningModalStudent)}
-        onClose={() => setWarningModalStudent(null)}
-        student={warningModalStudent}
-        onIssued={async (payload) => {
-          const result = await saveWarningLetterAction({
-            ...payload,
-            institutionId,
-          })
-          if (!result.success) throw new Error(result.error || "Could not save notice")
-          setFeedback("Official compliance warning notice logged for this student.")
-        }}
-      />
-
-      {/* Attendance Conflict / Overwrite Modal */}
-      <AttendanceOverwriteModal
-        isOpen={isOverwriteModalOpen}
-        onClose={() => setIsOverwriteModalOpen(false)}
-        onConfirmOverwrite={performSave}
-        isSaving={isSaving}
-        sectionName={sections.find((s) => s.id === selectedSection)?.name || "Section"}
-        periodName={selectedPeriod ? `Period ${selectedPeriod}` : "Period 1"}
-        date={selectedDate}
-        loggedByFacultyName={conflictInfo?.loggedByFacultyName || "Another Faculty"}
-        loggedByFacultyEmail={conflictInfo?.loggedByFacultyEmail}
-        loggedSubjectName={conflictInfo?.loggedSubjectName || "Subject"}
-        loggedSubjectCode={conflictInfo?.loggedSubjectCode}
-        loggedSessionNotes={conflictInfo?.loggedSessionNotes}
-      />
     </div>
   )
 }

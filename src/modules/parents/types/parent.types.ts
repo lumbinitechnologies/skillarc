@@ -5,8 +5,11 @@ export type Parent = {
   phone?: string | null
   institution_id?: string | null
   organization_id?: string | null
+  is_active?: boolean | null
+  membership_revision?: number
   students?: Array<{
     id: string
+    relationId?: string
     name: string
     registration_number?: string | null
     relationship?: string | null
@@ -20,7 +23,6 @@ export type ParentRecord = Parent
 export type CreateParentInput = {
   name: string
   email: string
-  password?: string
   institution_id: string
   organization_id?: string | null
 }

@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useState, useSyncExternalStore } from 'react'
 import { useRouter } from 'next/navigation'
 import Link from 'next/link'
 import { loginAction } from '@/app/actions/auth'
@@ -14,7 +14,13 @@ import {
 } from '@/components/auth/auth-ui'
 import { Eye, EyeOff, Lock, Mail } from 'lucide-react'
 
+// A native submit before hydration would reload the page without signing in.
+const subscribe = () => () => {}
+const clientReady = () => true
+const serverReady = () => false
+
 export default function LoginPage() {
+  const interactive = useSyncExternalStore(subscribe, clientReady, serverReady)
   const router = useRouter()
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -62,6 +68,7 @@ export default function LoginPage() {
         >
           <AuthField
             label="Email address"
+            disabled={!interactive}
             type="email"
             placeholder="institutional.email@edu.com"
             value={email}
@@ -84,6 +91,7 @@ export default function LoginPage() {
               </Link>
             </div>
             <AuthField
+              disabled={!interactive}
               id="password"
               label=""
               type={showPassword ? 'text' : 'password'}
@@ -95,6 +103,7 @@ export default function LoginPage() {
               icon={<Lock size={17} aria-hidden="true" />}
               rightSlot={
                 <button
+                  disabled={!interactive}
                   type="button"
                   onClick={() => setShowPassword((visible) => !visible)}
                   aria-label={showPassword ? 'Hide password' : 'Show password'}
@@ -106,7 +115,7 @@ export default function LoginPage() {
             />
           </div>
 
-          <AuthButton type="submit" isLoading={loading} className="mt-2 w-full">
+          <AuthButton type="submit" disabled={!interactive} isLoading={loading} className="mt-2 w-full">
             {loading ? 'Signing in' : 'Sign in'}
           </AuthButton>
         </form>

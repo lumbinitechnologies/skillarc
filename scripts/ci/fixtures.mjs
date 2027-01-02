@@ -46,6 +46,7 @@ if (!serviceKey || !publicKey) throw new Error('Branch-scoped Auth administratio
 const origin = `https://${ref}.supabase.co`;
 if (mode === 'staging') {
   const bucketName = 'student-documents';
+  const bucketLimit = 20 * 1024 * 1024;
   const bucketUrl = `${origin}/storage/v1/bucket`;
   const headers = { apikey: serviceKey };
   const getBucket = async () => {
@@ -56,12 +57,13 @@ if (mode === 'staging') {
   let bucket = await getBucket();
   if (!bucket) {
     await request('private student documents bucket creation', bucketUrl, serviceKey, 'POST', {
-      id: bucketName, name: bucketName, public: false,
+      id: bucketName, name: bucketName, public: false, file_size_limit: bucketLimit,
     }, headers);
     bucket = await getBucket();
   }
   if (bucket?.public !== false) throw new Error('The student documents Storage bucket must be private');
-  console.log('Verified private student documents Storage bucket in staging.');
+  if (bucket.file_size_limit !== bucketLimit) throw new Error('The student documents Storage bucket needs the reviewed 20 MiB limit');
+  console.log('Verified private 20 MiB student documents Storage bucket in staging.');
 }
 const users = [];
 for (let page=1;page<=100;page++) {

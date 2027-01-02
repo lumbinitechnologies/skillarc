@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -62,6 +62,9 @@ export function CreateSectionDialog({
     })
 
   }
+
+  const incompatibleAdvisor = !!section?.faculty_advisor_id &&
+    !facultyAdvisors.some((advisor) => advisor.id === section.faculty_advisor_id)
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -179,12 +182,18 @@ export function CreateSectionDialog({
               className="w-full h-11 px-4 border border-slate-200/80 bg-white/50 text-slate-800 text-sm rounded-2xl focus:outline-none focus:border-slate-900 focus:ring-2 focus:ring-slate-100 hover:border-slate-300 hover:shadow-sm cursor-pointer transition-all duration-300 font-medium"
             >
               <option value="">No advisor</option>
+              {incompatibleAdvisor && formData.faculty_advisor_id === section?.faculty_advisor_id && (
+                <option value={section?.faculty_advisor_id ?? ""}>Existing advisor (no longer eligible)</option>
+              )}
               {facultyAdvisors.map((advisor) => (
                 <option key={advisor.id} value={advisor.id}>
                   {advisor.name} ({advisor.email})
                 </option>
               ))}
             </select>
+            {incompatibleAdvisor && formData.faculty_advisor_id === section?.faculty_advisor_id && (
+              <p className="text-sm text-amber-700">This existing assignment is not an active Faculty member at this campus. It is retained until you change it.</p>
+            )}
           </div>
 
           <DialogFooter>

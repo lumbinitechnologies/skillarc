@@ -1,8 +1,10 @@
 "use client"
 
+import { validApplicationFile } from "@/modules/admissions/file-rules"
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
+import { supabase } from "@/lib/supabase"
 
-import React, { useState, useEffect, use } from "react"
+import React, { useState, useEffect, use, useRef } from "react"
 import Link from "next/link"
 import { motion, AnimatePresence } from "framer-motion"
 import {
@@ -43,8 +45,11 @@ export default function InstitutionApplyPage({
   const [step, setStep] = useState(1)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
+  const slotRef = useRef<{ id: string; secret: string; grants: { path: string; token: string }[] } | null>(null)
+  const [hasUploadSlot, setHasUploadSlot] = useState(false)
   const [institution, setInstitution] = useState<Institution | null>(null)
   const [programs, setPrograms] = useState<Program[]>([])
+  const [intakeRequired, setIntakeRequired] = useState(false)
   const [intakes, setIntakes] = useState<Intake[]>([])
 
   // Form State
@@ -78,7 +83,7 @@ export default function InstitutionApplyPage({
     required: boolean
     fileName?: string
     fileSize?: string
-    fileData?: string
+    file?: File
     uploadedAt?: string
   }
 
@@ -91,34 +96,26 @@ export default function InstitutionApplyPage({
 
   function handleFileSelected(docId: string, file: File) {
     if (!file) return
+    if (!validApplicationFile(file.name, file.type, file.size)) {
+      setErrorMsg("Choose a non-empty PDF, Word, JPEG or PNG file up to 15 MiB.")
+      return
+    }
+    setErrorMsg("")
     const sizeStr = file.size > 1024 * 1024
       ? `${(file.size / (1024 * 1024)).toFixed(2)} MB`
       : `${Math.round(file.size / 1024)} KB`
 
-    const reader = new FileReader()
-    reader.onload = () => {
-      setDocuments((prev) =>
-        prev.map((d) =>
-          d.id === docId
-            ? {
-                ...d,
-                fileName: file.name,
-                fileSize: sizeStr,
-                fileData: reader.result as string,
-                uploadedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-              }
-            : d
-        )
-      )
-    }
-    reader.readAsDataURL(file)
+    setDocuments((prev) => prev.map((d) => d.id === docId
+      ? { ...d, fileName: file.name, fileSize: sizeStr, file,
+          uploadedAt: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }) }
+      : d))
   }
 
   function handleRemoveFile(docId: string) {
     setDocuments((prev) =>
       prev.map((d) =>
         d.id === docId
-          ? { ...d, fileName: undefined, fileSize: undefined, fileData: undefined, uploadedAt: undefined }
+          ? { ...d, fileName: undefined, fileSize: undefined, file: undefined, uploadedAt: undefined }
           : d
       )
     )
@@ -145,6 +142,37 @@ export default function InstitutionApplyPage({
     intake_name: string
   } | null>(null)
   const [errorMsg, setErrorMsg] = useState("")
+  const [recovering, setRecovering] = useState(true)
+  const recoveryKey = `skillarc:application-slot:${instSlugOrId}`
+
+  async function recoverPreviousUpload() {
+    setRecovering(true)
+    try {
+      const raw = sessionStorage.getItem(recoveryKey)
+      if (!raw) { setRecovering(false); return }
+      const ticket = JSON.parse(raw) as { id: string; secret: string }
+      const response = await fetch("/api/admissions/public-apply/uploads", { method: "DELETE", headers: { "Content-Type": "application/json" }, body: JSON.stringify(ticket) })
+      const cancellation = await response.json()
+      if (!response.ok) throw new Error("Unable to recover your previous application.")
+      if (!cancellation.cancelled) {
+        const check = await fetch("/api/admissions/public-apply/uploads", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...ticket, action: "result" }) })
+        const status = await check.json()
+        if (!check.ok) throw new Error("Unable to recover your previous application.")
+        if (status.result) setSubmittedApp({ referenceCode: status.result.reference_number, applicationId: status.result.id,
+          program_name: "Your selected qualification", intake_name: "Your selected intake" })
+        else if (!["cancelled", "cleaning", "cleaned"].includes(status.state)) throw new Error("Unable to recover your previous application.")
+      }
+      sessionStorage.removeItem(recoveryKey)
+      setRecovering(false)
+    } catch { setErrorMsg("Unable to confirm your previous application. Check your connection and retry recovery.") }
+  }
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void recoverPreviousUpload(), 0)
+    return () => window.clearTimeout(timer)
+    // Recovery runs once for the current institution; the ticket is tab-local.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recoveryKey])
 
   // Load Institution-Specific Meta
   useEffect(() => {
@@ -159,6 +187,7 @@ export default function InstitutionApplyPage({
           setInstitution(target || null)
           setPrograms(data.programs || [])
           setIntakes(data.intakes || [])
+          setIntakeRequired(Boolean(data.intakeRequired))
 
           if (data.programs?.length > 0) {
             setSelectedProgramId(data.programs[0].id)
@@ -176,12 +205,75 @@ export default function InstitutionApplyPage({
     loadMeta()
   }, [instSlugOrId])
 
-  async function handleSubmit(e: React.FormEvent) {
+  function nextStep(form: HTMLFormElement) {
+    if (!form.reportValidity()) return
+    if (step === 1 && !selectedProgramId) {
+      setErrorMsg("Choose an available program to continue.")
+      return
+    }
+    if (step === 1 && intakeRequired && !selectedIntakeId) {
+      setErrorMsg("No intakes are available for applications.")
+      return
+    }
+    const missing = documents.find((doc) => doc.required && !doc.file)
+    if (step === 4 && missing) {
+      setErrorMsg(`Attach ${missing.name} to continue.`)
+      return
+    }
+    setErrorMsg("")
+    setStep(step + 1)
+  }
+
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault()
+    if (step < 5) return nextStep(e.currentTarget)
+    if (submitting) return
     setSubmitting(true)
     setErrorMsg("")
 
     try {
+      if (slotRef.current) {
+        const check = await fetch("/api/admissions/public-apply/uploads", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "result", id: slotRef.current.id, secret: slotRef.current.secret }) })
+        const status = await check.json()
+        if (!check.ok) throw new Error("Unable to confirm the application. Please retry.")
+        if (status.result) {
+          setSubmittedApp({ referenceCode: status.result.reference_number, applicationId: status.result.id,
+            program_name: programs.find(p => p.id === selectedProgramId)?.name || "Selected qualification",
+            intake_name: intakes.find(i => i.id === selectedIntakeId)?.name || "Standard Academic Intake" })
+          slotRef.current = null
+          setHasUploadSlot(false)
+          sessionStorage.removeItem(recoveryKey)
+          return
+        }
+      }
+      const selected = documents.filter((d): d is DocumentItem & { file: File } => Boolean(d.file))
+      if (selected.length > 12 || selected.reduce((sum, d) => sum + d.file.size, 0) > 60 * 1024 * 1024) {
+        throw new Error("Choose up to 12 files, with no more than 60 MiB in total.")
+      }
+      if (selected.length && !slotRef.current) {
+        const response = await fetch("/api/admissions/public-apply/uploads", {
+          method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ institution_id: institution?.id, files: selected.map(d => ({
+            name: d.file.name, type: d.file.type, size: d.file.size, label: d.name,
+          })) }),
+        })
+        const data = await response.json()
+        if (!response.ok) throw new Error(data.error || "Unable to prepare attachments.")
+        slotRef.current = data
+        setHasUploadSlot(true)
+        sessionStorage.setItem(recoveryKey, JSON.stringify({ id: data.id, secret: data.secret }))
+      }
+      if (slotRef.current) {
+        // Persist only the recovery capability, before finalization can start.
+        sessionStorage.setItem(recoveryKey, JSON.stringify({ id: slotRef.current.id, secret: slotRef.current.secret }))
+        // Uploads are write-once. A retry may report a conflict because the
+        // previous upload succeeded; the server checks every complete object.
+        for (const [index, item] of selected.entries()) {
+          const grant = slotRef.current.grants[index]
+          await supabase.storage.from("student-documents").uploadToSignedUrl(grant.path, grant.token, item.file, { contentType: item.file.type })
+        }
+      }
       const payload = {
         institution_id: institution?.id,
         institution_slug: instSlugOrId,
@@ -202,14 +294,8 @@ export default function InstitutionApplyPage({
         visa_type: visaType,
         visa_expiry: visaExpiry,
         english_evidence: englishEvidence,
-        documents: documents
-          .filter((d) => d.fileName)
-          .map((d) => ({
-            name: d.name,
-            document_type: d.type,
-            file_name: d.fileName,
-            file_url: d.fileData || `/uploads/admissions/${d.type.toLowerCase()}.pdf`,
-          })),
+        documents: [],
+        upload_slot: slotRef.current ? { id: slotRef.current.id, secret: slotRef.current.secret } : undefined,
       }
 
       const res = await fetch("/api/admissions/public-apply", {
@@ -230,11 +316,44 @@ export default function InstitutionApplyPage({
         program_name: data.application.program_name,
         intake_name: data.application.intake_name,
       })
+      slotRef.current = null
+      setHasUploadSlot(false)
+      sessionStorage.removeItem(recoveryKey)
     } catch (err: unknown) {
       setErrorMsg(readErrorMessage(err) || "An error occurred while submitting your application.")
     } finally {
       setSubmitting(false)
     }
+  }
+
+  async function cancelUploads() {
+    const slot = slotRef.current
+    if (!slot || submitting) return
+    setSubmitting(true)
+    try {
+      const response = await fetch("/api/admissions/public-apply/uploads", { method: "DELETE",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id: slot.id, secret: slot.secret }) })
+      const data = await response.json()
+      if (!response.ok) throw new Error("Unable to cancel uploads. Please retry.")
+      if (!data.cancelled) {
+        const check = await fetch("/api/admissions/public-apply/uploads", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action: "result", id: slot.id, secret: slot.secret }) })
+        const status = await check.json()
+        if (!check.ok) throw new Error("Unable to confirm the application. Please retry.")
+        if (status.result) {
+          setSubmittedApp({ referenceCode: status.result.reference_number, applicationId: status.result.id,
+            program_name: programs.find(p => p.id === selectedProgramId)?.name || "Selected qualification",
+            intake_name: intakes.find(i => i.id === selectedIntakeId)?.name || "Standard Academic Intake" })
+        } else if (!["cancelled", "cleaning", "cleaned"].includes(status.state)) {
+          throw new Error("Unable to confirm the application. Please retry.")
+        }
+      }
+      slotRef.current = null
+      setHasUploadSlot(false)
+      sessionStorage.removeItem(recoveryKey)
+      setErrorMsg("")
+    } catch (err) { setErrorMsg(readErrorMessage(err) || "Unable to cancel uploads. Please retry.") }
+    finally { setSubmitting(false) }
   }
 
   const steps = [
@@ -318,7 +437,12 @@ export default function InstitutionApplyPage({
           </div>
 
           {/* Success Screen after Submission */}
-          {submittedApp ? (
+          {recovering ? (
+            <div className="rounded-2xl bg-[#14234B] p-6 text-slate-200" role="status">
+              {errorMsg || "Checking for an interrupted application..."}
+              {errorMsg && <button type="button" onClick={recoverPreviousUpload} className="ml-3 underline">Retry</button>}
+            </div>
+          ) : submittedApp ? (
             <motion.div
               initial={{ opacity: 0, scale: 0.96 }}
               animate={{ opacity: 1, scale: 1 }}
@@ -345,7 +469,7 @@ export default function InstitutionApplyPage({
                 <p className="text-[10px] font-bold uppercase tracking-wider font-['Space_Mono',monospace] text-[#EAAD62]">
                   Official Application Reference Code
                 </p>
-                <p className="text-2xl font-black font-['Space_Mono',monospace] text-[#EFEAD8] tracking-widest">
+                <p className="text-2xl font-black font-['Space_Mono',monospace] text-[#EFEAD8] tracking-normal break-all">
                   {submittedApp.referenceCode}
                 </p>
                 <p className="text-[11px] text-slate-400 font-sans">
@@ -355,7 +479,7 @@ export default function InstitutionApplyPage({
 
               <div className="flex flex-col sm:flex-row items-center justify-center gap-3 pt-4">
                 <Link
-                  href={`/apply/status?id=${encodeURIComponent(submittedApp.referenceCode)}`}
+                  href="/apply/status"
                   className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#E57D37] to-[#FF5500] px-6 py-3.5 text-xs font-bold text-[#EFEAD8] shadow-lg shadow-[#FF5500]/25 hover:opacity-95 font-['Space_Grotesk',sans-serif] uppercase tracking-wider"
                 >
                   <span>Track Status & Sign Offer</span>
@@ -378,7 +502,7 @@ export default function InstitutionApplyPage({
                   {steps.map((s) => (
                     <div
                       key={s.num}
-                      onClick={() => s.num < step && setStep(s.num)}
+                      onClick={() => !hasUploadSlot && !submitting && s.num < step && setStep(s.num)}
                       className={`flex items-center gap-2 cursor-pointer transition-all ${
                         step === s.num
                           ? "text-[#E57D37]"
@@ -412,7 +536,7 @@ export default function InstitutionApplyPage({
               {/* Application Form Wizard */}
               <form onSubmit={handleSubmit} className="rounded-3xl border border-[#3A6DAF]/30 bg-[#14234B]/70 p-6 sm:p-10 backdrop-blur-xl shadow-2xl space-y-8">
                 {errorMsg && (
-                  <div className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs font-semibold text-rose-300 flex items-center gap-2">
+                  <div role="alert" className="rounded-2xl border border-rose-500/40 bg-rose-500/10 p-4 text-xs font-semibold text-rose-300 flex items-center gap-2">
                     <Shield className="h-4 w-4 shrink-0 text-rose-400" />
                     <span>{errorMsg}</span>
                   </div>
@@ -472,6 +596,9 @@ export default function InstitutionApplyPage({
                         )}
                       </div>
 
+                      {intakeRequired && intakes.length === 0 && (
+                        <p role="status" className="text-sm text-amber-200">No intakes are available for applications.</p>
+                      )}
                       {intakes.length > 0 && (
                         <div className="pt-2">
                           <label className="block text-xs font-bold uppercase tracking-wider font-['Space_Mono',monospace] text-slate-300 mb-2">
@@ -479,7 +606,9 @@ export default function InstitutionApplyPage({
                           </label>
                           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                             {intakes.map((intake) => (
-                              <div
+                              <button
+                                type="button"
+                                aria-pressed={selectedIntakeId === intake.id}
                                 key={intake.id}
                                 onClick={() => setSelectedIntakeId(intake.id)}
                                 className={`p-3.5 rounded-2xl border cursor-pointer transition-all ${
@@ -488,13 +617,13 @@ export default function InstitutionApplyPage({
                                     : "border-[#3A6DAF]/30 bg-[#0B132B]/60 hover:border-[#EAAD62]/60"
                                 }`}
                               >
-                                <div className="font-bold text-xs text-[#EFEAD8] font-['Space_Grotesk',sans-serif]">
+                                <span className="block font-bold text-xs text-[#EFEAD8] font-['Space_Grotesk',sans-serif]">
                                   {intake.name}
-                                </div>
-                                <div className="text-[10px] text-slate-400 font-['Space_Mono',monospace] mt-1">
+                                </span>
+                                <span className="block text-[10px] text-slate-400 font-['Space_Mono',monospace] mt-1">
                                   Starts: {intake.start_date}
-                                </div>
-                              </div>
+                                </span>
+                              </button>
                             ))}
                           </div>
                         </div>
@@ -754,6 +883,7 @@ export default function InstitutionApplyPage({
                             onChange={(e) => {
                               if (e.target.files?.[0]) {
                                 handleFileSelected(doc.id, e.target.files[0])
+                                e.target.value = ""
                               }
                             }}
                             className="hidden"
@@ -792,7 +922,7 @@ export default function InstitutionApplyPage({
                                   </div>
                                 ) : (
                                   <p className="text-[11px] font-['Space_Mono',monospace] text-slate-400">
-                                    PDF, DOC, JPG or PNG (Max 15MB)
+                                    PDF, Word, JPEG or PNG. Up to 15 MiB per file and 60 MiB in total.
                                   </p>
                                 )}
                               </div>
@@ -918,6 +1048,7 @@ export default function InstitutionApplyPage({
                     <button
                       type="button"
                       onClick={() => setStep(step - 1)}
+                      disabled={hasUploadSlot || submitting}
                       className="flex items-center gap-1.5 px-4 py-2.5 rounded-2xl border border-[#3A6DAF]/40 bg-[#0B132B]/60 text-slate-300 hover:text-[#EFEAD8] text-xs font-bold font-['Space_Grotesk',sans-serif] uppercase tracking-wider transition-all"
                     >
                       <ChevronLeft className="h-4 w-4" /> Back
@@ -928,8 +1059,11 @@ export default function InstitutionApplyPage({
 
                   {step < 5 ? (
                     <button
+                      key="advance"
                       type="button"
-                      onClick={() => setStep(step + 1)}
+                      onClick={(event) => {
+                        if (event.currentTarget.form) nextStep(event.currentTarget.form)
+                      }}
                       className="flex items-center gap-1.5 px-6 py-3 rounded-2xl bg-gradient-to-r from-[#E57D37] to-[#FF5500] text-[#EFEAD8] text-xs font-bold font-['Space_Grotesk',sans-serif] uppercase tracking-wider shadow-lg shadow-[#FF5500]/25 hover:opacity-95 transition-all"
                     >
                       <span>Continue</span>
@@ -937,6 +1071,7 @@ export default function InstitutionApplyPage({
                     </button>
                   ) : (
                     <button
+                      key="submit"
                       type="submit"
                       disabled={submitting}
                       className="flex items-center gap-2 px-8 py-3.5 rounded-2xl bg-gradient-to-r from-[#00C2A8] to-[#059669] text-[#0B132B] text-xs font-black font-['Space_Grotesk',sans-serif] uppercase tracking-widest shadow-lg shadow-[#00C2A8]/25 hover:opacity-95 disabled:opacity-50 transition-all"
@@ -952,6 +1087,10 @@ export default function InstitutionApplyPage({
                     </button>
                   )}
                 </div>
+                {hasUploadSlot && <div className="text-sm text-slate-300">
+                  Retry submission, or cancel these uploads to change your application.
+                  <button type="button" disabled={submitting} onClick={cancelUploads} className="ml-2 underline">Cancel uploads</button>
+                </div>}
               </form>
             </>
           )}

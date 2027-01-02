@@ -48,6 +48,7 @@ const student: AssistantPrincipal = {
   departmentId: null,
   role: "STUDENT",
   isImpersonating: false,
+  features: ["admissions_workflow", "placements"],
 }
 
 const faculty: AssistantPrincipal = {
@@ -81,45 +82,35 @@ test("student timetable scope does not load unrelated academic or domain data", 
     students: { section_id: "section-1", semester: 2, program_id: "program-1", section: { name: "A" }, program: { name: "Computer Science", department_id: null } },
     timetable_slots: [{ day: "Monday", period: 1, subjects: { name: "Algorithms" }, faculty: { name: "Faculty One" } }],
   })
-  const result = await readAuthorizedDashboard(supabase, student, "timetable")
+  const result = await readAuthorizedDashboard(supabase, student, "timetable", supabase)
 
-  assert.match(result.context ?? "", /Algorithms/)
-  assert.ok(supabase.calls.some((call) => call.startsWith("students.")))
-  assert.ok(supabase.calls.some((call) => call.startsWith("timetable_slots.")))
+  assert.match(result.context ?? "", /current timetable and campus closures/)
+  assert.equal(supabase.calls.some((call) => call.startsWith("timetable_slots.")), false)
   for (const forbidden of ["submissions", "assignments", "admissions_applications", "applications", "group_members", "projects", "job_posts", "subject_announcements"]) {
     assert.equal(supabase.calls.some((call) => call.startsWith(`${forbidden}.`)), false, `unexpected ${forbidden} query`)
   }
 })
 
-test("impersonated dashboard reads use the effective student attendance path", async () => {
-  const supabase = mockSupabase({
-    attendance_records: [
-      { status: "PRESENT", attendance_sessions: { subject: { name: "Algorithms", code: "ALG", institution_id: "institution-1" } } },
-      { status: "ABSENT", attendance_sessions: { subject: { name: "Algorithms", code: "ALG", institution_id: "institution-1" } } },
-    ],
-  })
-  const result = await readAuthorizedDashboard(supabase, {
-    ...student,
-    userId: "effective-student-1",
-    actorUserId: "super-admin-1",
-    isImpersonating: true,
-  }, "attendance")
-
-  assert.match(result.context ?? "", /Algorithms/)
-  assert.equal(supabase.calls.some((call) => call.startsWith("rpc:get_student_attendance_summary")), false)
-  assert.ok(supabase.calls.some((call) => call.startsWith("attendance_records.eq:student_id=effective-student-1")))
+test("preview reads never query or expose personal data", async () => {
+  for (const role of ["STUDENT", "PARENT", "FACULTY"] as const) {
+    const supabase = mockSupabase({ attendance_records: [{ status: "PRESENT" }] })
+    const preview = { ...student, role, actorUserId: "super-admin-1", isImpersonating: true }
+    for (const scope of ["all", "profile", "attendance", "admissions"] as const) {
+      assert.deepEqual(await readAuthorizedDashboard(supabase, preview, scope), { context: null, sources: [] })
+    }
+    assert.deepEqual(await searchPermittedDocuments(supabase, preview, "private"), { context: null, sources: [] })
+    assert.deepEqual(supabase.calls, [])
+  }
 })
 
-test("student domain scopes query only their selected domain", async () => {
-  const supabase = mockSupabase({
-    admissions_applications: [{ id: "application-1", status: "APPLIED" }],
-  })
+test("student admissions directs to verification without reading status", async () => {
+  const supabase = mockSupabase({ admissions_applications: [{ status: "APPLIED" }] })
   const result = await readAuthorizedDashboard(supabase, student, "admissions")
-
-  assert.match(result.context ?? "", /APPLIED/)
-  assert.ok(supabase.calls.some((call) => call.startsWith("admissions_applications.")))
-  assert.equal(supabase.calls.some((call) => call.startsWith("students.")), false)
-  assert.equal(supabase.calls.some((call) => call.startsWith("subject_announcements.")), false)
+  assert.match(result.context ?? "", /verify your registered email/)
+  assert.doesNotMatch(result.context ?? "", /APPLIED/)
+  assert.equal(supabase.calls.some((call) => call.startsWith("admissions_applications.")), false)
+  const disabled = await readAuthorizedDashboard(supabase, { ...student, features: [] }, "admissions")
+  assert.doesNotMatch(disabled.context ?? "", /Admissions|APPLIED|tracker/i)
 })
 
 test("faculty submission counts use one batched submission read", async () => {
@@ -127,7 +118,7 @@ test("faculty submission counts use one batched submission read", async () => {
     assignments: [{ id: "assignment-1", title: "Quiz", subjects: { name: "Algorithms" } }, { id: "assignment-2", title: "Lab", subjects: { name: "Systems" } }],
     submissions: [{ assignment_id: "assignment-1" }, { assignment_id: "assignment-1" }, { assignment_id: "assignment-2" }],
   })
-  const result = await readAuthorizedDashboard(supabase, faculty, "faculty_submission_counts")
+  const result = await readAuthorizedDashboard(supabase, faculty, "faculty_submission_counts", supabase)
 
   assert.match(result.context ?? "", /Quiz \(Algorithms\): 2 submissions/)
   assert.match(result.context ?? "", /Lab \(Systems\): 1 submission/)
@@ -146,12 +137,11 @@ test("parent specialized reads use the scoped RPC instead of the all-domain RPC"
       timetable: [{ day: "Monday", period: 1, subject_name: "Algorithms" }],
     }],
   })
-  const result = await readAuthorizedDashboard(supabase, parent, "timetable")
+  const result = await readAuthorizedDashboard(supabase, parent, "attendance", supabase)
 
-  assert.match(result.context ?? "", /Algorithms/)
   assert.ok(supabase.calls.some((call) => call.startsWith("rpc:get_parent_academic_context_scoped:")))
   assert.equal(supabase.calls.some((call) => call.startsWith("rpc:get_parent_academic_context:")), false)
-  assert.match(supabase.calls.find((call) => call.startsWith("rpc:get_parent_academic_context_scoped:")) ?? "", /"p_scope":"timetable"/)
+  assert.match(supabase.calls.find((call) => call.startsWith("rpc:get_parent_academic_context_scoped:")) ?? "", /"p_scope":"attendance"/)
 })
 
 test("full scope retains academic and role-domain reads", async () => {
@@ -163,11 +153,11 @@ test("full scope retains academic and role-domain reads", async () => {
     applications: [{ status: "SHORTLISTED", job_post: { title: "Engineer", institution_id: "institution-1", company: { name: "Company" } } }],
     group_members: [{ group_id: "group-1", project_groups: { group_name: "Group One", project: { title: "Project One" } } }],
   })
-  const result = await readAuthorizedDashboard(supabase, student, "all")
+  const result = await readAuthorizedDashboard(supabase, student, "all", supabase)
 
   assert.match(result.context ?? "", /Algorithms/)
   assert.ok(supabase.calls.some((call) => call.startsWith("rpc:get_student_attendance_summary")))
-  assert.ok(supabase.calls.some((call) => call.startsWith("admissions_applications.")))
+  assert.equal(supabase.calls.some((call) => call.startsWith("admissions_applications.")), false)
   assert.ok(supabase.calls.some((call) => call.startsWith("applications.")))
   assert.ok(supabase.calls.some((call) => call.startsWith("group_members.")))
   assert.ok(supabase.calls.some((call) => call.startsWith("subject_announcements.")))
@@ -188,14 +178,14 @@ test("assistant tools memoize repeated reads for the same scope", async () => {
     students: { section_id: "section-1", semester: 2, program_id: "program-1", section: { name: "A" }, program: { name: "Computer Science", department_id: null } },
     timetable_slots: [{ day: "Monday", period: 1, subjects: { name: "Algorithms" }, faculty: { name: "Faculty One" } }],
   })
-  const tools = createAssistantTools(student, undefined, undefined, async () => supabase)
+  const tools = createAssistantTools(student, undefined, undefined, async () => supabase, async () => supabase)
   const timetableTool = tools.get_my_timetable as unknown as { execute: (input: Record<string, never>) => Promise<string> }
 
   await timetableTool.execute({})
   await timetableTool.execute({})
 
   assert.equal(supabase.calls.filter((call) => call.startsWith("students.select:")).length, 1)
-  assert.equal(supabase.calls.filter((call) => call.startsWith("timetable_slots.select:")).length, 1)
+  assert.equal(supabase.calls.filter((call) => call.startsWith("timetable_slots.select:")).length, 0)
 })
 
 test("document search is disabled until migration readiness is explicitly enabled", async () => {
@@ -237,4 +227,95 @@ test("enabled document search delegates authorization and ranking to the canonic
   else process.env.KNOWLEDGE_SEARCH_ENABLED = previous
   if (previousDimensions === undefined) delete process.env.KNOWLEDGE_EMBEDDING_DIMENSIONS
   else process.env.KNOWLEDGE_EMBEDDING_DIMENSIONS = previousDimensions
+})
+
+test("project tools read membership through the active session and never through an elevated preview", async () => {
+  const elevated = mockSupabase({
+    group_members:[{project_groups:{group_name:"Revoked team",project:{title:"Old allocation"}}}],
+    projects:[{title:"Other instructor"}],
+  })
+  const direct = mockSupabase({
+    group_members:[{project_groups:{group_name:"Current team",project:{title:"Survey"}}}],
+    projects:[{title:"Own project",project_groups:[]}],
+  })
+  const mine = await readAuthorizedDashboard(elevated,student,"project_groups",direct)
+  assert.match(mine.context ?? "",/Current team/)
+  assert.doesNotMatch(mine.context ?? "",/Revoked team/)
+  const staff = await readAuthorizedDashboard(elevated,{...student,role:"FACULTY"},"project_groups",direct)
+  assert.match(staff.context ?? "",/Own project/)
+  assert.equal(elevated.calls.some(call => /^(group_members|projects)\./.test(call)), false)
+  const preview = await readAuthorizedDashboard(elevated,{
+    ...student,actorUserId:"preview",isImpersonating:true,
+  },"all",direct)
+  assert.doesNotMatch(preview.context ?? "",/Revoked team|Current team/)
+  assert.equal(preview.sources.some(s => s.id.includes("project-groups")), false)
+})
+
+test("placement reads are filtered by the signed-in account, with no elevated fallback during previews", async () => {
+  const elevated = mockSupabase({
+    applications:[{status:"SELECTED",job_post:{title:"Foreign role",institution_id:"institution-1"}}],
+    job_posts:[{title:"Hidden opportunity"}],
+  })
+  const session = mockSupabase({
+    applications:[{status:"APPLIED",job_post:{title:"Lab placement",institution_id:"institution-1"}}],
+    job_posts:[{title:"Workshop"}],
+  })
+  const absent = await readAuthorizedDashboard(elevated,student,"placements")
+  assert.doesNotMatch(absent.context ?? "",/Foreign role|Lab placement/)
+  const tools = createAssistantTools(student,undefined,undefined,async () => elevated,async () => session)
+  const placement = tools.get_my_placements as unknown as { execute: (input: Record<string, never>) => Promise<string> }
+  assert.match(await placement.execute({}), /Lab placement/)
+  const mine = await readAuthorizedDashboard(elevated,student,"placements",session)
+  assert.match(mine.context ?? "",/Lab placement/)
+  assert.doesNotMatch(mine.context ?? "",/Foreign role/)
+  const staff = await readAuthorizedDashboard(elevated,{...student,role:"INSTITUTION_ADMIN"},"placements",session)
+  assert.match(staff.context ?? "",/Workshop/)
+  assert.doesNotMatch(staff.context ?? "",/Hidden opportunity/)
+  const preview = await readAuthorizedDashboard(elevated,{
+    ...student,actorUserId:"manager",isImpersonating:true,
+  },"all",session)
+  assert.doesNotMatch(preview.context ?? "",/Foreign role|Lab placement/)
+  assert.equal(elevated.calls.some(c => /^(applications|job_posts)\./.test(c)),false)
+  assert.equal(session.calls.some(c => /resume_url/.test(c)),false)
+})
+
+ test("staff admissions and placements require live feature grants", async () => {
+  const admin = { ...student, role: "INSTITUTION_ADMIN" as const }
+  const enabled = mockSupabase({ admissions_applications: [{ status: "APPLIED" }], job_posts: [{ title: "Engineer" }] })
+  const result = await readAuthorizedDashboard(enabled, admin, "all", enabled)
+  assert.match(result.context ?? "", /APPLIED/)
+  assert.match(result.context ?? "", /Engineer/)
+  const disabled = mockSupabase({ admissions_applications: [{ status: "APPLIED" }], job_posts: [{ title: "Engineer" }] })
+  const blocked = await readAuthorizedDashboard(disabled, { ...admin, features: [] }, "all", disabled)
+  assert.doesNotMatch(blocked.context ?? "", /APPLIED|Engineer/)
+  assert.equal(disabled.calls.some((call) => /^(admissions_applications|job_posts)\./.test(call)), false)
+})
+
+test("knowledge search delegates scoped results to the pre-ranking authorization RPC", async () => {
+  const previous = process.env.KNOWLEDGE_SEARCH_ENABLED
+  process.env.KNOWLEDGE_SEARCH_ENABLED = "true"
+  try {
+    const client = mockSupabase({ "rpc:match_knowledge_chunks": [
+      { id: "good", document_id: "d1", content: "Allowed course", subject_id: "a", section_id: "one" },
+    ] })
+    for (const principal of [student, faculty, { ...student, role: "PARENT" as const }]) {
+      const result = await searchPermittedDocuments(client, principal, "course", client, async () => Array.from({ length: 384 }, () => 0.01))
+      assert.match(result.context ?? "", /Allowed course/)
+    }
+    assert.equal(client.calls.some(call => call.startsWith("faculty_subjects.")), false)
+    assert.equal(client.calls.some(call => /"p_subject_ids":\[\],"p_section_ids":\[\]/.test(call)), true)
+    const revoked = mockSupabase({ "rpc:match_knowledge_chunks": [] })
+    assert.equal((await searchPermittedDocuments(revoked, student, "course", revoked, async () => Array.from({ length: 384 }, () => 0.01))).context, null)
+  } finally { if (previous === undefined) delete process.env.KNOWLEDGE_SEARCH_ENABLED; else process.env.KNOWLEDGE_SEARCH_ENABLED = previous }
+})
+
+test("academic and faculty counts use the signed-in session, not service-role results", async () => {
+  const elevated = mockSupabase({ assignments: [{ id: "old", title: "Revoked coursework", subjects: { name: "Old class" } }], submissions: [{ assignment_id: "old" }] })
+  const session = mockSupabase({ assignments: [{ id: "current", title: "Current coursework", subjects: { name: "Current class" } }], submissions: [{ assignment_id: "current" }] })
+  const assignments = await readAuthorizedDashboard(elevated, faculty, "assignments", session)
+  const counts = await readAuthorizedDashboard(elevated, faculty, "faculty_submission_counts", session)
+  assert.match(assignments.context ?? "", /Current coursework/)
+  assert.match(counts.context ?? "", /Current coursework/)
+  assert.doesNotMatch(`${assignments.context} ${counts.context}`, /Revoked coursework/)
+  assert.equal(elevated.calls.length, 0)
 })

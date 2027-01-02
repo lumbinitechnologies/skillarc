@@ -43,6 +43,18 @@ function assertRows(rows: number[][], expectedCount: number): number[][] {
 }
 
 export async function embedKnowledgeMany(values: string[]): Promise<number[][]> {
+  // Only the isolated local website fixture can select these inert vectors.
+  // An incomplete fixture configuration fails closed instead of loading a model.
+  if (process.env.SKILLARC_KNOWLEDGE_SIMULATION !== undefined) {
+    validateKnowledgeEmbeddingConfig()
+    if (process.env.SKILLARC_KNOWLEDGE_SIMULATION !== "1" ||
+        !process.env.SKILLARC_SIMULATION_KEY?.startsWith("fixture_") ||
+        process.env.NEXT_PUBLIC_SUPABASE_URL !== "http://127.0.0.1:58521" ||
+        process.env.NEXT_PUBLIC_APP_URL !== "http://127.0.0.1:38521") {
+      throw new Error("Invalid knowledge simulation configuration")
+    }
+    return values.map(() => [1, ...Array<number>(knowledgeEmbeddingDimensions() - 1).fill(0)])
+  }
   if (!values.length) return []
   const model = await localModel()
   const embeddings: number[][] = []

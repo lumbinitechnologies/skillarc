@@ -99,12 +99,14 @@ export default async function DepartmentDetailPage({ params }: PageProps) {
     .select("id")
     .eq("name", "timetable_builder")
     .maybeSingle()
+    .throwOnError()
 
   const { data: userPerms = [] } = perm
     ? await adminClient
         .from("user_permissions")
         .select("user_id")
         .eq("permission_id", perm.id)
+        .throwOnError()
     : { data: [] }
 
   const builderUserIds = new Set((userPerms || []).map((up) => up.user_id))
@@ -122,8 +124,17 @@ export default async function DepartmentDetailPage({ params }: PageProps) {
 
   const allSectionsForStats = sectionsAdvisorRes.data ?? []
 
+  // A missing staff row means no employee ID; a failed lookup must not be
+  // mistaken for an empty ID and submitted back by the edit dialog.
+  const facultyIds = (faculty || []).map((f) => f.id)
+  const { data: staffRecords } = facultyIds.length
+    ? await adminClient.from("staff").select("id, employee_id").in("id", facultyIds).throwOnError()
+    : { data: [] }
+  const staffById = new Map((staffRecords || []).map((staff) => [staff.id, staff.employee_id]))
+
   const facultyWithStats = (faculty || []).map((f) => ({
     ...f,
+    employee_id: staffById.get(f.id) ?? null,
     is_timetable_builder: builderUserIds.has(f.id),
     assignedSubjects: facultySubjects.filter((fs) => fs.faculty_id === f.id).length,
     assignedSections: allSectionsForStats.filter((s) => s.faculty_advisor_id === f.id).length,
@@ -164,7 +175,8 @@ export default async function DepartmentDetailPage({ params }: PageProps) {
     .from("users")
     .select("id, name, email")
     .eq("institution_id", institutionId)
-    .in("role", [ROLES.FACULTY, ROLES.HOD, ROLES.PROGRAM_HEAD])
+    .eq("role", ROLES.FACULTY)
+    .eq("is_active", true)
     .order("name")
 
   // 7. Fetch subjects/courses for these programs

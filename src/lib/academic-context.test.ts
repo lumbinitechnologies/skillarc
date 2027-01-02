@@ -117,7 +117,7 @@ test("impersonated student context aggregates effective attendance without the a
   assert.ok(supabase.calls.some((call: string) => call.startsWith("attendance_records.eq:student_id=student-1")))
 })
 
-test("impersonated faculty context aggregates effective attendance without the auth.uid RPC", async () => {
+test("faculty attendance suppresses historical ownership aggregates", async () => {
   const facultyProfile = { ...profile, id: "faculty-1", role: "FACULTY", name: "Faculty One" }
   const supabase = mockSupabase({
     attendance_records: [
@@ -135,10 +135,9 @@ test("impersonated faculty context aggregates effective attendance without the a
     isImpersonating: true,
   })
 
-  assert.match(context ?? "", /Algorithms/)
-  assert.match(context ?? "", /50\.0%/)
+  assert.doesNotMatch(context ?? "", /Algorithms/)
   assert.equal(supabase.calls.some((call: string) => call.startsWith("rpc:get_faculty_attendance_summary")), false)
-  assert.ok(supabase.calls.some((call: string) => call.startsWith("attendance_records.eq:attendance_sessions.faculty_id=faculty-1")))
+  assert.equal(supabase.calls.some((call: string) => call.startsWith("attendance_records.")), false)
 })
 
 test("parent context is obtained only through the linked-child RPC", async () => {

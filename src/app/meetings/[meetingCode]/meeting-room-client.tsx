@@ -33,6 +33,7 @@ import {
 import { supabase } from "@/lib/supabase"
 import {
   endMeetingAction,
+  getMeetingByCodeAction,
   postMeetingMessageAction,
   getMeetingMessagesAction,
   recordJoinMeetingAction,
@@ -161,6 +162,9 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
   const [toast, setToast] = useState<{ message: string; type: "info" | "success" | "warning" | "error" } | null>(null)
   const [meetingSummary, setMeetingSummary] = useState<MeetingSummary | null>(null)
   const [showMeetingSummary, setShowMeetingSummary] = useState(false)
+  const [joined, setJoined] = useState(false)
+  const [videoAttempt, setVideoAttempt] = useState(0)
+  const [videoUnavailable, setVideoUnavailable] = useState(false)
   const joinRecordedRef = useRef(false)
   const leaveRecordedRef = useRef(false)
 
@@ -174,15 +178,7 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     if (!meeting.id) return null
 
     try {
-      const [leaveResult, analyticsResult] = await Promise.all([
-        recordLeaveMeetingAction(meeting.id, user.id),
-        getMeetingAnalyticsAction(meeting.id),
-      ])
-
-      if (!leaveResult.success && !leaveRecordedRef.current) {
-        leaveRecordedRef.current = true
-      }
-
+      const analyticsResult = await getMeetingAnalyticsAction(meeting.id)
       if (!analyticsResult.success || !Array.isArray(analyticsResult.logs)) {
         return null
       }
@@ -231,18 +227,17 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
   }
 
   async function handleEndCall() {
-    if (leaveRecordedRef.current) {
-      setShowMeetingSummary(true)
+    if (leaveRecordedRef.current) return
+    leaveRecordedRef.current = true
+    const result = user.role === "faculty" && meeting.subject_id
+      ? await endMeetingAction(meeting.id, meeting.subject_id)
+      : await recordLeaveMeetingAction(meeting.id)
+    if (!result.success) {
+      leaveRecordedRef.current = false
+      addToast("Could not leave the class. Please try again.", "error")
       return
     }
-
-    leaveRecordedRef.current = true
-    await recordLeaveMeetingAction(meeting.id, user.id)
-
-    if (user.role === "faculty" && meeting.subject_id) {
-      await endMeetingAction(meeting.id, meeting.subject_id)
-    }
-
+    setJoined(false)
     const summary = await buildMeetingSummary()
     setMeetingSummary(summary)
     setShowMeetingSummary(true)
@@ -271,11 +266,25 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
   }
 
   useEffect(() => {
+    if (!joined) return
     let isDisposed = false
     const scriptSrc = `https://${JAAS_DOMAIN}/${JAAS_APP_ID}/external_api.js`
+    let script = document.querySelector<HTMLScriptElement>(`script[src="${scriptSrc}"]`)
+    const timeout = window.setTimeout(onVideoError, 15000)
+
+    function onVideoError() {
+      window.clearTimeout(timeout)
+      if (isDisposed) return
+      if (!window.JitsiMeetExternalAPI) script?.remove()
+      setVideoUnavailable(true)
+    }
 
     function initJaaS() {
-      if (isDisposed || !window.JitsiMeetExternalAPI) return
+      if (isDisposed) return
+      if (!window.JitsiMeetExternalAPI) {
+        onVideoError()
+        return
+      }
       const container = document.getElementById("jaas-container")
       if (!container) return
 
@@ -313,6 +322,8 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
 
       try {
         const api = new window.JitsiMeetExternalAPI(JAAS_DOMAIN, options)
+        jitsiApiRef.current = api
+        window.clearTimeout(timeout)
 
         api.addEventListener("videoMuteStatusChanged", (e) => {
           setIsVideoOn(e.muted === false)
@@ -337,36 +348,39 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
           handleEndCall()
         })
 
-        jitsiApiRef.current = api
       } catch (err) {
         console.error("Failed to initialize 8x8 JaaS:", err)
+        onVideoError()
       }
     }
 
-    const existingScript = document.querySelector(`script[src="${scriptSrc}"]`)
     if (window.JitsiMeetExternalAPI) {
       initJaaS()
-    } else if (existingScript) {
-      existingScript.addEventListener("load", initJaaS)
     } else {
-      const script = document.createElement("script")
-      script.src = scriptSrc
-      script.async = true
-      script.onload = () => {
-        initJaaS()
+      if (!script) {
+        script = document.createElement("script")
+        script.src = scriptSrc
+        script.async = true
       }
-      document.body.appendChild(script)
+      script.addEventListener("load", initJaaS)
+      script.addEventListener("error", onVideoError)
+      if (!script.isConnected) document.body.appendChild(script)
     }
 
     return () => {
       isDisposed = true
+      window.clearTimeout(timeout)
+      script?.removeEventListener("load", initJaaS)
+      script?.removeEventListener("error", onVideoError)
+      if (!window.JitsiMeetExternalAPI) script?.remove()
       if (jitsiApiRef.current) {
         try {
           jitsiApiRef.current.dispose()
         } catch {}
+        jitsiApiRef.current = null
       }
     }
-  }, [meeting.meeting_code, user.name, user.email])
+  }, [joined, meeting.meeting_code, user.name, user.email, videoAttempt])
 
   // Custom Toolbar Controls linked to Jitsi Meet Commands
   const toggleCamera = () => {
@@ -422,23 +436,46 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     const registerJoin = async () => {
       if (!meeting?.id || !user?.id || joinRecordedRef.current) return
       joinRecordedRef.current = true
-      await recordJoinMeetingAction(meeting.id, user.id)
-      refreshParticipants()
+      const result = await recordJoinMeetingAction(meeting.id)
+      if (!result.success) {
+        router.replace(`/dashboard/${user.role}/subjects`)
+        return
+      }
+      setJoined(true)
     }
 
     void registerJoin()
-  }, [meeting?.id, user?.id])
+  }, [meeting?.id, user?.id, user.role, router])
+
+  // Recheck live membership even without a realtime subscription. Database
+  // authorization is evaluated on every read and write including chat.
+  useEffect(() => {
+    if (!joined) return
+    let cancelled = false
+    const timer = window.setInterval(async () => {
+      const check = await getMeetingByCodeAction(meeting.meeting_code)
+      if (!cancelled && !leaveRecordedRef.current && !check.meeting) {
+        setJoined(false)
+        router.replace(`/dashboard/${user.role}/subjects`)
+      }
+    }, 10000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [joined, meeting.meeting_code, user.role, router])
 
   useEffect(() => {
     return () => {
       if (!meeting?.id || !user?.id || leaveRecordedRef.current) return
       leaveRecordedRef.current = true
-      void recordLeaveMeetingAction(meeting.id, user.id)
+      void recordLeaveMeetingAction(meeting.id)
     }
   }, [meeting?.id, user?.id])
 
   // 2. Fetch Chat messages and subscribe to supabase Realtime Channel
   useEffect(() => {
+    if (!joined) return
     const fetchMessages = async () => {
       const res = await getMeetingMessagesAction(meeting.id)
       if (res.success && res.messages) {
@@ -480,7 +517,7 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [meeting.id])
+  }, [joined, meeting.id])
 
   // Scroll chat
   useEffect(() => {
@@ -498,13 +535,14 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     const msg = messageInput.trim()
     setMessageInput("")
 
-    await postMeetingMessageAction(
-      meeting.id,
-      user.institutionId,
-      user.id,
-      user.name,
-      msg
-    )
+    const result = await postMeetingMessageAction(meeting.id, msg)
+    const saved = readMeetingMessage(result.message)
+    if (!result.success || !saved) {
+      setMessageInput(msg)
+      addToast("Unable to send this message. Please try again.", "error")
+      return
+    }
+    setChatMessages(previous => previous.some(item => item.id === saved.id) ? previous : [...previous, saved])
   }
 
   // Meeting timer loop
@@ -664,6 +702,15 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
           >
             {/* JaaS 8x8 Meet Mount Node */}
             <div id="jaas-container" className="w-full h-full" />
+            {videoUnavailable && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950 p-4 text-center text-white">
+                <p role="alert">Video is unavailable. You can retry while staying in the classroom.</p>
+                <button type="button" className="rounded-lg border border-white/30 px-4 py-2 text-sm font-semibold"
+                  onClick={() => { setVideoUnavailable(false); setVideoAttempt(attempt => attempt + 1) }}>
+                  Retry video
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Whiteboard in Fullscreen Mode or on Mobile */}
@@ -1223,5 +1270,3 @@ export function MeetingRoomClient({ user, meeting }: MeetingRoomClientProps) {
     </div>
   )
 }
-
-

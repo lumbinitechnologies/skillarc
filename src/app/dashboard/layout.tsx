@@ -1,5 +1,7 @@
 import Sidebar from "@/components/sidebar"
 import Navbar from "@/components/navbar"
+import { cookies } from "next/headers"
+import { previewCookie } from "@/modules/administration/preview"
 import ImpersonationBanner from "@/components/impersonation-banner"
 import DashboardRouteTransition from "@/components/dashboard-route-transition"
 import { DashboardSessionProvider } from "@/components/dashboard-session-provider"
@@ -14,6 +16,10 @@ export default async function DashboardLayout({
   children: React.ReactNode
 }) {
   const userContext = await getCurrentDashboardSession()
+  // A role preview must not mount the signed-in dashboard's queries or controls.
+  if (userContext?.isImpersonating || (!userContext && (await cookies()).has(previewCookie))) {
+    return children
+  }
 
   return (
     <DashboardSessionProvider value={userContext}>

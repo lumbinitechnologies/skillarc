@@ -1,84 +1,29 @@
-import { errorMessage as readErrorMessage } from "@/lib/error-message"
-import { NextRequest, NextResponse } from "next/server"
-import { createSupabaseAdminClient } from "@/lib/supabase-admin"
-import { getCurrentUserContext } from "@/lib/user-context"
+import { bookEvent, changeEvent, eventBody, forbidden, getEvent, invalid, leaveEvent, withEventUser } from "@/lib/event-api"
 
 export const dynamic = "force-dynamic"
 
-export async function POST(request: NextRequest) {
-  try {
-    const profile = await getCurrentUserContext()
-
-    if (!profile) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    const body = await request.json()
-    const eventId = body.event_id
-
-    if (!eventId) {
-      return NextResponse.json({ error: "event_id is required" }, { status: 400 })
-    }
-
-    const admin = createSupabaseAdminClient()
-
-    // Check if registration already exists
-    const { data: existing } = await admin
-      .from("event_registrations")
-      .select("id")
-      .eq("event_id", eventId)
-      .eq("user_id", profile.id)
-      .maybeSingle()
-
-    if (existing) {
-      return NextResponse.json({ message: "Already registered", data: existing }, { status: 200 })
-    }
-
-    const { data, error } = await admin
-      .from("event_registrations")
-      .insert([{ event_id: eventId, user_id: profile.id }])
-      .select()
-      .single()
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    return NextResponse.json(data, { status: 201 })
-  } catch (err: unknown) {
-    return NextResponse.json({ error: readErrorMessage(err) || "Internal server error" }, { status: 500 })
-  }
+export async function POST(request: Request) {
+  return withEventUser(request, async actor => {
+    const form = bookEvent.safeParse(await eventBody(request))
+    if (!form.success) return invalid()
+    const { event_id, ...receipt } = form.data
+    const event = await getEvent(actor, event_id)
+    if (event instanceof Response) return event
+    if (!event.can_attend) return forbidden()
+    return changeEvent({ ...receipt, id: event.id, action: "register" }, 201)
+  })
 }
 
-export async function DELETE(request: NextRequest) {
-  try {
-    const profile = await getCurrentUserContext()
-
-    if (!profile) {
-      return NextResponse.json({ error: "Unauthorized" }, { status: 401 })
-    }
-
-    const { searchParams } = new URL(request.url)
-    const eventId = searchParams.get("event_id")
-
-    if (!eventId) {
-      return NextResponse.json({ error: "event_id is required" }, { status: 400 })
-    }
-
-    const admin = createSupabaseAdminClient()
-
-    const { error } = await admin
-      .from("event_registrations")
-      .delete()
-      .eq("event_id", eventId)
-      .eq("user_id", profile.id)
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 400 })
-    }
-
-    return NextResponse.json({ success: true })
-  } catch (err: unknown) {
-    return NextResponse.json({ error: readErrorMessage(err) || "Internal server error" }, { status: 500 })
-  }
+export async function DELETE(request: Request) {
+  return withEventUser(request, async actor => {
+    const query = new URL(request.url).searchParams
+    const input = query.size ? Object.fromEntries(query) : await eventBody(request)
+    const form = leaveEvent.safeParse(input)
+    if (!form.success || query.size > 3) return invalid()
+    const { event_id, ...receipt } = form.data
+    const event = await getEvent(actor, event_id)
+    if (event instanceof Response) return event
+    if (!event.can_attend) return forbidden()
+    return changeEvent({ ...receipt, id: event.id, action: "withdraw" })
+  })
 }

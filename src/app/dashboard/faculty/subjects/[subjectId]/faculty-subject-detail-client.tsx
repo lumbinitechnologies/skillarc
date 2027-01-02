@@ -1,8 +1,11 @@
 "use client"
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { relationOne } from "@/lib/academic-content-types"
 import type { AcademicAssignment, RosterStudent, GeneratedTeam, WorksheetPresentation, CourseGroupAllocation, AttendanceEntry, AcademicStudent, AcademicSubmission, CourseAnnouncement, CourseMeeting, CourseProject, CourseGroup, GradebookColumn, GradebookEntry } from "@/lib/academic-content-types"
 
+import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog"
+import { useTeamRequest } from "@/lib/team-request"
 import { useCurrentTime } from "@/hooks/use-current-time"
 
 import { errorMessage as readErrorMessage } from "@/lib/error-message"
@@ -47,7 +50,6 @@ import {
   Sparkles,
   Layers,
   Sliders,
-  Star,
   Printer,
   ChevronUp,
   ChevronDown,
@@ -61,19 +63,17 @@ import {
   createAssignmentAction,
   updateAssignmentAction,
   deleteAssignmentAction,
-  gradeSubmissionAction,
-  runPlagiarismScanAction
 } from "@/app/actions/assignments"
 import {
   createGradeColumnAction,
   deleteGradeColumnAction,
   updateGradeColumnAction,
-  upsertGradeEntryAction,
 } from "@/app/actions/gradebook"
 import { buildGradeValueMap } from "@/lib/gradebook"
 import {
   createMeetingAction,
-  endMeetingAction
+  endMeetingAction,
+  startScheduledMeetingAction
 } from "@/app/actions/meetings"
 import {
   createSubjectAnnouncementAction,
@@ -83,16 +83,18 @@ import {
   createProjectWithGroupsAction,
   updateProjectGroupAction,
   sendProjectGroupUpdateAction,
-  suggestTeamsAIAction,
+  getSubjectStudentsAction,
 } from "@/app/actions/project-groups"
-import { detectAIContent } from "@/lib/ai-detector"
+import { Comparison } from "@/modules/gradebook/Comparison"
 import { supabase } from "@/lib/supabase"
-import { getPrivateStorageHref, makePrivateStorageReference } from "@/lib/private-storage"
-import {
-  getExistingAttendanceAction,
-  saveAttendanceAction
-} from "@/app/dashboard/faculty/attendance/actions"
-import AttendanceOverwriteModal from "@/modules/attendance/components/AttendanceOverwriteModal"
+import { getPrivateStorageHref } from "@/lib/private-storage"
+import { uploadCourseFile } from "@/lib/course-upload"
+import { RegisterNotice, useAttendanceRegister, useCampusToday } from "@/modules/attendance/register"
+
+import { publishedProgress } from "@/lib/gradebook"
+import { GradeCell, Publication, WorkHistory } from "@/modules/gradebook/Publication"
+import { assessment, indexResults, resultKey, type ResultChange, type ResultEvent } from "@/modules/gradebook/results"
+import { saveResults } from "@/app/actions/results"
 
 const EMPTY_DEFAULT_OPTIONS: [] = []
 type FacultyTab = "assignments" | "modules" | "syllabus" | "evaluation" | "grades" | "students" | "meetings" | "attendance" | "announcements"
@@ -105,6 +107,7 @@ function normalizeWorksheetType(value: string): FacultyWorksheetType {
 type FacultyWorksheetType = "Assignment" | "Quiz" | "Coding Assignment" | "Material" | "Syllabus"
 
 interface FacultySubjectDetailClientProps {
+  clock: {zone: string | null, today: string}
   facultyId: string
   facultyName: string
   institutionId: string
@@ -121,13 +124,18 @@ interface FacultySubjectDetailClientProps {
   announcements: CourseAnnouncement[]
   submissions: AcademicSubmission[]
   students: AcademicStudent[]
+  classroomSections: { id: string; name: string }[]
+  comparisonEnabled: boolean
+  videoEnabled: boolean
   meetings: CourseMeeting[]
   projects: CourseProject[]
   gradeColumns?: GradebookColumn[]
   gradeEntries?: GradebookEntry[]
+  resultEvents: ResultEvent[]
 }
 
 export function FacultySubjectDetailClient({
+  clock,
   facultyId,
   facultyName,
   institutionId,
@@ -137,10 +145,14 @@ export function FacultySubjectDetailClient({
   announcements,
   submissions,
   students,
+  classroomSections,
+  comparisonEnabled,
+  videoEnabled,
   meetings,
   projects,
   gradeColumns = EMPTY_DEFAULT_OPTIONS,
   gradeEntries = EMPTY_DEFAULT_OPTIONS,
+  resultEvents,
 }: FacultySubjectDetailClientProps) {
   const [activeTab, setActiveTab] = useState<FacultyTab>("assignments")
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -163,20 +175,15 @@ export function FacultySubjectDetailClient({
   const [maxTeamSize, setMaxTeamSize] = useState(4)
   const [selectedStudentIds, setSelectedStudentIds] = useState<string[]>([])
 
-  // Separation settings
-  const [teamCount, setTeamCount] = useState(3)
-  const [themeId, setThemeId] = useState("classic")
-  const [focus, setFocus] = useState<"skill_balance" | "role_distribution" | "random">("skill_balance")
-
-  // Allocation Outcome
+  const [teamError, setTeamError] = useState("")
+  const projectRequest = useTeamRequest()
+  const noticeRequest = useTeamRequest()
   const [generatedTeams, setGeneratedTeams] = useState<GeneratedTeam[]>([])
-  const [overallFeedback, setOverallFeedback] = useState("")
-  const [allocating, setAllocating] = useState(false)
   const [saving, setSaving] = useState(false)
-  const [expandedProjId, setExpandedProjId] = useState<string | null>(null)
   const [allocateTab, setAllocateTab] = useState<"projects" | "allocate" | "auto">("projects")
   const [autoGroupSize, setAutoGroupSize] = useState(4)
   const [projectSectionFilter, setProjectSectionFilter] = useState("all")
+  const [editorRoster, setEditorRoster] = useState<RosterStudent[]>([])
   const [editingGroup, setEditingGroup] = useState<CourseGroup | null>(null)
   const [editingGroupName, setEditingGroupName] = useState("")
   const [editingMemberIds, setEditingMemberIds] = useState<string[]>([])
@@ -188,28 +195,26 @@ export function FacultySubjectDetailClient({
 
   // Local Toast notification
   const [toast, setToast] = useState<{ message: string; type: "success" | "info" | "warning" } | null>(null)
+  const toastTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const dismissToast = () => {
+    if (toastTimer.current !== null) clearTimeout(toastTimer.current)
+    toastTimer.current = null
+    setToast(null)
+  }
+  useEffect(() => () => {
+    if (toastTimer.current !== null) clearTimeout(toastTimer.current)
+  }, [])
   const triggerToast = (msg: string, type: "success" | "info" | "warning" = "success") => {
+    if (toastTimer.current !== null) clearTimeout(toastTimer.current)
     setToast({ message: msg, type })
-    setTimeout(() => setToast(null), 3000)
+    toastTimer.current = setTimeout(() => {
+      toastTimer.current = null
+      setToast(null)
+    }, 3000)
   }
 
-  // Local submissions & Plagiarism state
+  // Keep submissions aligned with confirmed server revisions.
   const [localSubmissions, setLocalSubmissions] = useState<AcademicSubmission[]>(submissions)
-  const [isScanningPlagiarism, setIsScanningPlagiarism] = useState(false)
-  // Keyed by submission ID — stores the latest Gemini scan result for display
-  const [scanResults, setScanResults] = useState<Record<string, {
-    aiVerdict?: string
-    aiConfidence?: string
-    aiSummary?: string
-    aiSignals?: Record<string, boolean>
-    usedGemini?: boolean
-  }>>({})
-  const [plagiarismScanResult, setPlagiarismScanResult] = useState<{
-    rate: number
-    risk: string
-    matchedStudent: string
-  } | null>(null)
-
   const [resetInputs0, setResetInputs0] = useState<readonly unknown[] | null>(null)
   const nextResetInputs0 = [submissions]
   if (resetInputs0 === null || nextResetInputs0.some((value, index) => !Object.is(value, resetInputs0[index]))) {
@@ -233,23 +238,14 @@ export function FacultySubjectDetailClient({
   const [selectedSection, setSelectedSection] = useState(sections[0]?.id || "")
   const [selectedGradeSection, setSelectedGradeSection] = useState(sections[0]?.id || "")
   const [studentPanelTab, setStudentPanelTab] = useState<"students" | "project_groups">("students")
-  const [selectedDate, setSelectedDate] = useState(() => new Date().toISOString().slice(0, 10))
+  const [selectedDate, setSelectedDate] = useState(clock.today)
   const [selectedPeriod, setSelectedPeriod] = useState("")
-  const [attendance, setAttendance] = useState<Record<string, string>>({})
-  const [isSaving, setIsSaving] = useState(false)
+  const todayIso = useCampusToday(clock)
+  const isFutureAttendanceDate = selectedDate > todayIso
+  const register = useAttendanceRegister(selectedSection, subject.id, selectedDate, Number(selectedPeriod) || null)
+  const { attendance, setAttendance, handleStatusChange, roster: filteredStudents, isSaving } = register
   const [isPrintModalOpen, setIsPrintModalOpen] = useState(false)
   const [isGradePrintModalOpen, setIsGradePrintModalOpen] = useState(false)
-  const [sessionNotice, setSessionNotice] = useState<string | null>(null)
-  const [attendanceConflict, setAttendanceConflict] = useState<{
-    isConflict: boolean
-    loggedByFacultyName: string
-    loggedByFacultyEmail?: string
-    loggedSubjectName?: string
-    loggedSubjectCode?: string
-    loggedSessionNotes?: string
-  } | null>(null)
-  const [isAttendanceOverwriteModalOpen, setIsAttendanceOverwriteModalOpen] = useState(false)
-
   const [assignmentGradeColumns, setAssignmentGradeColumns] = useState<Array<{ id: string; label: string; max_score: number; weight: number }>>([])
   const [customGradeColumns, setCustomGradeColumns] = useState<Array<{ id: string; label: string; max_score: number; weight: number }>>(
     (gradeColumns ?? []).map((column) => ({
@@ -259,7 +255,17 @@ export function FacultySubjectDetailClient({
       weight: Number(column.weight ?? 0),
     }))
   )
-  const [gradeValues, setGradeValues] = useState<Record<string, Record<string, string>>>(() => buildGradeValueMap(gradeEntries || []))
+  // Published snapshots come from the same records as student views. Keep
+  // the instructor's revision history out of totals, printouts and CSV.
+  const gradeValues = React.useMemo(() => buildGradeValueMap(gradeEntries), [gradeEntries])
+  const [confirmedEvents, setConfirmedEvents] = useState<ResultEvent[]>([])
+  const resultIndex = React.useMemo(() => indexResults(resultEvents, confirmedEvents), [resultEvents, confirmedEvents])
+  const columnState = (target_id:string, student_id:string) =>
+    assessment(resultIndex, {kind:"column",target_id,student_id})
+  const submissionState = (sub:AcademicSubmission) =>
+    assessment(resultIndex, {kind:"submission",target_id:sub.id,student_id:sub.student_id}, sub.revision ?? 1)
+  const hasMarks = (columnId:string) => gradeEntries.some(row => row.column_id === columnId)
+    || resultEvents.some(row => row.kind === "column" && row.target_id === columnId)
   const [gradeWeightMode, setGradeWeightMode] = useState<"percentage" | "marks">("percentage")
 
   const [previousSource0, setPreviousSource0] = React.useState<readonly unknown[] | null>(null)
@@ -289,7 +295,7 @@ export function FacultySubjectDetailClient({
     const map: Record<string, Record<string, number | null>> = {}
     submissions.forEach((sub) => {
       if (!map[sub.student_id]) map[sub.student_id] = {}
-      map[sub.student_id][sub.assignment_id] = sub.grade
+      map[sub.student_id][sub.assignment_id] = sub.status === "graded" ? sub.grade : null
     })
     return map
   }, [submissions])
@@ -324,29 +330,6 @@ export function FacultySubjectDetailClient({
       triggerToast("Grade column added.", "success")
     } else {
       triggerToast(result.error || "Failed to add column.", "warning")
-    }
-  }
-
-  const handleGradeValueChange = async (studentId: string, colId: string, value: string) => {
-    setGradeValues((prev) => ({
-      ...prev,
-      [studentId]: {
-        ...prev[studentId],
-        [colId]: value,
-      },
-    }))
-
-    const result = await upsertGradeEntryAction({
-      column_id: colId,
-      student_id: studentId,
-      score: value,
-      feedback: null,
-      graded_by: facultyId,
-      subject_id: subject.id,
-    })
-
-    if (!result.success) {
-      triggerToast(result.error || "Failed to save grade.", "warning")
     }
   }
 
@@ -393,42 +376,22 @@ export function FacultySubjectDetailClient({
     }
 
     setCustomGradeColumns((prev) => prev.filter((col) => col.id !== colId))
-    setGradeValues((prev) => {
-      const updated: Record<string, Record<string, string>> = {}
-      Object.entries(prev).forEach(([studentId, grades]) => {
-        const filteredGrades: Record<string, string> = {}
-        Object.entries(grades).forEach(([gradeColId, value]) => {
-          if (gradeColId !== colId) {
-            filteredGrades[gradeColId] = value
-          }
-        })
-        updated[studentId] = filteredGrades
-      })
-      return updated
-    })
   }
 
   const getAssignmentGradeForStudent = (studentId: string, assignmentId: string) => {
     return assignmentGradesByStudent[studentId]?.[assignmentId] ?? null
   }
 
-  const computeStudentTotal = (studentId: string) => {
-    const assignmentSum = assignmentGradeColumns.reduce((sum, col) => {
-      const grade = getAssignmentGradeForStudent(studentId, col.id)
-      if (!Number.isFinite(Number(grade)) || col.max_score <= 0) return sum
-      return sum + (Number(grade) / col.max_score) * col.weight
-    }, 0)
-
-    const customSum = customGradeColumns.reduce((sum, col) => {
-      const value = Number(gradeValues[studentId]?.[col.id])
-      if (!Number.isFinite(value)) return sum
-      if (gradeWeightMode === "marks") {
-        return sum + Math.min(value, col.weight)
-      }
-      return sum + (value * col.weight) / 100
-    }, 0)
-
-    return Number((assignmentSum + customSum).toFixed(1))
+  const studentProgress = (studentId:string) => {
+    const progress = publishedProgress([
+      ...assignmentGradeColumns.map(col=>({...col,score:getAssignmentGradeForStudent(studentId,col.id)})),
+      ...customGradeColumns.map(col=>({...col,score:gradeValues[studentId]?.[col.id]})),
+    ])
+    if (progress.percentage == null) return "—"
+    return <>
+      {gradeWeightMode === "marks" ? progress.points+"/"+progress.possible : progress.percentage+"%"}
+      {progress.preview!=null && <small className="block text-slate-500">Weight preview · {progress.preview}</small>}
+    </>
   }
 
   const [resetInputs1, setResetInputs1] = useState<readonly unknown[] | null>(null)
@@ -441,10 +404,6 @@ export function FacultySubjectDetailClient({
   }
 
 
-  const filteredStudents = React.useMemo(() => {
-    return students.filter(student => student.section_id === selectedSection)
-  }, [students, selectedSection])
-
   const markedCount = Object.keys(attendance).length
   const totalStudents = filteredStudents.length
   const completionPercent = totalStudents ? Math.round((markedCount / totalStudents) * 100) : 0
@@ -452,120 +411,12 @@ export function FacultySubjectDetailClient({
   const absentCount = Object.values(attendance).filter((value) => value === "Absent").length
   const lateCount = Object.values(attendance).filter((value) => value === "Late").length
 
-  useEffect(() => {
-    let isActive = true
-
-    async function loadExistingSession() {
-      if (!selectedSection || !selectedDate || !selectedPeriod) {
-        if (isActive) {
-          setAttendance({})
-          setSessionNotice(null)
-          setAttendanceConflict(null)
-        }
-        return
-      }
-
-      const periodValue = parseInt(selectedPeriod, 10)
-      if (isNaN(periodValue)) return
-
-      const result = await getExistingAttendanceAction({
-        subjectId: subject.id,
-        sectionId: selectedSection,
-        attendanceDate: selectedDate,
-        period: periodValue,
-      })
-
-      if (!isActive) return
-
-      if (result.success && result.exists) {
-        setAttendance(result.records ?? {})
-        if (result.isLoggedByOther) {
-          setAttendanceConflict({
-            isConflict: true,
-            loggedByFacultyName: result.loggedByFacultyName || "Another Faculty",
-            loggedByFacultyEmail: result.loggedByFacultyEmail || "",
-            loggedSubjectName: result.loggedSubjectName || "",
-            loggedSubjectCode: result.loggedSubjectCode || "",
-            loggedSessionNotes: result.sessionNotes || "",
-          })
-          setSessionNotice(
-            `Attendance for this slot was originally recorded by ${result.loggedByFacultyName || "another faculty member"}${result.loggedSubjectCode ? ` (${result.loggedSubjectCode})` : ""}. Any changes will prompt an overwrite confirmation.`
-          )
-        } else {
-          setAttendanceConflict(null)
-          setSessionNotice("Existing attendance found for this session. You can edit and save it again.")
-        }
-      } else {
-        setAttendance({})
-        setSessionNotice(null)
-        setAttendanceConflict(null)
-      }
-    }
-
-    loadExistingSession()
-
-    return () => {
-      isActive = false
-    }
-  }, [selectedDate, selectedPeriod, selectedSection, subject.id])
-
-  const handleStatusChange = (studentId: string, status: string) => {
-    setAttendance((prev) => ({
-      ...prev,
-      [studentId]: status,
-    }))
-  }
-
   const handleMarkAllPresent = () => {
     const newAttendance: Record<string, string> = {}
     filteredStudents.forEach((student) => {
       newAttendance[student.id] = "Present"
     })
     setAttendance(newAttendance)
-  }
-
-  const attendanceNow = useCurrentTime()
-  const todayIso = attendanceNow ? new Date(attendanceNow).toISOString().slice(0, 10) : ""
-  const isFutureAttendanceDate = selectedDate > todayIso
-
-  const executeAttendanceSave = async () => {
-    setIsSaving(true)
-    const periodValue = parseInt(selectedPeriod, 10)
-    const result = await saveAttendanceAction({
-      subjectId: subject.id,
-      sectionId: selectedSection,
-      attendanceDate: selectedDate,
-      period: periodValue,
-      records: attendance,
-    })
-    setIsSaving(false)
-    setIsAttendanceOverwriteModalOpen(false)
-    if (result.success) {
-      setAttendanceConflict(null)
-      triggerToast("Attendance saved successfully!", "success")
-      setSessionNotice("Attendance records saved successfully.")
-    } else {
-      triggerToast(result.error || "Failed to save attendance.", "warning")
-    }
-  }
-
-  const handleSaveAttendance = async () => {
-    if (!selectedSection || !selectedDate || !selectedPeriod) {
-      triggerToast("Please set section, date, and period.", "warning")
-      return
-    }
-
-    if (selectedDate > todayIso) {
-      triggerToast("Attendance cannot be logged for future dates. Please select today or an earlier date.", "warning")
-      return
-    }
-
-    if (attendanceConflict?.isConflict) {
-      setIsAttendanceOverwriteModalOpen(true)
-      return
-    }
-
-    await executeAttendanceSave()
   }
 
   const [resetInputs2, setResetInputs2] = useState<readonly unknown[] | null>(null)
@@ -578,6 +429,7 @@ export function FacultySubjectDetailClient({
   }
 
   useEffect(() => {
+    if (!videoEnabled) return
     const channel = supabase
       .channel("live_meetings_channel")
       .on<CourseMeeting>(
@@ -601,7 +453,7 @@ export function FacultySubjectDetailClient({
     return () => {
       supabase.removeChannel(channel)
     }
-  }, [subject.id])
+  }, [subject.id, videoEnabled])
 
   const handleStartInstantMeeting = async (title: string, sectionId: string) => {
     if (!title.trim() || !sectionId) {
@@ -613,12 +465,11 @@ export function FacultySubjectDetailClient({
       title: title.trim(),
       subject_id: subject.id,
       section_id: sectionId,
-      faculty_id: facultyId,
-      institution_id: institutionId,
       meeting_type: "instant"
     })
     setIsStartingMeeting(false)
     if (res.success && res.meeting) {
+      setLocalMeetings(prev => [res.meeting, ...prev.filter(item => item.id !== res.meeting.id)])
       window.open(`/meetings/${res.meeting.meeting_code}`, "_blank")
     } else {
       alert("Error starting meeting: " + res.error)
@@ -635,19 +486,29 @@ export function FacultySubjectDetailClient({
       title: meetTitle.trim(),
       subject_id: subject.id,
       section_id: meetSectionId,
-      faculty_id: facultyId,
-      institution_id: institutionId,
       meeting_type: "scheduled",
-      scheduled_start: new Date(meetStart).toISOString(),
-      scheduled_end: new Date(meetEnd).toISOString()
+      scheduled_start: meetStart,
+      scheduled_end: meetEnd
     })
     setIsStartingMeeting(false)
-    if (res.success) {
+    if (res.success && res.meeting) {
+      setLocalMeetings(prev => [res.meeting, ...prev.filter(item => item.id !== res.meeting.id)])
       setIsCreateMeetingModalOpen(false)
       setMeetTitle("")
       triggerToast("Meeting scheduled successfully!", "success")
     } else {
       alert("Error scheduling meeting: " + res.error)
+    }
+  }
+
+  const handleStartScheduledMeeting = async (meetId: string) => {
+    setIsStartingMeeting(true)
+    const res = await startScheduledMeetingAction(meetId, subject.id)
+    setIsStartingMeeting(false)
+    if (res.success && res.meeting) {
+      setLocalMeetings(prev => prev.map(item => item.id === meetId ? res.meeting : item))
+    } else {
+      alert("Error starting meeting: " + res.error)
     }
   }
 
@@ -684,7 +545,10 @@ export function FacultySubjectDetailClient({
 
   const getSubmissionStats = (assignmentId: string) => {
     const subs = submissions.filter(s => s.assignment_id === assignmentId)
-    const graded = subs.filter(s => s.status === "graded").length
+    const graded = subs.filter(s => {
+      const state = submissionState(s)
+      return state.draft || (!state.latest && s.status === "graded")
+    }).length
     return { total: subs.length, graded, pending: subs.length - graded }
   }
 
@@ -702,7 +566,6 @@ export function FacultySubjectDetailClient({
     const sectionIds = sections.map(s => s.id)
     const res = await createSubjectAnnouncementAction({
       subject_id: subject.id,
-      faculty_id: facultyId,
       title: `${subject.name} Announcement`,
       description: announcementText.trim(),
       section_ids: sectionIds,
@@ -720,8 +583,8 @@ export function FacultySubjectDetailClient({
   }
 
   const handleDeleteAssignment = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this coursework? This will also delete all student submissions.")) return
-    const res = await deleteAssignmentAction(id, subject.id)
+    if (!confirm("Remove this coursework? Saved and submitted work is protected.")) return
+    const res = await deleteAssignmentAction(id, subject.id, assignments.find(item=>item.id===id)?.updated_at)
     if (!res.success) {
       alert("Error deleting coursework: " + res.error)
     }
@@ -743,8 +606,11 @@ export function FacultySubjectDetailClient({
       .filter(s => s.assignment_id === assignmentId)
       .map(s => {
         const student = studentMap.get(s.student_id)
+        const state = submissionState(s)
         return {
           ...s,
+          assessment:state,
+          reviewed:!!state.draft || (!state.latest && s.status === "graded"),
           studentName: student?.name || "Unknown Student",
           studentProfileImageUrl: student?.profile_image_url || null,
           rollNo: student?.email?.split("@")[0].toUpperCase() || "N/A",
@@ -792,7 +658,7 @@ export function FacultySubjectDetailClient({
         `"${st.name || ""}"`,
         `"${st.sectionName || ""}"`,
         `"not_submitted"`,
-        `"0"`,
+        `""`,
         `"${selectedGradingAssignment.max_score || 100}"`,
         `""`,
         `"No submission"`
@@ -808,180 +674,95 @@ export function FacultySubjectDetailClient({
     document.body.removeChild(link)
   }
 
-  const pendingGrading = activeGradingSubmissions.filter(s => s.status === "pending")
-  const gradedGrading = activeGradingSubmissions.filter(s => s.status === "graded")
+  const pendingGrading = activeGradingSubmissions.filter(s => !s.reviewed)
+  const gradedGrading = activeGradingSubmissions.filter(s => s.reviewed)
+  const publishable = gradedGrading.filter(s => s.assessment.canPublish)
+  const columnDrafts = gradebookStudents.flatMap(student => customGradeColumns
+    .map(column => columnState(column.id,student.id))
+    .filter(state => state.canPublish))
   const activeQueueList = activeQueueTab === "pending" ? pendingGrading : gradedGrading
   const currentSub = activeQueueList[currentEvalIdx] || null
-  const aiResultText = currentSub
-    ? [
-        currentSub.code_content,
-        currentSub.feedback,
-        Array.isArray(currentSub.quiz_answers)
-          ? currentSub.quiz_answers.map((a) => String(a ?? "")).join(" ")
-          : typeof currentSub.quiz_answers === "string"
-          ? currentSub.quiz_answers
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" ")
-    : ""
-  const aiResult = currentSub ? detectAIContent(aiResultText) : null
-
   const [resetInputs3, setResetInputs3] = useState<readonly unknown[] | null>(null)
-  const nextResetInputs3 = [currentSub?.id, activeQueueTab]
+  const nextResetInputs3 = [currentSub?.id, currentSub?.revision, currentSub?.assessment.latest?.sequence, activeQueueTab]
   if (resetInputs3 === null || nextResetInputs3.some((value, index) => !Object.is(value, resetInputs3[index]))) {
     setResetInputs3(nextResetInputs3)
 
-    if (currentSub) {
-      if (currentSub.status === "graded") {
-        setScoreInput(currentSub.grade != null ? String(currentSub.grade) : "")
-        setFeedbackInput(currentSub.feedback || "")
-      } else {
-        setScoreInput("")
-        setFeedbackInput("")
-      }
-    } else {
-      setScoreInput("")
-      setFeedbackInput("")
-    }
-
+    const editable = currentSub?.assessment.draft
+    const score = editable ? editable.score : currentSub?.reviewed ? currentSub.grade : null
+    setScoreInput(score != null ? String(score) : "")
+    setFeedbackInput((editable ? editable.feedback : currentSub?.reviewed ? currentSub.feedback : null) ?? "")
   }
 
-  const handleSaveGrade = async () => {
-    if (!currentSub || !scoreInput) return
+  const persistResults = async (changes:ResultChange[]):Promise<boolean> => {
+    if (isSavingGrade || !changes.length) return false
     setIsSavingGrade(true)
     try {
-      const score = Number(scoreInput)
-      if (isNaN(score) || score < 0 || score > (selectedGradingAssignment?.max_score || 100)) {
-        setToast({
-          message: `Please enter a valid score between 0 and ${selectedGradingAssignment?.max_score || 100}.`,
-          type: "warning"
-        })
-        setIsSavingGrade(false)
-        return
+      const result = await saveResults(changes)
+      if (!result.ok) {
+        triggerToast(result.error, "warning")
+        return false
       }
-
-      const res = await gradeSubmissionAction(
-        currentSub.id,
-        score,
-        feedbackInput,
-        subject.id
-      )
-
-      if (res.success) {
-        setLocalSubmissions((prev) =>
-          prev.map((s) =>
-            s.id === currentSub.id
-              ? { ...s, grade: score, feedback: feedbackInput, status: "graded" }
-              : s
-          )
-        )
-        setToast({ message: "Grade saved successfully!", type: "success" })
-
-        // Adjust index if we graded the last pending item
-        if (activeQueueTab === "pending") {
-          const remainingPendingCount = pendingGrading.length - 1
-          if (remainingPendingCount === 0) {
-            setCurrentEvalIdx(0)
-          } else if (currentEvalIdx >= remainingPendingCount) {
-            setCurrentEvalIdx(remainingPendingCount - 1)
-          }
-        }
-      } else {
-        setToast({ message: `Error saving grade: ${res.error || "Unknown error"}`, type: "warning" })
-      }
-    } catch (err: unknown) {
-      console.error("Save grade error:", err)
-      setToast({ message: `Failed to save grade: ${readErrorMessage(err) || "Unknown error"}`, type: "warning" })
+      // A confirmed server action can return before the refreshed history prop.
+      // Keep its revision visible so a following decision uses the correct sequence.
+      const synced = new Set(resultEvents.map(event=>resultKey(event)+"/"+event.sequence))
+      setConfirmedEvents(previous=>[...previous.filter(event=>!synced.has(resultKey(event)+"/"+event.sequence)),...result.events])
+      const action = changes[0].action
+      triggerToast(action === "draft" ? "Draft saved. Only assigned faculty can review it."
+        : action === "publish" ? "Results published." : "Result unpublished.")
+      return true
+    } catch {
+      triggerToast("Could not confirm the change. Reload before trying again.", "warning")
+      return false
     } finally {
       setIsSavingGrade(false)
     }
   }
 
-  // --- PROJECT GROUP ALLOCATION CONFIGURATION & UTILS ---
-  const POPULAR_ROLES = [
-    "Frontend Developer",
-    "Backend Developer",
-    "Fullstack Engineer",
-    "UI/UX Designer",
-    "Product Manager",
-    "QA Specialist",
-    "DevOps Engineer",
-    "Data Scientist",
-    "Embedded Engineer",
-    "Hardware Specialist"
-  ]
-
-  const SQUAD_THEMES = [
-    { name: "Fantasy Adventurers 🧙‍♂️", id: "fantasy", description: "Guilds of Mages, Rogues, and Warriors." },
-    { name: "Sci-Fi Starfleets 🚀", id: "scifi", description: "Cosmic task forces exploring deep space." },
-    { name: "Mighty Animals 🦁", id: "animal", description: "Apex predator alliances." },
-    { name: "Neon Cyber Hackers 💻", id: "cyber", description: "Consortium of netrunners and coders." },
-    { name: "Classic Numbered Squads 📋", id: "classic", description: "Professional, straightforward naming." }
-  ]
-
-  const THEME_NAMES: Record<string, { names: string[]; mottos: string[]; descriptions: string[] }> = {
-    fantasy: {
-      names: ["Aether Wizards", "Shadow Guild", "Crimson Paladins", "Iron Vanguard", "Dragon Sentinels", "Mystic Nomads"],
-      mottos: ["Through fire and arcane knowledge!", "We strike from the unseen shadows.", "Valiance is our shield.", "Unbreakable like deep mountain stone."],
-      descriptions: ["Esoteric knowledge and strategic planning.", "Agility, deception, and speed.", "Divine defense and support healing."]
-    },
-    scifi: {
-      names: ["Hyperion Crew", "Andromeda Sector", "Nebula Raiders", "Chronos Division", "Solar Sentries"],
-      mottos: ["To the edge of the universe!", "Boundless stars, unbroken vision.", "Collect, adapt, and fly."],
-      descriptions: ["Interstellar intelligence and warp technology.", "Planetary colonization and resource gathering.", "Aggressive tactical squadron equipped with shields."]
-    },
-    animal: {
-      names: ["Apex Panthers", "Grizzly Syndicate", "Viper Strike Force", "Golden Eagles", "Timber Wolves"],
-      mottos: ["Unseen stalkers of the night!", "Raw power, unbreakable resolve.", "One strike, absolute resolve."],
-      descriptions: ["Swift, quiet deployment and adaptation.", "Powerhouse squad built to handle workload.", "Calculated precision operations."]
-    },
-    cyber: {
-      names: ["Netrunners Prime", "Buffer Overlords", "Quantum Daemons", "Circuit Breakers", "Zero-Day Syndicate"],
-      mottos: ["We code the reality.", "Overriding limits in real time.", "Entangled in superior strategy."],
-      descriptions: ["Deep-penetration security and network routing.", "Heavy-compute optimization and pipelines.", "Neural nets and mathematical regressions."]
-    },
-    classic: {
-      names: ["Squad Alpha", "Squad Beta", "Squad Gamma", "Squad Delta", "Squad Epsilon"],
-      mottos: ["First in priority, first in result.", "Synergy through continuous balance.", "The solid foundation of operations."],
-      descriptions: ["Foundational core squad focused on primary execution.", "Secondary strategic squad specializing in modular support.", "Analytics and verification wing."]
-    }
-  }
-
-  function handleSectionChange(secId: string) {
-    setSelectedSectionId(secId)
-    if (!secId) {
-      setRoster([])
+  const handleSaveGrade = async () => {
+    if (!currentSub) return
+    const score = Number(scoreInput)
+    const max = selectedGradingAssignment?.max_score ?? 100
+    if (!scoreInput.trim() || !Number.isFinite(score) || score < 0 || score > max) {
+      triggerToast("Please enter a valid score between 0 and " + max + ".", "warning")
       return
     }
+    const saved = await persistResults([{...currentSub.assessment.change("draft"),score,feedback:feedbackInput}])
+    if (saved && activeQueueTab === "pending" && currentEvalIdx >= pendingGrading.length - 1) {
+      setCurrentEvalIdx(Math.max(0, pendingGrading.length - 2))
+    }
+  }
+  const editedGrade = currentSub?.assessment.draft
+  const unsavedGrade = !!editedGrade && (scoreInput !== String(editedGrade.score)
+    || feedbackInput !== (editedGrade.feedback ?? ""))
 
-    const filtered = students.filter((s) => s.section_id === secId)
-    const enriched = filtered.map((st, i: number) => ({
-      id: st.id,
-      name: st.name,
-      email: st.email,
-      registration_number: st.registration_number,
-      role: POPULAR_ROLES[i % POPULAR_ROLES.length],
-      skill: (i % 3) + 3,
-      gender: i % 2 === 0 ? "Male" : "Female"
-    }))
-    setRoster(enriched)
+  // --- PROJECT GROUP ALLOCATION CONFIGURATION & UTILS ---
+  async function handleSectionChange(secId: string) {
+    setSelectedSectionId(secId)
+    setSelectedStudentIds([])
+    setGeneratedTeams([])
+    setRoster([])
+    if (!secId) return
+    setLoadingRoster(true)
+    const active = await getSubjectStudentsAction(subject.id, secId).catch(() => null)
+    if (active) setRoster(active)
+    else triggerToast("Could not load current enrolments. Reselect this class to try again.", "warning")
+    setLoadingRoster(false)
   }
 
-  function getGroupSectionId(group: CourseGroup) {
-    const memberIds = (group.group_members || []).map((member) => member.student_id)
-    const memberSections = memberIds
-      .map((memberId: string) => students.find((student) => student.id === memberId)?.section_id)
-      .filter(Boolean)
-    return memberSections.length > 0 && memberSections.every((sectionId) => sectionId === memberSections[0])
-      ? memberSections[0]
-      : null
-  }
-
-  function openGroupEditor(group: CourseGroup) {
-    setEditingGroup(group)
+  async function openGroupEditor(group: CourseGroup, sectionId?: string | null) {
+    if (!sectionId) return
+    const active = await getSubjectStudentsAction(subject.id, sectionId).catch(() => null)
+    if (!active) {
+      triggerToast("Cannot confirm the current class roster. Reload the course.", "warning")
+      return
+    }
+    setTeamError("")
+    setEditorRoster(active)
+    setEditingGroup({...group,section_id:sectionId})
     setEditingGroupName(group.group_name || "")
-    setEditingMemberIds((group.group_members || []).map((member) => member.student_id))
+    const previous = group.group_members.map((member) => member.student_id)
+    const current = previous.filter(id => active.some(student => student.id === id))
+    setEditingMemberIds(current)
   }
 
   async function handleUpdateGroup() {
@@ -990,13 +771,15 @@ export function FacultySubjectDetailClient({
       return
     }
 
+    setTeamError("")
     setUpdatingGroup(true)
     const result = await updateProjectGroupAction({
+      revision: editingGroup.revision ?? 0,
       groupId: editingGroup.id,
       groupName: editingGroupName,
       memberIds: editingMemberIds,
       subjectId: subject.id,
-    })
+    }).catch(() => ({success:false as const, error:"Could not confirm this change. Reload to see the latest team."}))
 
     if (result.success) {
       setLocalProjects((prev) => prev.map((project) => ({
@@ -1004,10 +787,11 @@ export function FacultySubjectDetailClient({
         project_groups: project.project_groups?.map((group) => group.id === editingGroup.id
           ? {
               ...group,
+              revision: result.revision,
               group_name: editingGroupName.trim(),
               group_members: editingMemberIds.map((studentId) => ({
                 student_id: studentId,
-                users: { name: students.find((student) => student.id === studentId)?.name || "Student" },
+                users: { name: editorRoster.find((student) => student.id === studentId)?.name || "Student" },
               })),
             }
           : group),
@@ -1015,7 +799,7 @@ export function FacultySubjectDetailClient({
       setEditingGroup(null)
       triggerToast("Team updated successfully", "success")
     } else {
-      triggerToast(result.error || "Failed to update team", "warning")
+      setTeamError(result.error || "Failed to update team")
     }
     setUpdatingGroup(false)
   }
@@ -1026,21 +810,25 @@ export function FacultySubjectDetailClient({
       return
     }
 
+    setTeamError("")
     setSendingGroupUpdate(true)
     const result = await sendProjectGroupUpdateAction({
+      request: noticeRequest.forBody([updateGroup.id, updateGroup.revision, groupUpdateTitle, groupUpdateMessage]),
+      revision: updateGroup.revision ?? 0,
       groupId: updateGroup.id,
       title: groupUpdateTitle,
       message: groupUpdateMessage,
       subjectId: subject.id,
-    })
+    }).catch(() => ({success:false, error:"Could not confirm this message. Try again without changing the contents."}))
 
     if (result.success) {
+      noticeRequest.complete()
       setUpdateGroup(null)
       setGroupUpdateTitle("")
       setGroupUpdateMessage("")
       triggerToast("Update sent to the team", "success")
     } else {
-      triggerToast(result.error || "Failed to send update", "warning")
+      setTeamError(result.error || "Failed to send update")
     }
     setSendingGroupUpdate(false)
   }
@@ -1051,170 +839,59 @@ export function FacultySubjectDetailClient({
       return
     }
 
-    const sectionStudents = students.filter((student) => student.section_id === selectedSectionId)
+    const sectionStudents = roster
     if (sectionStudents.length === 0) {
       triggerToast("No students found in the selected section", "warning")
       return
     }
 
     const groupSize = Math.max(2, Math.min(autoGroupSize, sectionStudents.length))
-    const enriched = sectionStudents.map((student, index: number) => ({
-      ...student,
-      role: POPULAR_ROLES[index % POPULAR_ROLES.length],
-      skill: (index % 3) + 3,
-      gender: index % 2 === 0 ? "Male" : "Female",
-    }))
     const teams = []
-
-    for (let index = 0; index < enriched.length; index += groupSize) {
-      const members = enriched.slice(index, index + groupSize)
+    for (let index = 0; index < sectionStudents.length; index += groupSize) {
+      const members = sectionStudents.slice(index, index + groupSize)
       teams.push({
         name: `Team ${teams.length + 1}`,
-        description: `Automatically generated team for Section ${sectionMap.get(selectedSectionId) || "students"}.`,
-        motto: "Learn together, build together.",
+        description: projectDesc,
+        motto: "",
         memberIds: members.map((student) => student.id),
-        synergyScore: 85,
       })
     }
 
-    setRoster(enriched)
     setGeneratedTeams(teams)
     setSelectedStudentIds([])
-    setOverallFeedback(`Created ${teams.length} teams from ${sectionStudents.length} students.`)
     triggerToast(`${teams.length} teams generated successfully`, "success")
   }
 
-  function handleRosterUpdate(id: string, field: "role" | "skill", val: string | number) {
-    setRoster(prev => prev.map(m => m.id === id ? { ...m, [field]: val } : m))
-  }
-
-  function handleOfflineSplit() {
-    if (roster.length === 0) return
-    const theme = THEME_NAMES[themeId] || THEME_NAMES.classic
-    const teams = Array.from({ length: teamCount }, (_, i) => {
-      const presetName = theme.names[i % theme.names.length]
-      const motto = theme.mottos[i % theme.mottos.length]
-      const desc = theme.descriptions[i % theme.descriptions.length]
-      return {
-        name: `${presetName} ${i >= theme.names.length ? Math.floor(i / theme.names.length) + 1 : ""}`.trim(),
-        description: desc,
-        motto,
-        memberIds: [] as string[],
-        synergyScore: 80 + (i % 3) * 5
-      }
-    })
-
-    if (focus === "random") {
-      const shuffled = [...roster].sort(() => Math.random() - 0.5)
-      shuffled.forEach((m, idx) => {
-        teams[idx % teamCount].memberIds.push(m.id)
-      })
-    } else if (focus === "skill_balance") {
-      const sorted = [...roster].sort((a, b) => (b.skill ?? 0) - (a.skill ?? 0))
-      sorted.forEach(m => {
-        let minTeam = teams[0]
-        let minSkill = Infinity
-        for (const t of teams) {
-          const tSkill = t.memberIds.reduce((sum, id) => sum + (roster.find(r => r.id === id)?.skill || 0), 0)
-          if (tSkill < minSkill) {
-            minSkill = tSkill
-            minTeam = t
-          }
-        }
-        minTeam.memberIds.push(m.id)
-      })
-    } else {
-      const rolesMap: Record<string, RosterStudent[]> = {}
-      roster.forEach(m => {
-        if (!rolesMap[m.role ?? "Unassigned"]) rolesMap[m.role ?? "Unassigned"] = []
-        rolesMap[m.role ?? "Unassigned"].push(m)
-      })
-      Object.keys(rolesMap).forEach((role, idx) => {
-        rolesMap[role].forEach((m, mIdx) => {
-          teams[(idx + mIdx) % teamCount].memberIds.push(m.id)
-        })
-      })
-    }
-
-    setGeneratedTeams(teams)
-    setOverallFeedback("Offline structural split completed successfully.")
-  }
-
-  async function handleAISplit() {
-    if (roster.length === 0) return
-    setAllocating(true)
-    const membersData = roster.map(r => ({
-      id: r.id,
-      name: r.name,
-      role: r.role,
-      skill: r.skill,
-      gender: r.gender
-    }))
-
-    const res = (await suggestTeamsAIAction(membersData, {
-      teamCount,
-      theme: themeId,
-      focus
-    }))
-
-    if (res.success && res.data) {
-      setGeneratedTeams(res.data.teams || [])
-      setOverallFeedback(res.data.overallFeedback || "AI split complete.")
-    } else {
-      handleOfflineSplit()
-    }
-    setAllocating(false)
-  }
-
   async function handlePublish() {
-    if (!projectTitle.trim()) {
-      alert("Please enter a project title.")
+    if (!selectedSectionId || !projectTitle.trim() || !generatedTeams.length) {
+      triggerToast("Choose a section, project title and teams before publishing.", "warning")
       return
     }
-    if (generatedTeams.length === 0) {
-      alert("No teams generated to publish.")
-      return
-    }
-
+    const body = {title:projectTitle, description:projectDesc, subject_id:subject.id,
+      section_id:selectedSectionId, groups:generatedTeams}
     setSaving(true)
-    const result = await createProjectWithGroupsAction({
-      title: projectTitle,
-      description: projectDesc,
-      subject_id: subject.id,
-      faculty_id: facultyId,
-      groups: generatedTeams
-    })
-
-    if (result.success) {
+    try {
+      const result = await createProjectWithGroupsAction({...body, request:projectRequest.forBody(body)})
+      if (!result.success) {
+        triggerToast(result.error, "warning")
+        return
+      }
+      projectRequest.complete()
+      setLocalProjects(prev => [result.project, ...prev.filter(row => row.id !== result.project.id)])
       triggerToast("Project groups published successfully!", "success")
       setProjectTitle("")
       setProjectDesc("")
       setGeneratedTeams([])
+      setSelectedStudentIds([])
       setRoster([])
       setSelectedSectionId("")
+      setProjectSectionFilter("all")
       setAllocateTab("projects")
-      // Refetch / update localProjects list
-      setLocalProjects(prev => [
-        {
-          id: result.projectId,
-          title: projectTitle,
-          description: projectDesc,
-          created_at: new Date().toISOString(),
-          project_groups: generatedTeams.map((gt, i) => ({
-            id: `new-g-${i}`,
-            group_name: gt.name,
-            group_members: gt.memberIds.map((mId: string) => ({
-              student_id: mId,
-              users: { name: roster.find(r => r.id === mId)?.name || "Student" }
-            }))
-          }))
-        },
-        ...prev
-      ])
-    } else {
-      alert(`Failed to save: ${result.error}`)
+    } catch {
+      triggerToast("Could not confirm publication. Retry without changing the allocation.", "warning")
+    } finally {
+      setSaving(false)
     }
-    setSaving(false)
   }
 
   const typeConfig: Record<string, WorksheetPresentation> = {
@@ -1264,7 +941,7 @@ export function FacultySubjectDetailClient({
           { id: "modules", label: "Modules", icon: BookOpen },
           { id: "syllabus", label: "Syllabus", icon: Book },
           { id: "evaluation", label: "Evaluation", icon: CheckCircle },
-          { id: "meetings", label: "Video Classroom", icon: Video },
+          ...(videoEnabled ? [{ id: "meetings", label: "Video Classroom", icon: Video }] : []),
           { id: "announcements", label: "Stream", icon: MessageSquare },
           { id: "students", label: "Roster", icon: Users },
           { id: "attendance", label: "Attendance", icon: ClipboardList },
@@ -1559,6 +1236,13 @@ export function FacultySubjectDetailClient({
                       <ArrowLeft size={14} /> Back to List
                     </button>
                     <div className="flex items-center gap-2">
+                      {publishable.length > 1 && (
+                        <button type="button" className="text-xs font-bold text-indigo-800 underline"
+                          disabled={isSavingGrade || unsavedGrade}
+                          onClick={() => persistResults(publishable.map(s => s.assessment.change("publish")))}>
+                          Publish {publishable.length} drafts
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={handleExportResultsCSV}
@@ -1626,9 +1310,9 @@ export function FacultySubjectDetailClient({
                               {sub.rollNo} • Section {sub.sectionName}
                             </div>
                           </div>
-                          {sub.status === "graded" && (
+                          {sub.reviewed && (
                             <span className="text-[10px] font-extrabold text-green-700 bg-green-100 px-2 py-0.5 rounded-full">
-                              {sub.grade}/{selectedGradingAssignment.max_score}
+                              {sub.assessment.canPublish && "Draft · "}{sub.assessment.draft?.score ?? sub.grade}/{selectedGradingAssignment.max_score}
                             </span>
                           )}
                         </div>
@@ -1671,13 +1355,14 @@ export function FacultySubjectDetailClient({
                         </div>
                         {currentSub.status === "graded" && (
                           <span className="bg-green-100 text-green-800 text-xs font-bold px-3 py-1.5 rounded-xl border border-green-200">
-                            Score: {currentSub.grade}/{selectedGradingAssignment.max_score}
+                            Published score: {currentSub.grade}/{selectedGradingAssignment.max_score}
                           </span>
                         )}
                       </div>
 
                       {/* Playground / File Viewer / Quiz answers */}
                       <div className="flex-grow p-6 overflow-y-auto flex flex-col gap-6">
+                        <WorkHistory key={currentSub.id} submissionId={currentSub.id}/>
                         {/* Coding Solution */}
                         {selectedGradingAssignment.type === "Coding Assignment" && (
                           <div className="flex-grow flex flex-col border border-slate-200 rounded-2xl overflow-hidden min-h-[300px]">
@@ -1769,259 +1454,18 @@ export function FacultySubjectDetailClient({
                           </div>
                         )}
 
-                        {/* Plagiarism & AI Integrity Checker */}
-                        {selectedGradingAssignment.type !== "Quiz" && currentSub && aiResult && (
-                          <div className="border border-slate-200/80 rounded-2xl p-5 space-y-5 bg-white/60 backdrop-blur-md shadow-xs text-left hover:shadow-sm transition-all duration-300">
-                            <div className="flex justify-between items-center border-b border-slate-100 pb-3">
-                              <div>
-                                <h4 className="font-bold text-slate-800 text-sm flex items-center gap-1.5 font-['Plus_Jakarta_Sans']">
-                                  🛡️ Submission Integrity Scan
-                                </h4>
-                                <p className="text-[10px] text-slate-400">Evaluate peer copying and AI-generated probabilities</p>
-                              </div>
-                              <span className={`text-[10px] font-extrabold px-2.5 py-1 rounded-full ${
-                                currentSub.plagiarism_rate == null
-                                  ? "bg-slate-100 text-slate-500"
-                                  : currentSub.plagiarism_rate === -1 || currentSub.verification_status === "NO_CONTENT"
-                                  ? "bg-amber-50 text-amber-600 border border-amber-100"
-                                  : (currentSub.plagiarism_rate >= 50 || (currentSub.ai_probability ?? 0) >= 60)
-                                  ? "bg-rose-50 text-rose-600 border border-rose-100"
-                                  : "bg-emerald-50 text-emerald-600 border border-emerald-100"
-                              }`}>
-                                {currentSub.plagiarism_rate == null
-                                  ? "NOT SCANNED"
-                                  : currentSub.plagiarism_rate === -1 || currentSub.verification_status === "NO_CONTENT"
-                                  ? "NO CONTENT"
-                                  : (currentSub.plagiarism_rate >= 50 || (currentSub.ai_probability ?? 0) >= 60)
-                                  ? "FLAGGED"
-                                  : "CLEAN"}
-                              </span>
-                            </div>
-
-                            {currentSub.plagiarism_rate != null ? (
-                              currentSub.plagiarism_rate === -1 || currentSub.verification_status === "NO_CONTENT" ? (
-                                // No extractable content
-                                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 space-y-2">
-                                  <div className="flex items-center gap-2">
-                                    <span className="text-base">⚠️</span>
-                                    <p className="text-[11px] font-bold text-amber-800">No Analysable Text Found</p>
-                                  </div>
-                                  <p className="text-[10px] text-amber-700 leading-relaxed">
-                                    {currentSub.integrity_note ||
-                                      (currentSub.file_url
-                                        ? "The uploaded file could not be read as text. This may be a scanned image, protected PDF, or unsupported format. Please review the file manually."
-                                        : "This submission has no text answer, code, or readable file attachment. Nothing could be compared against peers.")}
-                                  </p>
-                                  {currentSub.file_url && (
-                                    <p className="text-[9px] text-amber-600 italic">
-                                      Supported formats for automatic extraction: PDF, DOCX, TXT, MD, CSV, most code files (.py, .js, .ts, .java, etc.)
-                                    </p>
-                                  )}
-                                </div>
-                              ) : (
-                              <div className="space-y-4">
-                                {/* Stats Row */}
-                                <div className="grid grid-cols-2 gap-3">
-                                  {/* Plagiarism Overlap Card */}
-                                  <div className={`p-3.5 border rounded-xl space-y-1.5 ${currentSub.plagiarism_rate >= 50 ? 'bg-rose-50/60 border-rose-100' : 'bg-slate-50/80 border-slate-100'}`}>
-                                    <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">Peer Copying</div>
-                                    <div className="flex items-baseline gap-1">
-                                      <span className={`text-xl font-bold font-['Space_Grotesk'] ${currentSub.plagiarism_rate >= 50 ? 'text-rose-600' : 'text-slate-800'}`}>{currentSub.plagiarism_rate}%</span>
-                                      <span className={`text-[9px] font-extrabold ${currentSub.plagiarism_rate >= 50 ? 'text-rose-500' : currentSub.plagiarism_rate >= 30 ? 'text-amber-500' : 'text-emerald-500'}`}>
-                                        {currentSub.plagiarism_rate >= 60 ? 'HIGH' : currentSub.plagiarism_rate >= 30 ? 'MOD' : 'LOW'}
-                                      </span>
-                                    </div>
-                                    <div className="w-full bg-slate-200/60 rounded-full h-1.5 mt-1">
-                                      <div
-                                        className={`h-1.5 rounded-full transition-all ${currentSub.plagiarism_rate >= 50 ? 'bg-rose-500' : currentSub.plagiarism_rate >= 30 ? 'bg-amber-400' : 'bg-emerald-500'}`}
-                                        style={{ width: `${Math.min(currentSub.plagiarism_rate, 100)}%` }}
-                                      />
-                                    </div>
-                                  </div>
-
-                                  {/* AI Detection Card — Gemini powered */}
-                                  <div className={`p-3.5 border rounded-xl space-y-2 ${(currentSub.ai_probability ?? 0) >= 60 ? 'bg-rose-50/60 border-rose-100' : 'bg-slate-50/80 border-slate-100'}`}>
-                                    <div className="flex items-center justify-between">
-                                      <div className="text-[9px] font-bold text-slate-400 uppercase tracking-wider">AI Content</div>
-                                      {scanResults[currentSub.id]?.usedGemini && (
-                                        <span className="text-[8px] font-bold text-indigo-500 bg-indigo-50 px-1.5 py-0.5 rounded-full border border-indigo-100">Gemini</span>
-                                      )}
-                                    </div>
-                                    <div className="flex items-baseline gap-1">
-                                      <span className={`text-xl font-bold font-['Space_Grotesk'] ${(currentSub.ai_probability ?? 0) >= 60 ? 'text-rose-600' : 'text-slate-800'}`}>{currentSub.ai_probability ?? 0}%</span>
-                                      <span className={`text-[9px] font-extrabold ${
-                                        (currentSub.ai_probability ?? 0) >= 75 ? 'text-rose-500' : (currentSub.ai_probability ?? 0) >= 55 ? 'text-amber-500' : 'text-emerald-500'
-                                      }`}>
-                                        {scanResults[currentSub.id]?.aiVerdict?.replace(/_/g, ' ') ?? aiResult?.risk ?? 'LOW'}
-                                      </span>
-                                    </div>
-                                    <div className="w-full bg-slate-200/60 rounded-full h-1.5">
-                                      <div
-                                        className={`h-1.5 rounded-full transition-all ${(currentSub.ai_probability ?? 0) >= 60 ? 'bg-rose-500' : (currentSub.ai_probability ?? 0) >= 30 ? 'bg-amber-400' : 'bg-emerald-500'}`}
-                                        style={{ width: `${Math.min(currentSub.ai_probability ?? 0, 100)}%` }}
-                                      />
-                                    </div>
-                                    {scanResults[currentSub.id]?.aiConfidence && (
-                                      <div className="text-[9px] text-slate-400">
-                                        Confidence: <span className="font-bold text-slate-600">{scanResults[currentSub.id].aiConfidence}</span>
-                                      </div>
-                                    )}
-                                  </div>
-                                </div>
-
-                                {/* Gemini AI analysis summary + signals */}
-                                {scanResults[currentSub.id]?.aiSummary && (
-                                  <div className={`text-[10px] leading-relaxed p-2.5 rounded-lg border ${
-                                    (currentSub.ai_probability ?? 0) >= 60
-                                      ? 'bg-rose-50/50 border-rose-100 text-rose-700'
-                                      : 'bg-indigo-50/40 border-indigo-100 text-indigo-700'
-                                  }`}>
-                                    🤖 <strong>Gemini says:</strong> {scanResults[currentSub.id].aiSummary}
-                                  </div>
-                                )}
-
-                                {/* Signals grid */}
-                                {scanResults[currentSub.id]?.aiSignals && (
-                                  <div className="grid grid-cols-2 gap-1.5">
-                                    {Object.entries(scanResults[currentSub.id].aiSignals!).map(([key, val]) => (
-                                      <div key={key} className={`flex items-center gap-1.5 px-2 py-1.5 rounded-lg border text-[9px] font-semibold ${
-                                        val ? 'bg-rose-50 border-rose-100 text-rose-700' : 'bg-slate-50 border-slate-100 text-slate-400'
-                                      }`}>
-                                        <span>{val ? '🚩' : '✅'}</span>
-                                        <span>{key.replace(/([A-Z])/g, ' $1').replace(/^./, s => s.toUpperCase())}</span>
-                                      </div>
-                                    ))}
-                                  </div>
-                                )}
-
-                                {/* Note / matched peer */}
-                                <div className={`text-[10px] leading-relaxed p-2.5 rounded-lg border ${
-                                  currentSub.plagiarism_rate > 0
-                                    ? 'bg-rose-50/50 border-rose-100 text-rose-700'
-                                    : 'bg-slate-50/50 border-slate-100 text-slate-500'
-                                }`}>
-                                  {currentSub.plagiarism_rate > 0 ? (
-                                    <>🚨 Peer overlap of <strong>{currentSub.plagiarism_rate}%</strong> detected.
-                                    {currentSub.matched_student ? <> Likely match: <strong>{currentSub.matched_student}</strong>.</> : ""}</>
-                                  ) : (
-                                    <>ℹ️ {currentSub.integrity_note || "No significant peer overlap detected. The submission appears original within this batch."}</>
-                                  )}
-                                </div>
-
-                                {/* Stylometric Accordion — only shows if there was extractable text */}
-                                {aiResult && aiResultText.trim().length > 10 && (
-                                <div className="border border-slate-100 rounded-xl overflow-hidden bg-slate-50/30">
-                                  <details className="group">
-                                    <summary className="flex justify-between items-center p-3 text-[11px] font-bold text-slate-600 cursor-pointer hover:bg-slate-50 transition select-none list-none [&::-webkit-details-marker]:hidden">
-                                      <span className="flex items-center gap-1.5">📊 Linguistic Stylometric Signature</span>
-                                      <ChevronRight className="w-3.5 h-3.5 text-slate-400 group-open:rotate-90 transition-transform" />
-                                    </summary>
-                                    <div className="p-3.5 border-t border-slate-100 space-y-3 bg-white/40">
-                                      {[
-                                        { label: 'Lexical Diversity (Vocabulary richness)', value: aiResult.lexicalScore, color: 'bg-indigo-500' },
-                                        { label: 'Burstiness (Sentence variation)', value: aiResult.burstinessScore, color: 'bg-purple-500' },
-                                        { label: 'Linguistic Repetition (Clarity Index)', value: aiResult.repetitionScore, color: 'bg-teal-500' },
-                                        { label: 'Stylometry (Avg. word length)', value: aiResult.stylometryScore, color: 'bg-amber-500' },
-                                        { label: 'Punctuation Signature (Writing footprint)', value: aiResult.punctuationScore, color: 'bg-emerald-500' },
-                                      ].map(({ label, value, color }) => (
-                                        <div key={label} className="space-y-1">
-                                          <div className="flex justify-between text-[10px]">
-                                            <span className="text-slate-500 font-medium">{label}</span>
-                                            <span className="font-bold text-slate-700">{value}%</span>
-                                          </div>
-                                          <div className="w-full bg-slate-100/80 rounded-full h-1.5">
-                                            <div className={`h-1.5 rounded-full ${color}`} style={{ width: `${value}%` }} />
-                                          </div>
-                                        </div>
-                                      ))}
-                                      <p className="text-[9px] text-slate-400 pt-1 leading-normal italic">
-                                        * Scores closer to 100% indicate highly natural human-like variations. AI models generate text with extremely low burstiness, highly repetitive structure, and low punctuation variance.
-                                      </p>
-                                    </div>
-                                  </details>
-                                </div>
-                                )}
-                              </div>
-                              )
-                            ) : (
-                              <div className="text-center py-5 bg-slate-50 rounded-xl border border-dashed border-slate-200 text-slate-400 text-xs">
-                                Click below to run plagiarism matches &amp; stylometric AI analysis
-                              </div>
-                            )}
-
-                            <button
-                              onClick={async () => {
-                                setIsScanningPlagiarism(true)
-                                try {
-                                  const res = await runPlagiarismScanAction(currentSub.id)
-                                  if (res.success) {
-                                    const isNoContent = (res).noContent === true
-                                    triggerToast(
-                                      isNoContent
-                                        ? "Scanned — no readable text found in submission"
-                                        : (res).usedGemini
-                                        ? "Integrity scan complete (Gemini AI)"
-                                        : "Integrity scan complete",
-                                      isNoContent ? "info" : "success"
-                                    )
-                                    // Store Gemini-specific fields in local state
-                                    if (!isNoContent) {
-                                      setScanResults(prev => ({
-                                        ...prev,
-                                        [currentSub.id]: {
-                                          aiVerdict: (res).aiVerdict,
-                                          aiConfidence: (res).aiConfidence,
-                                          aiSummary: res.aiSummary ?? undefined,
-                                          aiSignals: res.aiSignals ?? undefined,
-                                          usedGemini: (res).usedGemini,
-                                        },
-                                      }))
-                                    }
-                                    setLocalSubmissions(prev =>
-                                      prev.map(s =>
-                                        s.id === currentSub.id
-                                          ? {
-                                              ...s,
-                                              plagiarism_rate: res.plagiarismRate ?? 0,
-                                              ai_probability: res.aiProbability ?? 0,
-                                              matched_student: res.matchedStudent ?? "None",
-                                              verification_status: isNoContent
-                                                ? "NO_CONTENT"
-                                                : ((res.plagiarismRate ?? 0) >= 50 || (res.aiProbability ?? 0) >= 60)
-                                                ? "FLAGGED"
-                                                : "CLEAN",
-                                              integrity_note: res.note ?? null,
-                                            }
-                                          : s
-                                      )
-                                    )
-                                  } else {
-                                    triggerToast("Integrity scan failed: " + res.error, "warning")
-                                  }
-                                } catch (err) {
-                                  console.error("Scan error:", err)
-                                  triggerToast("Integrity scan failed. Please try again.", "warning")
-                                } finally {
-                                  setIsScanningPlagiarism(false)
-                                }
-                              }}
-                              disabled={isScanningPlagiarism}
-                              className="w-full py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white font-bold text-xs rounded-xl shadow-xs transition-all active:scale-[0.98] flex items-center justify-center gap-1.5"
-                            >
-                              {isScanningPlagiarism ? (
-                                <>
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Running Integrity Scan...
-                                </>
-                              ) : currentSub.plagiarism_rate != null ? (
-                                "Re-run Integrity Scan"
-                              ) : (
-                                "Run Integrity Scan"
-                              )}
-                            </button>
-                          </div>
+                        {comparisonEnabled && currentSub &&
+                          ["Assignment","Coding Assignment"].includes(selectedGradingAssignment.type) && (
+                            <Comparison
+                              key={[currentSub.id,currentSub.revision,currentSub.plagiarism_rate,currentSub.compared].join("-")}
+                              submission={currentSub}
+                            />
                         )}
                       </div>
 
+                      <div className="max-h-40 overflow-auto px-6">
+                        <Publication state={currentSub.assessment} save={persistResults} busy={isSavingGrade} dirty={unsavedGrade}/>
+                      </div>
                       {/* Grading Input Form */}
                       <div className="p-6 border-t border-slate-200 bg-slate-50 flex items-end gap-4 flex-shrink-0">
                         <div className="w-28">
@@ -2033,6 +1477,8 @@ export function FacultySubjectDetailClient({
                               max={selectedGradingAssignment.max_score}
                               value={scoreInput}
                               onChange={e => setScoreInput(e.target.value)}
+                              disabled={isSavingGrade}
+                              aria-label="Score"
                               placeholder="Score"
                               className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-3 py-2 text-sm font-extrabold text-slate-800"
                             />
@@ -2045,6 +1491,8 @@ export function FacultySubjectDetailClient({
                             type="text"
                             value={feedbackInput}
                             onChange={e => setFeedbackInput(e.target.value)}
+                            disabled={isSavingGrade}
+                            aria-label="Faculty feedback"
                             placeholder="Add evaluation remarks for the student..."
                             className="w-full bg-white border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-3 py-2 text-sm text-slate-700"
                           />
@@ -2054,7 +1502,7 @@ export function FacultySubjectDetailClient({
                           disabled={isSavingGrade || !scoreInput}
                           className="px-5 py-2.5 bg-green-600 hover:bg-green-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
                         >
-                          {isSavingGrade ? "Saving..." : "Save Grade"}
+                          {isSavingGrade ? "Saving..." : "Save draft"}
                         </button>
                       </div>
                     </div>
@@ -2080,7 +1528,13 @@ export function FacultySubjectDetailClient({
               <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
                 <div>
                   <h3 className="text-lg font-bold text-slate-900">Gradebook</h3>
-                  <p className="text-xs text-slate-500 mt-1">All students in the selected section are fixed rows. Add columns to track grade components, exams, or skill checks.</p>
+                  <p className="text-xs text-slate-500 mt-1">Save private drafts, then publish reviewed scores. Totals and printouts use published points only. Assignment weights are a local preview.</p>
+                  {columnDrafts.length > 1 && (
+                    <button type="button" className="mt-2 text-sm font-semibold text-indigo-800 underline"
+                      disabled={isSavingGrade} onClick={()=>persistResults(columnDrafts.map(s=>s.change("publish")))}>
+                      Publish {columnDrafts.length} saved column drafts for this section
+                    </button>
+                  )}
                 </div>
                 <div className="flex flex-col sm:flex-row gap-3 items-start sm:items-center">
                   <div>
@@ -2098,7 +1552,7 @@ export function FacultySubjectDetailClient({
                     </select>
                   </div>
                   <div className="flex flex-col items-start gap-1">
-                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Weight unit</label>
+                    <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Display unit</label>
                     <select
                       value={gradeWeightMode}
                       onChange={(e) => setGradeWeightMode(e.target.value as "percentage" | "marks")}
@@ -2169,6 +1623,7 @@ export function FacultySubjectDetailClient({
                                 min={0}
                                 max={gradeWeightMode === "percentage" ? 100 : undefined}
                                 value={col.weight}
+                                disabled={hasMarks(col.id)}
                                 onChange={(e) => handleGradeColumnWeightChange(col.id, Number(e.target.value))}
                                 className="w-20 bg-white border border-slate-200 rounded-2xl px-2 py-1 text-[10px] font-semibold text-slate-900 focus:border-indigo-400 focus:outline-none"
                               />
@@ -2176,6 +1631,7 @@ export function FacultySubjectDetailClient({
                             </div>
                             <button
                               type="button"
+                              disabled={hasMarks(col.id) || isSavingGrade}
                               onClick={() => handleRemoveGradeColumn(col.id)}
                               className="self-start rounded-full border border-slate-200 bg-white px-3 py-1 text-[10px] font-semibold text-slate-600 hover:bg-slate-50 hover:text-slate-900 transition"
                               aria-label={`Remove ${col.label} column`}
@@ -2188,7 +1644,7 @@ export function FacultySubjectDetailClient({
                     ))}
                     <th className="px-4 py-3 border-b border-slate-200">
                       <div className="space-y-2">
-                        <span className="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Total {gradeWeightMode === "marks" ? "marks" : "%"}</span>
+                        <span className="block text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">Published {gradeWeightMode === "marks" ? "points" : "%"}</span>
                       </div>
                     </th>
                   </tr>
@@ -2211,16 +1667,13 @@ export function FacultySubjectDetailClient({
                         ))}
                         {customGradeColumns.map((col) => (
                           <td key={col.id} className="px-4 py-3">
-                            <input
-                              type="text"
-                              value={gradeValues[student.id]?.[col.id] || ""}
-                              onChange={(e) => handleGradeValueChange(student.id, col.id, e.target.value)}
-                              className="w-full rounded-2xl border border-slate-200 bg-slate-50 px-2 py-2 text-[11px] text-slate-700 focus:border-indigo-400 focus:outline-none"
-                            />
+                            <GradeCell key={columnState(col.id,student.id).latest?.sequence ?? 0}
+                              label={col.label} maximum={col.max_score} current={gradeValues[student.id]?.[col.id]}
+                              state={columnState(col.id,student.id)} busy={isSavingGrade} save={persistResults}/>
                           </td>
                         ))}
                         <td className="px-4 py-3 font-semibold text-slate-800">
-                          {computeStudentTotal(student.id)}
+                          {studentProgress(student.id)}
                         </td>
                       </tr>
                     ))
@@ -2249,6 +1702,8 @@ export function FacultySubjectDetailClient({
                   <textarea
                     className="w-full text-slate-700 placeholder-slate-400 border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-2xl p-4 text-sm"
                     rows={3}
+                    aria-label="Course announcement"
+                    maxLength={10000}
                     placeholder="Share an update, homework details, or syllabus overview with your students..."
                     value={announcementText}
                     onChange={(e) => setAnnouncementText(e.target.value)}
@@ -2256,7 +1711,7 @@ export function FacultySubjectDetailClient({
                   <div className="flex justify-end mt-3">
                     <button
                       onClick={handlePostAnnouncement}
-                      disabled={isPostingAnnouncement || !announcementText.trim()}
+                      disabled={isPostingAnnouncement || !announcementText.trim() || !sections.length}
                       className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl flex items-center gap-1.5 transition-all shadow-sm"
                     >
                       <Send size={12} /> Post Announcement
@@ -2277,24 +1732,37 @@ export function FacultySubjectDetailClient({
                 {announcementsList.map((ann) => (
                   <div key={ann.id} className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm flex items-start gap-4 hover:shadow-md transition-all">
                     <div className="w-10 h-10 rounded-full bg-violet-100 flex items-center justify-center text-violet-600 flex-shrink-0 font-bold text-xs uppercase">
-                      {facultyName.substring(0, 2)}
+                      {(ann.faculty?.name || "Faculty").substring(0, 2)}
                     </div>
                     <div className="flex-grow min-w-0">
                       <div className="flex justify-between items-center">
-                        <h4 className="font-extrabold text-slate-800 text-sm">{facultyName}</h4>
+                        <h4 className="font-extrabold text-slate-800 text-sm">{ann.faculty?.name || "Faculty"}</h4>
                         <div className="text-[10px] text-slate-400 font-semibold">
                           {new Date(ann.created_at).toLocaleDateString("en-IN", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" })}
                         </div>
                       </div>
                       <p className="text-xs text-slate-600 font-normal leading-relaxed mt-2 whitespace-pre-wrap">{ann.description}</p>
+                      {ann.replies?.length ? (
+                        <ul aria-label="Replies" className="mt-4 space-y-2 border-l-2 border-slate-200 pl-4">
+                          {ann.replies.map(reply => {
+                            const author = Array.isArray(reply.users) ? reply.users[0] : reply.users
+                            return (
+                              <li key={reply.id} className="text-sm leading-relaxed">
+                                <strong>{author?.name || "Student"}</strong>
+                                <p className="whitespace-pre-wrap">{reply.message}</p>
+                              </li>
+                            )
+                          })}
+                        </ul>
+                      ) : null}
                     </div>
-                    <button
-                      onClick={() => handleDeleteAssignment(ann.id)}
+                    {ann.faculty_id === facultyId && <button
+                      onClick={() => handleDeleteAnnouncement(ann.id)}
                       className="text-slate-300 hover:text-red-500 p-1"
                       title="Delete"
                     >
                       <Trash2 size={14} />
-                    </button>
+                    </button>}
                   </div>
                 ))}
               </div>
@@ -2355,7 +1823,7 @@ export function FacultySubjectDetailClient({
                             <td className="px-6 py-4">
                               <div className="flex items-center gap-3">
                                 <div className="w-8 h-8 shrink-0 overflow-hidden rounded-full bg-indigo-100 text-indigo-600 font-bold text-xs flex items-center justify-center">
-                                  {student.profile_image_url ? (
+                                  {isPortrait(student.profile_image_url) ? (
                                     <img
                                       src={student.profile_image_url}
                                       alt={student.name}
@@ -2442,7 +1910,7 @@ export function FacultySubjectDetailClient({
                             Generate Teams Automatically
                           </h4>
                           <p className="text-xs text-slate-500 mt-1 mb-5">
-                            Select a section and group size. Every student in that section will be placed into a team.
+                            Choose a class and group size to preview teams for currently enrolled students. Publish only after checking the list.
                           </p>
 
                           <div className="space-y-4">
@@ -2450,13 +1918,13 @@ export function FacultySubjectDetailClient({
                               <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                                 Section
                               </label>
-                              <select
+                              <select aria-label="Team section" disabled={loadingRoster || saving}
                                 value={selectedSectionId}
                                 onChange={(e) => handleSectionChange(e.target.value)}
                                 className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm focus:border-indigo-500 focus:outline-none"
                               >
                                 <option value="">Choose section...</option>
-                                {sections.map((sec) => (
+                                {classroomSections.map((sec) => (
                                   <option key={sec.id} value={sec.id}>
                                     Section {sec.name}
                                   </option>
@@ -2465,22 +1933,38 @@ export function FacultySubjectDetailClient({
                             </div>
 
                             <div>
-                              <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
+                              <label className="mb-4 grid gap-2 text-xs font-semibold">
+                                Project title
+                                <input type="text" value={projectTitle} maxLength={180}
+                                  onChange={e => setProjectTitle(e.target.value)}
+                                  className="rounded-2xl border border-slate-200 p-3 text-sm" />
+                              </label>
+                              <label className="mb-4 grid gap-2 text-xs font-semibold">
+                                Instructions
+                                <textarea rows={3} value={projectDesc} maxLength={6000}
+                                  onChange={e => setProjectDesc(e.target.value)}
+                                  className="rounded-2xl border border-slate-200 p-3 text-sm" />
+                              </label>
+                              <label className="block text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
                                 Students per group
                               </label>
                               <input
                                 type="number"
                                 min={2}
                                 max={roster.length || 100}
+                                aria-label="Students per group"
                                 value={autoGroupSize}
-                                onChange={(e) => setAutoGroupSize(Math.max(2, parseInt(e.target.value) || 2))}
+                                onChange={(e) => {
+                                  setAutoGroupSize(Math.max(2, parseInt(e.target.value) || 2))
+                                  setGeneratedTeams([])
+                                }}
                                 className="w-full rounded-2xl border border-slate-200 bg-white p-3 text-sm focus:border-indigo-500 focus:outline-none"
                               />
                             </div>
 
                             <button
                               onClick={handleAutoGenerateTeams}
-                              disabled={!selectedSectionId}
+                              disabled={!selectedSectionId || loadingRoster || saving || !roster.length}
                               className="w-full rounded-2xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white py-3 text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-sm"
                             >
                               <Layers size={16} />
@@ -2496,7 +1980,7 @@ export function FacultySubjectDetailClient({
                               <p className="text-xs text-slate-500 mt-1">Review the allocation before publishing.</p>
                             </div>
                             <span className="text-xs font-bold text-indigo-600 bg-indigo-50 px-2.5 py-1 rounded-full">
-                              {generatedTeams.length} teams
+                              {generatedTeams.length} {generatedTeams.length === 1 ? "team" : "teams"}
                             </span>
                           </div>
                           {generatedTeams.length === 0 ? (
@@ -2539,13 +2023,13 @@ export function FacultySubjectDetailClient({
                                 <label className="block text-[10px] font-bold text-slate-400 uppercase tracking-wider mb-2">
                                   Select Target Section
                                 </label>
-                                <select
+                                <select aria-label="Team section" disabled={loadingRoster || saving}
                                   value={selectedSectionId}
                                   onChange={(e) => handleSectionChange(e.target.value)}
                                   className="w-full rounded-2xl border border-slate-200 p-3 text-sm focus:border-indigo-500 focus:outline-none"
                                 >
                                   <option value="">Choose section...</option>
-                                  {sections.map((sec) => (
+                                  {classroomSections.map((sec) => (
                                     <option key={sec.id} value={sec.id}>
                                       Section {sec.name}
                                     </option>
@@ -2641,7 +2125,8 @@ export function FacultySubjectDetailClient({
                               <div className="space-y-2 max-h-[450px] overflow-y-auto">
                                 {roster.map((student) => {
                                   const isSelected = selectedStudentIds.includes(student.id)
-                                  const canSelect = !isSelected || selectedStudentIds.length < maxTeamSize
+                                  const allocated = generatedTeams.some(team => team.memberIds.includes(student.id))
+                                  const canSelect = !allocated && selectedStudentIds.length < maxTeamSize
 
                                   return (
                                     <label
@@ -2667,7 +2152,7 @@ export function FacultySubjectDetailClient({
                                       />
                                       <div className="min-w-0 flex-1">
                                         <p className="text-sm font-semibold text-slate-800 truncate">{student.name}</p>
-                                        <p className="text-xs text-slate-400 truncate">{student.email}</p>
+                                        {allocated && <p className="text-xs text-slate-600">Already allocated</p>}
                                       </div>
                                       {isSelected && (
                                         <span className="text-xs font-bold bg-indigo-600 text-white px-2 py-1 rounded-lg flex-shrink-0">
@@ -2699,13 +2184,17 @@ export function FacultySubjectDetailClient({
                                   return
                                 }
 
+                                if (selectedStudentIds.length > maxTeamSize ||
+                                    generatedTeams.some(team => team.name.toLowerCase() === teamName.trim().toLowerCase())) {
+                                  triggerToast("Check the maximum team size and use a unique team name.", "warning")
+                                  return
+                                }
                                 setSaving(true)
                                 const newTeam = {
                                   name: teamName.trim(),
                                   description: projectDesc.trim() || "Group project work",
                                   motto: `Team: ${teamName}`,
                                   memberIds: selectedStudentIds,
-                                  synergyScore: 85
                                 }
 
                                 setGeneratedTeams(prev => [...prev, newTeam])
@@ -2837,14 +2326,14 @@ export function FacultySubjectDetailClient({
                           </div>
                         ) : (
                           localProjects.map((proj) => {
-                            const visibleGroups = (proj.project_groups || []).filter((group) =>
-                              projectSectionFilter === "all" || getGroupSectionId(group) === projectSectionFilter
+                            const visibleGroups = (proj.project_groups || []).filter(() =>
+                              projectSectionFilter === "all" || proj.section_id === projectSectionFilter
                             )
 
                             if (visibleGroups.length === 0) return null
 
                             return (
-                              <div key={proj.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
+                              <article key={proj.id} className="rounded-3xl border border-slate-200 bg-white p-6 shadow-sm">
                                 <div className="mb-4">
                                   <h3 className="text-lg font-bold text-slate-900">{proj.title}</h3>
                                   <p className="mt-1 text-sm text-slate-500">{proj.description}</p>
@@ -2863,13 +2352,18 @@ export function FacultySubjectDetailClient({
                                       </div>
                                       <div className="flex shrink-0 items-center gap-2 pl-9 sm:pl-0">
                                         <button
-                                          onClick={() => openGroupEditor(group)}
+                                          onClick={() => openGroupEditor(group, proj.section_id)}
                                           className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-600 transition hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-700"
                                         >
                                           <Pencil size={13} /> Edit team
                                         </button>
                                         <button
-                                          onClick={() => setUpdateGroup(group)}
+                                          onClick={() => {
+                                            setTeamError("")
+                                            setGroupUpdateTitle("")
+                                            setGroupUpdateMessage("")
+                                            setUpdateGroup(group)
+                                          }}
                                           className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-2 text-xs font-bold text-white transition hover:bg-indigo-700"
                                         >
                                           <Send size={13} /> Send update
@@ -2878,7 +2372,7 @@ export function FacultySubjectDetailClient({
                                     </div>
                                   ))}
                                 </div>
-                              </div>
+                              </article>
                             )
                           })
                         )}
@@ -2890,7 +2384,7 @@ export function FacultySubjectDetailClient({
             </div>
           </div>
         )}
-        {activeTab === "meetings" && (
+        {videoEnabled && activeTab === "meetings" && (
           <div className="space-y-6 text-left">
             {/* Top meeting launch bar */}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
@@ -2911,14 +2405,16 @@ export function FacultySubjectDetailClient({
                   <input
                     type="text"
                     placeholder="Enter lecture title (e.g. DFS/BFS Algorithms)"
+                    aria-label="Lecture title"
                     id="instant-meet-title"
                     className="flex-grow bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 rounded-xl px-4 py-2.5 text-xs font-semibold text-slate-800 placeholder-slate-400 outline-none transition-all"
                   />
                   <select
+                    aria-label="Lecture section"
                     id="instant-meet-section"
                     className="bg-slate-50 hover:bg-slate-100/70 focus:bg-white border border-slate-200 focus:border-[#6C63FF] focus:ring-2 focus:ring-indigo-100 rounded-xl px-4 py-2.5 text-xs font-bold text-slate-700 outline-none cursor-pointer transition-all"
                   >
-                    {sections.map(s => (
+                    {classroomSections.map(s => (
                       <option key={s.id} value={s.id}>
                         Section {s.name}
                       </option>
@@ -2949,7 +2445,7 @@ export function FacultySubjectDetailClient({
                     <span>Schedule Class Call</span>
                   </h3>
                   <p className="text-xs text-slate-500 mt-2 leading-normal font-sans font-medium">
-                    Schedule a future video lecture slot. Upcoming slots will be rendered on student calendars.
+                    Schedule a video lecture in the campus time zone. Start it during its scheduled interval.
                   </p>
                 </div>
 
@@ -2974,13 +2470,13 @@ export function FacultySubjectDetailClient({
               <div className="divide-y divide-slate-100">
                 {localMeetings.map((m) => {
                   const sectName = sectionMap.get(m.section_id ?? "") || "N/A"
-                  const startStr = m.scheduled_start ? new Date(m.scheduled_start).toLocaleString() : (m.started_at ? new Date(m.started_at).toLocaleString() : "Time unavailable")
+                  const startStr = clock.zone && (m.scheduled_start || m.started_at) ? new Date((m.scheduled_start || m.started_at)!).toLocaleString(undefined, { timeZone: clock.zone }) + ` (${clock.zone})` : "Time unavailable"
                   return (
-                    <div key={m.id} className="p-6 flex flex-col sm:flex-row justify-between sm:items-center gap-4 hover:bg-slate-50/50 transition-colors">
+                    <article key={m.id} aria-labelledby={`meeting-${m.id}-title`} className="p-6 flex flex-col sm:flex-row justify-between sm:items-center gap-4 hover:bg-slate-50/50 transition-colors">
                       <div className="space-y-1">
                         <div className="flex items-center gap-2">
                           <span className={`w-2.5 h-2.5 rounded-full ${m.is_active ? "bg-red-500 animate-pulse" : "bg-slate-300"}`} />
-                          <h4 className="font-extrabold text-sm text-slate-800">{m.title}</h4>
+                          <h4 id={`meeting-${m.id}-title`} className="font-extrabold text-sm text-slate-800">{m.title}</h4>
                           <span className="text-[10px] font-bold bg-indigo-50 border border-indigo-100 text-indigo-600 px-2 py-0.5 rounded-lg">
                             Section {sectName}
                           </span>
@@ -2993,6 +2489,7 @@ export function FacultySubjectDetailClient({
                       <div className="flex items-center gap-2">
                         {m.is_active ? (
                           <>
+                            <span className="text-xs font-bold text-red-600">Live</span>
                             <a
                               href={`/meetings/${m.meeting_code}`}
                               target="_blank"
@@ -3008,11 +2505,14 @@ export function FacultySubjectDetailClient({
                               End Class
                             </button>
                           </>
+                        ) : m.meeting_type === "scheduled" && !m.started_at && !m.ended_at ? (
+                          <><span className="text-xs font-bold text-slate-400">Scheduled</span>
+                          <button disabled={isStartingMeeting} onClick={() => handleStartScheduledMeeting(m.id)} className="px-3 py-2 bg-indigo-600 text-white text-xs font-bold rounded-xl">Start Scheduled Class</button></>
                         ) : (
                           <span className="text-xs font-bold text-slate-400">Class Concluded</span>
                         )}
                       </div>
-                    </div>
+                    </article>
                   )
                 })}
 
@@ -3038,45 +2538,7 @@ export function FacultySubjectDetailClient({
               </div>
             )}
 
-            {/* Conflict Warning Banner */}
-            {attendanceConflict?.isConflict && !isFutureAttendanceDate && (
-              <div className="rounded-3xl border border-amber-300 bg-gradient-to-r from-amber-50 via-orange-50/60 to-amber-50 p-4 sm:p-5 shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 animate-in fade-in duration-200">
-                <div className="flex items-start gap-3.5">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-100 border border-amber-200 flex items-center justify-center text-amber-600 shrink-0 shadow-2xs">
-                    <AlertTriangle size={20} />
-                  </div>
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wider text-amber-800 bg-amber-200/70 border border-amber-300 px-2 py-0.5 rounded-full">
-                        Slot Conflict Detected
-                      </span>
-                      <span className="text-xs font-bold text-slate-800">
-                        Recorded by <strong className="text-indigo-700">{attendanceConflict.loggedByFacultyName}</strong>
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate-600 leading-relaxed">
-                      Attendance for this slot was originally logged for{" "}
-                      <strong className="text-slate-800">{attendanceConflict.loggedSubjectName || attendanceConflict.loggedSubjectCode || "Subject"}</strong>.
-                      Saving will prompt you to confirm overwriting.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setIsAttendanceOverwriteModalOpen(true)}
-                  className="px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-extrabold shadow-sm transition shrink-0"
-                >
-                  Review Overwrite
-                </button>
-              </div>
-            )}
-
-            {sessionNotice && !isFutureAttendanceDate && !attendanceConflict?.isConflict && (
-              <div className="rounded-2xl border border-indigo-100 bg-indigo-50/50 p-4 text-xs font-semibold text-indigo-700 flex items-center gap-2">
-                <AlertCircle size={16} />
-                {sessionNotice}
-              </div>
-            )}
+            <RegisterNotice register={register} />
 
             <div className="bg-white border border-slate-200 rounded-3xl shadow-sm overflow-hidden">
               {/* Header with Title, stats and inline filter dropdowns */}
@@ -3096,6 +2558,7 @@ export function FacultySubjectDetailClient({
                   {/* Section Select */}
                   <div>
                     <select
+                      aria-label="Attendance section"
                       value={selectedSection}
                       onChange={(e) => {
                         setSelectedSection(e.target.value)
@@ -3114,6 +2577,7 @@ export function FacultySubjectDetailClient({
                   {/* Date Input with MAX today */}
                   <div>
                     <input
+                      aria-label="Class date"
                       type="date"
                       value={selectedDate}
                       max={todayIso}
@@ -3125,10 +2589,12 @@ export function FacultySubjectDetailClient({
                   {/* Period Select */}
                   <div>
                     <select
+                      aria-label="Attendance period"
                       value={selectedPeriod}
                       onChange={(e) => setSelectedPeriod(e.target.value)}
                       className="border border-slate-200 focus:ring-2 focus:ring-indigo-500 rounded-xl px-3 py-1.5 text-xs font-bold text-slate-800 bg-white outline-none cursor-pointer shadow-2xs"
                     >
+                      <option value="">Select period</option>
                       {[1, 2, 3, 4, 5, 6, 7, 8].map((p) => (
                         <option key={p} value={String(p)}>
                           Period {p}
@@ -3139,6 +2605,7 @@ export function FacultySubjectDetailClient({
                 </div>
               </div>
 
+              <fieldset disabled={!register.enabled || isFutureAttendanceDate} aria-label="Course register" className="min-w-0">
               {/* Quick Actions Row */}
               {filteredStudents.length > 0 && (
                 <div className="px-6 py-3 bg-slate-50/30 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
@@ -3188,7 +2655,7 @@ export function FacultySubjectDetailClient({
                           <td className="px-6 py-4">
                             <div className="flex items-center gap-3">
                               <div className="w-8 h-8 shrink-0 overflow-hidden rounded-full bg-indigo-100 text-indigo-600 font-bold text-xs flex items-center justify-center">
-                                {student.profile_image_url ? (
+                                {isPortrait(student.profile_image_url) ? (
                                   <img
                                     src={student.profile_image_url}
                                     alt={student.name}
@@ -3214,6 +2681,7 @@ export function FacultySubjectDetailClient({
                                 <button
                                   key={s.value}
                                   type="button"
+                                  aria-pressed={currentStatus === s.value}
                                   onClick={() => handleStatusChange(student.id, s.value)}
                                   className={`rounded-xl px-3 py-1.5 text-xs font-extrabold transition-all border ${
                                     currentStatus === s.value
@@ -3254,8 +2722,8 @@ export function FacultySubjectDetailClient({
                   </button>
 
                   <button
-                    onClick={handleSaveAttendance}
-                    disabled={isSaving || isFutureAttendanceDate}
+                    onClick={register.save}
+                    disabled={!register.canSave || isFutureAttendanceDate}
                     className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs flex items-center gap-1.5 transition-all shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isSaving ? <Loader2 size={12} className="animate-spin" /> : <Save size={14} />}
@@ -3263,6 +2731,7 @@ export function FacultySubjectDetailClient({
                   </button>
                 </div>
               )}
+              </fieldset>
             </div>
           </div>
         )}
@@ -3279,26 +2748,9 @@ export function FacultySubjectDetailClient({
           date={selectedDate}
           students={filteredStudents}
           attendance={attendance}
-          notes={{}}
-          sessionNotes=""
+          notes={register.notes}
+          sessionNotes={register.sessionNotes}
           trainerName="Faculty Trainer"
-        />
-
-        {/* Attendance Conflict / Overwrite Modal */}
-        <AttendanceOverwriteModal
-          isOpen={isAttendanceOverwriteModalOpen}
-          onClose={() => setIsAttendanceOverwriteModalOpen(false)}
-          onConfirmOverwrite={executeAttendanceSave}
-          isSaving={isSaving}
-          sectionName={sections.find((s) => s.id === selectedSection)?.name || "Section"}
-          periodName={selectedPeriod ? `Period ${selectedPeriod}` : "Period 1"}
-          date={selectedDate}
-          loggedByFacultyName={attendanceConflict?.loggedByFacultyName || "Another Faculty"}
-          loggedByFacultyEmail={attendanceConflict?.loggedByFacultyEmail}
-          loggedSubjectName={attendanceConflict?.loggedSubjectName || subject.name}
-          loggedSubjectCode={attendanceConflict?.loggedSubjectCode || subject.code}
-          loggedSessionNotes={attendanceConflict?.loggedSessionNotes}
-          currentFacultyName={facultyName}
         />
 
         {/* Printable Marksheet Modal for Faculty Gradebook */}
@@ -3309,7 +2761,6 @@ export function FacultySubjectDetailClient({
           subjectCode={subject.code}
           sectionName={sections.find((s) => s.id === selectedGradeSection)?.name || "Default"}
           facultyName={facultyName}
-          academicTerm="Academic Session 2026"
           gradeWeightMode={gradeWeightMode}
           assignmentColumns={assignmentGradeColumns}
           customColumns={customGradeColumns}
@@ -3360,6 +2811,7 @@ export function FacultySubjectDetailClient({
                 </select>
               </div>
 
+              <p className="text-xs text-slate-500">Campus time zone: {clock.zone || "Not configured"}</p>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-bold text-slate-500 uppercase tracking-wider mb-1.5">Start Time</label>
@@ -3391,7 +2843,7 @@ export function FacultySubjectDetailClient({
               </button>
               <button
                 onClick={handleScheduleMeeting}
-                disabled={isStartingMeeting}
+                disabled={isStartingMeeting || !clock.zone}
                 className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl text-xs flex items-center gap-1 transition-colors"
               >
                 {isStartingMeeting && <Loader2 size={12} className="animate-spin" />}
@@ -3403,89 +2855,67 @@ export function FacultySubjectDetailClient({
       )}
 
       {editingGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Edit team</h3>
-                <p className="mt-1 text-xs text-slate-500">Update the team name or its members.</p>
-              </div>
-              <button onClick={() => setEditingGroup(null)} className="text-slate-400 hover:text-slate-700" title="Close edit team">
-                <X size={18} />
-              </button>
-            </div>
-            <input
-              value={editingGroupName}
-              onChange={(e) => setEditingGroupName(e.target.value)}
-              className="mt-5 w-full rounded-xl border border-slate-200 p-3 text-sm font-semibold outline-none focus:border-indigo-500"
-              placeholder="Team name"
-            />
-            <div className="mt-4 max-h-56 space-y-2 overflow-y-auto rounded-xl border border-slate-100 p-3">
-              {students.map((student) => (
-                <label key={student.id} className="flex items-center gap-3 rounded-lg px-2 py-2 text-sm hover:bg-slate-50">
-                  <input
-                    type="checkbox"
-                    checked={editingMemberIds.includes(student.id)}
-                    onChange={() => setEditingMemberIds((prev) => prev.includes(student.id)
-                      ? prev.filter((id) => id !== student.id)
-                      : [...prev, student.id])}
-                    className="h-4 w-4 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
-                  />
-                  <span className="font-medium text-slate-700">{student.name}</span>
+        <Dialog open onOpenChange={open => {if (!open && !updatingGroup) setEditingGroup(null)}}>
+          <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+            <DialogTitle>Edit team</DialogTitle>
+            <DialogDescription>Only currently enrolled students can join. Check the names before saving.</DialogDescription>
+            <label className="grid gap-1 text-sm font-medium">
+              Team name
+              <input value={editingGroupName} maxLength={120} placeholder="Team name"
+                onChange={e=>setEditingGroupName(e.target.value)} className="rounded-xl border px-3 py-2" />
+            </label>
+            <fieldset className="grid max-h-60 gap-2 overflow-y-auto rounded-xl border p-3">
+              <legend>Current class</legend>
+              {editorRoster.map(student => (
+                <label key={student.id} className="flex items-center gap-3 p-1">
+                  <input type="checkbox" checked={editingMemberIds.includes(student.id)}
+                    onChange={() => setEditingMemberIds(prev => prev.includes(student.id)
+                      ? prev.filter(id => id !== student.id) : [...prev,student.id])} />
+                  {student.name}
                 </label>
               ))}
-            </div>
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setEditingGroup(null)} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100">Cancel</button>
-              <button
-                onClick={handleUpdateGroup}
-                disabled={updatingGroup}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
+              {editorRoster.length === 0 && <p>No active students in this class.</p>}
+            </fieldset>
+            {editingGroup.group_members.some(member => !editorRoster.some(entry=>entry.id === member.student_id)) &&
+              <p role="status">Saving removes members who are no longer in this class.</p>}
+            {teamError && <p role="alert" className="text-rose-800">{teamError}</p>}
+            <div className="flex justify-end gap-3">
+              <button disabled={updatingGroup} onClick={()=>setEditingGroup(null)}>Cancel</button>
+              <button onClick={handleUpdateGroup} disabled={updatingGroup || !editingGroupName.trim() || !editingMemberIds.length}
+                className="rounded-xl bg-indigo-700 px-4 py-2 font-bold text-white disabled:opacity-50">
                 {updatingGroup ? "Saving..." : "Save changes"}
               </button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {updateGroup && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/40 p-4">
-          <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h3 className="text-lg font-bold text-slate-900">Send team update</h3>
-                <p className="mt-1 text-xs text-slate-500">Send a notification to {updateGroup.group_name}.</p>
-              </div>
-              <button onClick={() => setUpdateGroup(null)} className="text-slate-400 hover:text-slate-700" title="Close team update">
-                <X size={18} />
-              </button>
-            </div>
-            <input
-              value={groupUpdateTitle}
-              onChange={(e) => setGroupUpdateTitle(e.target.value)}
-              className="mt-5 w-full rounded-xl border border-slate-200 p-3 text-sm font-semibold outline-none focus:border-indigo-500"
-              placeholder="Update title"
-            />
-            <textarea
-              rows={5}
-              value={groupUpdateMessage}
-              onChange={(e) => setGroupUpdateMessage(e.target.value)}
-              className="mt-3 w-full rounded-xl border border-slate-200 p-3 text-sm outline-none focus:border-indigo-500"
-              placeholder="Write your update..."
-            />
-            <div className="mt-5 flex justify-end gap-2">
-              <button onClick={() => setUpdateGroup(null)} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-500 hover:bg-slate-100">Cancel</button>
-              <button
-                onClick={handleSendGroupUpdate}
-                disabled={sendingGroupUpdate}
-                className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-              >
+        <Dialog open onOpenChange={open => {if (!open && !sendingGroupUpdate) setUpdateGroup(null)}}>
+          <DialogContent className="sm:max-w-lg max-h-[90vh] overflow-y-auto">
+            <DialogTitle>Send team update</DialogTitle>
+            <DialogDescription>Notify the current members of {updateGroup.group_name} in SkillArc.</DialogDescription>
+            <label className="grid gap-1 text-sm font-medium">
+              Update title
+              <input value={groupUpdateTitle} onChange={e=>setGroupUpdateTitle(e.target.value)} maxLength={180}
+                placeholder="Update title" className="rounded-xl border px-3 py-2" />
+            </label>
+            <label className="grid gap-1 text-sm font-medium">
+              Message
+              <textarea rows={5} value={groupUpdateMessage} maxLength={4000}
+                onChange={e=>setGroupUpdateMessage(e.target.value)} placeholder="Write your update..."
+                className="rounded-xl border px-3 py-2" />
+            </label>
+            {teamError && <p role="alert" className="text-rose-800">{teamError}</p>}
+            <div className="flex justify-end gap-3">
+              <button disabled={sendingGroupUpdate} onClick={()=>setUpdateGroup(null)}>Cancel</button>
+              <button onClick={handleSendGroupUpdate} disabled={sendingGroupUpdate || !groupUpdateTitle.trim() || !groupUpdateMessage.trim()}
+                className="rounded-xl bg-indigo-700 px-4 py-2 font-bold text-white disabled:opacity-50">
                 {sendingGroupUpdate ? "Sending..." : "Send update"}
               </button>
             </div>
-          </div>
-        </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       {/* Local Toast Alert overlay */}
@@ -3509,7 +2939,7 @@ export function FacultySubjectDetailClient({
             </div>
             <span className="text-xs font-bold leading-snug">{toast.message}</span>
             <button
-              onClick={() => setToast(null)}
+              onClick={dismissToast}
               className="p-1 rounded-lg hover:bg-black/5 text-slate-400 hover:text-slate-700 transition-colors ml-1"
             >
               <X size={14} />
@@ -3627,12 +3057,16 @@ function SectionGroup({
                     <Pencil size={14} />
                   </button>
                   <button
+                    disabled={stats.total > 0}
+                    aria-label={`Delete ${item.title}`}
+                    aria-describedby={stats.total > 0 ? `protected-${item.id}` : undefined}
                     onClick={() => onDelete(item.id)}
                     className="p-2 text-slate-300 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
                     title="Delete"
                   >
                     <Trash2 size={14} />
                   </button>
+                  {stats.total > 0 && <span id={`protected-${item.id}`} className="text-xs text-slate-600">Submissions retained</span>}
                 </div>
               </div>
             </div>
@@ -3719,18 +3153,13 @@ function CreateWorksheetModal({
     setIsUploadingFile(true)
     setFileName(file.name)
     try {
-      const bucketName = "assignments"
-      const filePath = `faculty-${facultyId}/${now}_${file.name}`
-
-      const { data, error } = await supabase.storage
-        .from(bucketName)
-        .upload(filePath, file)
-
-      if (error) {
-        throw error
+      const result = await uploadCourseFile(file, "faculty-" + facultyId)
+      const reference = result.reference
+      if (!reference) {
+        setFormError(result.error ?? "Unable to check this file.")
+        return
       }
-
-      setUploadedFiles(prev => [...prev, makePrivateStorageReference("assignments", filePath)])
+      setUploadedFiles(prev => [...prev, reference])
       setFormError(null)
     } catch (err: unknown) {
       if (typeof window !== "undefined" && !window.navigator.onLine) {
@@ -4017,7 +3446,7 @@ function CreateWorksheetModal({
 
     let res
     if (editingAssignment) {
-      res = await updateAssignmentAction(editingAssignment.id, subjectId, {
+      res = await updateAssignmentAction(editingAssignment.id, subjectId, editingAssignment.updated_at, {
         ...data, due_date: deadlineEdited ? fullDueDateStr : undefined,
       })
     } else {
@@ -4057,7 +3486,7 @@ function CreateWorksheetModal({
               {editingAssignment ? "Edit" : "Create"} {type}
             </h2>
           </div>
-          <button onClick={onClose} type="button" className="p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-full transition-all">
+          <button onClick={onClose} aria-label="Close coursework" type="button" className="p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600 rounded-full transition-all">
             <X size={18} />
           </button>
         </div>
@@ -4065,10 +3494,10 @@ function CreateWorksheetModal({
         {/* Form Body */}
         <form onSubmit={handleSubmit} className="flex-grow overflow-y-auto p-6 space-y-6">
           {formError && (
-            <div className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-2xl flex items-center gap-2.5 text-xs font-semibold animate-in fade-in duration-200">
+            <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 px-4 py-3 rounded-2xl flex items-center gap-2.5 text-xs font-semibold animate-in fade-in duration-200">
               <AlertCircle size={16} className="text-rose-600 flex-shrink-0" />
               <span className="flex-1">{formError}</span>
-              <button type="button" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-600">
+              <button type="button" aria-label="Dismiss error" onClick={() => setFormError(null)} className="text-rose-400 hover:text-rose-600">
                 <X size={14} />
               </button>
             </div>
@@ -4193,8 +3622,8 @@ function CreateWorksheetModal({
                   onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
                   onDrop={handleFileDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-all ${
+                  onClick={() => { if (!isUploadingFile) fileInputRef.current?.click() }}
+                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 transition-all ${
                     dragOver
                       ? "border-indigo-500 bg-indigo-50 scale-[1.01]"
                       : "border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/30"
@@ -4208,7 +3637,10 @@ function CreateWorksheetModal({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    className="hidden"
+                    aria-label="Attach a course file"
+                    className="sr-only"
+                    disabled={isUploadingFile}
+                    onClick={event => event.stopPropagation()}
                     onChange={handleFileSelect}
                   />
                 </div>
@@ -4230,6 +3662,7 @@ function CreateWorksheetModal({
                         </span>
                         <button
                           type="button"
+                          aria-label={`Remove ${url.split("/").pop()?.replace(/^\d+_/, "") || "attachment"}`}
                           onClick={e => { e.stopPropagation(); setUploadedFiles(prev => prev.filter((_, i) => i !== idx)); }}
                           className="text-indigo-300 hover:text-red-500 transition-colors p-0.5 rounded"
                         >
@@ -4277,8 +3710,8 @@ function CreateWorksheetModal({
                   onDragOver={e => { e.preventDefault(); setDragOver(true); }}
                   onDragLeave={() => setDragOver(false)}
                   onDrop={handleFileDrop}
-                  onClick={() => fileInputRef.current?.click()}
-                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer transition-all ${
+                  onClick={() => { if (!isUploadingFile) fileInputRef.current?.click() }}
+                  className={`border-2 border-dashed rounded-2xl p-5 text-center cursor-pointer focus-within:ring-2 focus-within:ring-indigo-500 transition-all ${
                     dragOver
                       ? "border-indigo-500 bg-indigo-50 scale-[1.01]"
                       : "border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/30"
@@ -4292,7 +3725,10 @@ function CreateWorksheetModal({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    className="hidden"
+                    aria-label="Attach a course file"
+                    className="sr-only"
+                    disabled={isUploadingFile}
+                    onClick={event => event.stopPropagation()}
                     onChange={handleFileSelect}
                   />
                 </div>
@@ -4314,6 +3750,7 @@ function CreateWorksheetModal({
                         </span>
                         <button
                           type="button"
+                          aria-label={`Remove ${url.split("/").pop()?.replace(/^\d+_/, "") || "attachment"}`}
                           onClick={e => { e.stopPropagation(); setUploadedFiles(prev => prev.filter((_, i) => i !== idx)); }}
                           className="text-indigo-300 hover:text-red-500 transition-colors p-0.5 rounded"
                         >
@@ -4690,7 +4127,7 @@ function CreateWorksheetModal({
             </button>
             <button
               type="submit"
-              disabled={isSubmitting}
+              disabled={isSubmitting || isUploadingFile}
               className="px-5 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold rounded-xl shadow-sm transition-all"
             >
               {isSubmitting ? "Saving..." : editingAssignment ? "Update coursework" : "Create coursework"}

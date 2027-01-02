@@ -2,24 +2,20 @@
 
 import { useCallback, useEffect, useState } from "react"
 import { FolderKanban, Search, Plus, Calendar, Users } from "lucide-react"
+import { useDashboardSession } from "@/components/dashboard-session-provider"
 import { supabase } from "@/lib/supabase"
-
-type IntakeRecord = {
-  id: string
-  name: string
-  start_date?: string | null
-  end_date?: string | null
-  users?: Array<{ count?: number | null }>
-}
 
 type IntakeItem = {
   id: string
   name: string
-  start: string
-  end: string
-  students: number
-  program: string
+  start_date: string
+  end_date: string
+  capacity: number | null
+  confirmed_count: number
+  admissions_open: boolean
 }
+
+const fields = "id, name, start_date, end_date, capacity, confirmed_count, admissions_open"
 
 export default function IntakesPage() {
   const [intakes, setIntakes] = useState<IntakeItem[]>([])
@@ -28,89 +24,73 @@ export default function IntakesPage() {
   const [newName, setNewName] = useState("")
   const [newStart, setNewStart] = useState("")
   const [newEnd, setNewEnd] = useState("")
+  const [capacity, setCapacity] = useState("")
+  const [error, setError] = useState("")
+  const [saving, setSaving] = useState(false)
+  const [loading, setLoading] = useState(true)
+  const actor = useDashboardSession()
+  const campus = actor?.institution_id
+  const enabled = actor && campus && actor.is_active && !actor.isImpersonating &&
+    actor.role === "INSTITUTION_ADMIN" && actor.features.includes("intake_cohorts")
 
-  // Fetch intakes from DB
   const loadIntakes = useCallback(async () => {
-    try {
-      const { data: intakesData, error } = await supabase
-        .from("intakes")
-        .select("id, name, start_date, end_date, institution_id")
-      
-      if (error) throw error
-
-      if (intakesData && intakesData.length > 0) {
-        // Count students enrolled in each intake
-        const formatted = await Promise.all(intakesData.map(async (intake) => {
-          const { count } = await supabase
-            .from("enrolments")
-            .select("id", { count: "exact", head: true })
-            .eq("intake_id", intake.id)
-          
-          return {
-            id: intake.id,
-            name: intake.name,
-            start: intake.start_date,
-            end: intake.end_date,
-            students: count ?? 0,
-            program: "Graduate Diploma of Management",
-          }
-        }))
-        setIntakes(formatted)
-      } else {
-        setIntakes([])
-      }
-    } catch (err: unknown) {
-      console.error("Failed to load intakes:", err instanceof Error ? err.message : err)
-      setIntakes([])
-    }
-  }, [])
+    if (!enabled || !campus) return
+    setLoading(true)
+    setError("")
+    const result = await supabase.from("intakes").select(fields)
+      .eq("institution_id", campus).order("start_date")
+    if (result.error) setError("Could not load cohorts. Please try again.")
+    else setIntakes(result.data)
+    setLoading(false)
+  }, [campus, enabled])
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     void loadIntakes()
   }, [loadIntakes])
 
-  // Create new cohort intake in DB
-  const handleCreateIntake = async (e: React.FormEvent) => {
+  if (!enabled) return <p role="alert" className="p-6">Intake management is unavailable.</p>
+
+  async function handleCreateIntake(e: React.FormEvent) {
     e.preventDefault()
-    if (!newName.trim() || !newStart || !newEnd) return
-
-    try {
-      // Local optimistic append
-      const newInt = {
-        id: "int-temp-" + Date.now(),
-        name: newName.trim(),
-        start: newStart,
-        end: newEnd,
-        students: 0,
-        program: "Graduate Diploma of Management",
-      }
-      setIntakes((prev) => [newInt, ...prev])
-
-      const { data: { user } } = await supabase.auth.getUser()
-      const { data: profile } = await supabase
-        .from("users")
-        .select("institution_id")
-        .eq("id", user?.id)
-        .single()
-
-      if (profile && profile.institution_id) {
-        await supabase.from("intakes").insert({
-          institution_id: profile.institution_id,
-          name: newName.trim(),
-          start_date: newStart,
-          end_date: newEnd,
-        })
-      }
-
-      setNewName("")
-      setNewStart("")
-      setNewEnd("")
-      setShowAdd(false)
-      loadIntakes()
-    } catch (err) {
-      console.error(err)
+    if (saving || !campus) return
+    if (!newName.trim()) return setError("Enter a cohort name.")
+    if (!newStart || !newEnd || newStart >= newEnd) return setError("End date must be after start date.")
+    const limit = capacity === "" ? null : Number(capacity)
+    if (limit !== null && (!Number.isInteger(limit) || limit < 1)) {
+      return setError("Enter a positive number of seats or leave capacity blank.")
     }
+    setError("")
+    setSaving(true)
+    const { data, error } = await supabase.from("intakes").insert({
+      institution_id: campus,
+      name: newName.trim(),
+      start_date: newStart,
+      end_date: newEnd,
+      capacity: limit,
+      admissions_open: false,
+    }).select(fields).single()
+    setSaving(false)
+    if (error || !data) return setError("Cohort was not saved. Check the dates and try again.")
+    setIntakes(previous => [data, ...previous])
+    setNewName("")
+    setNewStart("")
+    setNewEnd("")
+    setCapacity("")
+    setShowAdd(false)
+  }
+
+  async function toggle(item: IntakeItem) {
+    if (saving) return
+    setSaving(true)
+    setError("")
+    const { data, error } = await supabase.from("intakes")
+      .update({ admissions_open: !item.admissions_open })
+      .eq("id", item.id).eq("institution_id", campus).eq("admissions_open", item.admissions_open)
+      .select(fields).single()
+    setSaving(false)
+    if (error || !data) return setError("The cohort may have changed. Refresh the list and try again.")
+    setIntakes(previous => previous.map(row => row.id === item.id ? data : row))
   }
 
   const filtered = intakes.filter((i) => i.name.toLowerCase().includes(search.toLowerCase()))
@@ -120,7 +100,7 @@ export default function IntakesPage() {
       <div className="flex justify-between items-start">
         <div>
           <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Intake Cohorts</h1>
-          <p className="text-xs text-slate-500 mt-1">Manage intake schedules and assign students to GDM cohorts</p>
+          <p className="text-xs text-slate-500 mt-1">New cohorts start closed. Only confirmed enrolments take a seat.</p>
         </div>
         <button
           onClick={() => setShowAdd(!showAdd)}
@@ -130,13 +110,16 @@ export default function IntakesPage() {
         </button>
       </div>
 
+      {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+      {loading && <p role="status">Loading cohorts…</p>}
+      {error && !showAdd && <button onClick={() => void loadIntakes()}>Refresh cohorts</button>}
       {showAdd && (
         <form onSubmit={handleCreateIntake} className="bg-white p-6 border border-slate-100 rounded-3xl shadow-sm space-y-4 max-w-xl">
           <h3 className="font-bold text-slate-800 text-sm">New Cohort Intake</h3>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
-              <label className="block text-xs font-bold text-slate-500 mb-1">Cohort Name</label>
-              <input
+              <label htmlFor="intake-name" className="block text-xs font-bold text-slate-500 mb-1">Cohort Name</label>
+              <input id="intake-name"
                 required
                 type="text"
                 value={newName}
@@ -146,8 +129,8 @@ export default function IntakesPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">Start Date</label>
-              <input
+              <label htmlFor="intake-start" className="block text-xs font-bold text-slate-500 mb-1">Start Date</label>
+              <input id="intake-start"
                 required
                 type="date"
                 value={newStart}
@@ -156,8 +139,8 @@ export default function IntakesPage() {
               />
             </div>
             <div>
-              <label className="block text-xs font-bold text-slate-500 mb-1">End Date</label>
-              <input
+              <label htmlFor="intake-end" className="block text-xs font-bold text-slate-500 mb-1">End Date</label>
+              <input id="intake-end"
                 required
                 type="date"
                 value={newEnd}
@@ -166,6 +149,11 @@ export default function IntakesPage() {
               />
             </div>
           </div>
+          <label className="block text-xs font-semibold text-slate-700">
+            Capacity (optional)
+            <input type="number" min="1" step="1" value={capacity} onChange={e => setCapacity(e.target.value)}
+              placeholder="Unlimited" className="mt-1 w-full rounded-xl border border-slate-200 p-2.5" />
+          </label>
           <div className="flex justify-end gap-2">
             <button
               type="button"
@@ -175,7 +163,7 @@ export default function IntakesPage() {
               Cancel
             </button>
             <button
-              type="submit"
+              type="submit" disabled={saving}
               className="px-3.5 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-xl text-xs font-semibold transition"
             >
               Create
@@ -188,7 +176,7 @@ export default function IntakesPage() {
         <Search size={18} className="text-slate-400 self-center ml-2" />
         <input
           type="text"
-          placeholder="Search academic intakes..."
+          aria-label="Search cohorts" placeholder="Search academic intakes..."
           className="w-full text-sm outline-none border-none bg-transparent"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -196,9 +184,9 @@ export default function IntakesPage() {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {filtered.length === 0 ? (
+        {filtered.length === 0 && !loading && !error ? (
           <div className="col-span-full rounded-3xl border border-dashed border-slate-200 bg-white p-8 text-center text-sm text-slate-500">
-            No intake cohorts have been created yet.
+            {search ? "No matching cohorts." : "No intake cohorts have been created yet."}
           </div>
         ) : (
           filtered.map((item) => (
@@ -207,26 +195,31 @@ export default function IntakesPage() {
                 <div className="p-2.5 bg-indigo-50 text-indigo-600 rounded-2xl">
                   <FolderKanban size={20} />
                 </div>
-                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{item.program}</span>
+                <span className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{item.capacity === null ? "Unlimited capacity" : `${item.capacity} seats`}</span>
               </div>
 
               <div>
                 <h4 className="font-bold text-slate-800 text-sm leading-tight">{item.name}</h4>
                 <div className="flex items-center gap-1.5 mt-2 text-xs text-slate-400">
                   <Calendar size={13} />
-                  <span>{item.start} to {item.end}</span>
+                  <span>{item.start_date} to {item.end_date}</span>
                 </div>
               </div>
 
               <div className="pt-4 border-t border-slate-50 flex items-center justify-between">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-600">
                   <Users size={14} className="text-slate-400" />
-                  <span>{item.students} Students Enrolled</span>
+                  <span>{item.confirmed_count} confirmed</span>
                 </div>
                 <span className="text-[10px] font-bold bg-slate-50 text-slate-500 py-1 px-2.5 rounded-lg uppercase">
-                  Active
+                  {!item.admissions_open ? "Closed" : item.capacity !== null && item.confirmed_count >= item.capacity ? "Full" : "Open"}
                 </span>
               </div>
+              <button type="button" disabled={saving} onClick={() => void toggle(item)}
+                aria-label={`${item.admissions_open ? "Close" : "Open"} admissions for ${item.name}`}
+                className="mt-3 rounded-xl border border-indigo-200 px-3 py-2 text-sm font-medium text-indigo-700 disabled:opacity-50">
+                {item.admissions_open ? "Close admissions" : "Open admissions"}
+              </button>
             </div>
           ))
         )}

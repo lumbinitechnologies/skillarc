@@ -2,6 +2,7 @@
 
 
 
+import { isPortrait } from "@/modules/account/picture-address"
 import { useCurrentTime } from "@/hooks/use-current-time"
 
 import { useState, useRef, useEffect } from "react"
@@ -10,6 +11,7 @@ import { Bell, LogOut, User, Settings, ChevronDown, KeyRound, Menu } from "lucid
 import { supabase } from "@/lib/supabase"
 import { ROLES } from "@/constants/roles"
 import type { UserContext } from "@/lib/user-context"
+import { notificationDestination } from "@/lib/notification-destination"
 import type { TableRow } from "@/lib/database-row"
 import CommandPalette from "@/components/command-palette"
 
@@ -47,6 +49,9 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
     : null
 
   const [notifications, setNotifications] = useState<Notification[]>([])
+  const [unreadCount, setUnreadCount] = useState(0)
+  const [notificationError, setNotificationError] = useState<string | null>(null)
+  const [notificationRefresh, setNotificationRefresh] = useState(0)
 
   // Fetch notifications via server API (uses admin client to bypass RLS issues)
   useEffect(() => {
@@ -56,14 +61,16 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
     async function fetchNotifications() {
       try {
         const res = await fetch("/api/notifications", { cache: "no-store" })
-        if (res.ok) {
-          const json = await res.json()
-          if (!cancelled && Array.isArray(json.notifications)) {
-            setNotifications(json.notifications.map((item: unknown) => asNotification(item)).filter((item: Notification | null): item is Notification => item !== null))
-          }
+        if (!res.ok) throw new Error("load failed")
+        const json = await res.json()
+        if (!Array.isArray(json.notifications) || typeof json.unreadCount !== "number") throw new Error("invalid response")
+        if (!cancelled) {
+          setNotifications(json.notifications.map((item: unknown) => asNotification(item)).filter((item: Notification | null): item is Notification => item !== null))
+          setUnreadCount(json.unreadCount)
+          setNotificationError(null)
         }
       } catch {
-        // Silently ignore — notifications are non-critical
+        if (!cancelled) setNotificationError("Could not load notifications. Retry to refresh the inbox.")
       }
     }
 
@@ -80,12 +87,7 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
           table: "notifications",
           filter: `user_id=eq.${initialProfile.id}`,
         },
-        (payload) => {
-          if (!cancelled) {
-            const notification = asNotification(payload.new)
-            if (notification) setNotifications((prev) => [notification, ...prev].slice(0, 30))
-          }
-        }
+        () => { if (!cancelled) setNotificationRefresh((value) => value + 1) }
       )
       .subscribe()
 
@@ -93,7 +95,7 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
       cancelled = true
       supabase.removeChannel(channel)
     }
-  }, [initialProfile?.id])
+  }, [initialProfile?.id, notificationRefresh])
 
   useEffect(() => {
     function handleClick(event: MouseEvent) {
@@ -117,33 +119,27 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
 
   async function markAsRead(id: string, link?: string) {
     try {
-      await fetch("/api/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ id }),
-      })
-      setNotifications(prev => prev.map(n => n.id === id ? { ...n, is_read: true } : n))
-    } catch (err) {
-      console.error("Failed to mark notification read:", err)
-    }
-
-    if (link) {
-      setNotifOpen(false)
-      router.push(link)
+      const res = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id }) })
+      if (!res.ok) throw new Error("update failed")
+      setNotificationRefresh((value) => value + 1)
+      // Only same-origin dashboard paths are valid notification destinations.
+      const destination = notificationDestination(link)
+      if (destination) {
+        setNotifOpen(false)
+        router.push(destination)
+      }
+    } catch {
+      setNotificationError("Could not mark the notification read. Select it again to retry.")
     }
   }
 
   async function markAllAsRead() {
-    if (!initialProfile?.id) return
     try {
-      await fetch("/api/notifications", {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ all: true }),
-      })
-      setNotifications(prev => prev.map(n => ({ ...n, is_read: true })))
-    } catch (err) {
-      console.error("Failed to mark all read:", err)
+      const res = await fetch("/api/notifications", { method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ all: true }) })
+      if (!res.ok) throw new Error("update failed")
+      setNotificationRefresh((value) => value + 1)
+    } catch {
+      setNotificationError("Could not mark notifications read. Select Mark all as read to retry.")
     }
   }
 
@@ -173,7 +169,6 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
     }
   }
 
-  const unreadCount = notifications.filter(n => !n.is_read).length
 
   return (
     <header className="sticky top-0 z-20 border-b border-gray-200 bg-white shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
@@ -203,6 +198,8 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
           <div className="relative" ref={notifRef}>
             <button
               type="button"
+              aria-label="Notifications"
+              aria-expanded={notifOpen}
               onClick={() => {
                 setNotifOpen((open) => !open)
                 setDropdownOpen(false)
@@ -241,6 +238,7 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
                   )}
                 </div>
 
+                {notificationError && <div role="alert" className="px-4 py-3 text-xs text-red-700">{notificationError} <button type="button" className="underline" onClick={() => setNotificationRefresh((value) => value + 1)}>Refresh inbox</button></div>}
                 <div className="flex flex-col max-h-[380px] overflow-y-auto divide-y divide-gray-100">
                   {notifications.length === 0 ? (
                     <div className="px-4 py-10 text-center text-xs font-medium text-gray-400">
@@ -300,7 +298,7 @@ export default function Navbar({ profile: initialProfile }: { profile: UserConte
               className={`inline-flex items-center gap-1.5 sm:gap-3 rounded-[16px] border border-gray-200 bg-white p-1 sm:px-3 sm:py-2 transition hover:bg-gray-100 ${dropdownOpen ? "ring-1 ring-gray-300" : ""}`}
             >
               <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-2xl bg-gradient-to-br from-[#E57D37] to-[#EAAD62] text-[#14234B] shadow-md font-semibold text-sm">
-                {profile?.profile_image_url ? (
+                {isPortrait(profile?.profile_image_url) ? (
                   <img
                     src={profile.profile_image_url}
                     alt={profile.name}
