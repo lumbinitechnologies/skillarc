@@ -195,9 +195,22 @@ export function FacultySubjectDetailClient({
 
   // Local Toast notification
   const [toast, setToast] = useState<{ message: string; type: "success" | "info" | "warning" } | null>(null)
+  const toastTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const dismissToast = () => {
+    if (toastTimer.current !== null) clearTimeout(toastTimer.current)
+    toastTimer.current = null
+    setToast(null)
+  }
+  useEffect(() => () => {
+    if (toastTimer.current !== null) clearTimeout(toastTimer.current)
+  }, [])
   const triggerToast = (msg: string, type: "success" | "info" | "warning" = "success") => {
+    if (toastTimer.current !== null) clearTimeout(toastTimer.current)
     setToast({ message: msg, type })
-    setTimeout(() => setToast(null), 3000)
+    toastTimer.current = setTimeout(() => {
+      toastTimer.current = null
+      setToast(null)
+    }, 3000)
   }
 
   // Keep submissions aligned with confirmed server revisions.
@@ -2926,7 +2939,7 @@ export function FacultySubjectDetailClient({
             </div>
             <span className="text-xs font-bold leading-snug">{toast.message}</span>
             <button
-              onClick={() => setToast(null)}
+              onClick={dismissToast}
               className="p-1 rounded-lg hover:bg-black/5 text-slate-400 hover:text-slate-700 transition-colors ml-1"
             >
               <X size={14} />

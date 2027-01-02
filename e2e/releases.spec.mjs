@@ -85,12 +85,17 @@ test('faculty-grade-and-release retain an earlier publication while revising it,
     expect((await change(actor,entry(row,1,'publish'))).error).toBeTruthy();
     expect(await list(student,row.id)).toEqual(published);
     expect(await history(peer)).toEqual([]);
+    await page.clock.install();
     await button(page,'Publish result').click();
+    await expect(page.getByText('Results published.',{exact:true})).toBeVisible();
     await expect(page.getByText('Published · 93/100',{exact:true}).filter({visible:true})).toBeVisible();
     await expect.poll(()=>list(family,row.id)).toEqual([{...published[0],grade:93,feedback:next}]);
     await child.reload();
     await expect(child.getByText(/Explain the map scale/).first()).toBeVisible();
+    await page.clock.fastForward(2000);
     await button(page,'Unpublish result').click();
+    await expect(page.getByText('Result unpublished.',{exact:true})).toBeVisible();
+    await page.clock.fastForward(1500);
     await expect(page.getByText('Result unpublished.',{exact:true})).toBeVisible();
     await expect.poll(()=>list(student,row.id)).toEqual([{id:row.id,grade:null,status:'pending',feedback:null}]);
     await child.reload();
