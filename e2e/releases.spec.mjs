@@ -47,6 +47,7 @@ test('faculty-grade-and-release retain an earlier publication while revising it,
   const before=await alerts();
   const start=(await notices()).length;
   try {
+    await page.clock.install();
     await login('lab-tutor',facultyPage);
     await selectTask(page,title);
     await grade(page,81,message);
@@ -85,7 +86,7 @@ test('faculty-grade-and-release retain an earlier publication while revising it,
     expect((await change(actor,entry(row,1,'publish'))).error).toBeTruthy();
     expect(await list(student,row.id)).toEqual(published);
     expect(await history(peer)).toEqual([]);
-    await page.clock.install();
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now())));
     await button(page,'Publish result').click();
     await expect(page.getByText('Results published.',{exact:true})).toBeVisible();
     await expect(page.getByText('Published · 93/100',{exact:true}).filter({visible:true})).toBeVisible();
@@ -97,6 +98,9 @@ test('faculty-grade-and-release retain an earlier publication while revising it,
     await expect(page.getByText('Result unpublished.',{exact:true})).toBeVisible();
     await page.clock.fastForward(1500);
     await expect(page.getByText('Result unpublished.',{exact:true})).toBeVisible();
+    await page.clock.fastForward(1500);
+    await expect(page.getByText('Result unpublished.',{exact:true})).toHaveCount(0);
+    await page.clock.resume();
     await expect.poll(()=>list(student,row.id)).toEqual([{id:row.id,grade:null,status:'pending',feedback:null}]);
     await child.reload();
     await expect(child.getByText(/Explain the map scale|Check the north arrow|Graded \(/)).toHaveCount(0);
